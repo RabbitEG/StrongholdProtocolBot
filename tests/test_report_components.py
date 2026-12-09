@@ -1,0 +1,96 @@
+import copy
+import unittest
+
+from stronghold.calculator import clementia_agility_examples, simulate_clementia_s3
+from stronghold.clementia_analysis import prepare_clementia_tradeoff
+from stronghold.report_components import build_components
+from stronghold.round15_bosses import compare_round15_clementia_bosses
+
+
+class ComponentTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.examples, cls.swallow_scans = prepare_clementia_tradeoff((300, 500), trials=12)
+
+    def test_window_table_displays_measured_values_and_elite_coverage(self):
+        by_id = {section["id"]: section for section in build_components("clementia_agility_examples", self.examples)}
+        self.assertEqual([item["value"] for item in by_id["first-open"]["items"]], ["31 秒", "17 秒", "14 秒"])
+        panel = by_id["comparison-500"]
+        self.assertEqual(panel["headers"], ["配置", "技能 DPS", "60 秒累计", "120 秒累计", "窗口 DPS"])
+        self.assertEqual(len(panel["rows"]), 3)
+        case = next(row for row in self.examples["cases"] if row["aegir_layers"] == 500 and row["elite_agility_layers"] == 20)
+        window = case["battle_window"]["B"]
+        at_60 = next(row["mean_cumulative_damage"] for row in window["timeline"] if row["battle_time_s"] == 60)
+        self.assertEqual(panel["rows"][2], [
+            "精锐 · 20 层灵巧", f"{case['B']['mean_dps']:,.0f}", f"{at_60 / 10_000:,.2f} 万",
+            f"{window['mean_damage'] / 10_000:,.2f} 万", f"{window['mean_dps']:,.0f}",
+        ])
+        self.assertEqual(by_id["sources"]["items"][-1]["url"], self.examples["sources"][-1]["revision_url"])
+
+    def test_crossing_uses_latest_post_open_change_and_labels_incomplete_windows(self):
+        result = copy.deepcopy(self.examples)
+        cases = result["cases"]
+        cases[0]["battle_window"]["crossover_intervals"] = [
+            {"from_s": 16, "to_s": 17, "new_leader": "B"},
+            {"from_s": 75, "to_s": 76, "new_leader": "A"},
+            {"from_s": 91, "to_s": 92, "new_leader": "B"},
+        ]
+        cases[1]["battle_window"]["crossover_intervals"] = None
+        windows = cases[1]["battle_window"]["B"]
+        windows["incomplete_trials"] = 3
+        windows["mean_damage"] = 12_349.65
+        windows["mean_dps"] = 102.92
+
+        components = {section["id"]: section for section in build_components("clementia_agility_examples", result)}
+        self.assertEqual(components["crossings"]["rows"][0][-1], "91～92 秒 精锐克居先")
+        self.assertEqual(components["crossings"]["rows"][1][-1], "采样不完整")
+        self.assertEqual(components["comparison-300"]["rows"][2][-2:], ["≥1.23 万", "≥102"])
+
+    def test_swallow_rows_and_mechanical_threshold_are_separate(self):
+        tables = {section["id"]: section for section in build_components(
+            "prepared_swallow_sensitivity", {"scans": self.swallow_scans},
+        )}
+        table = tables["swallow-sensitivity"]
+        row = self.swallow_scans[1]["samples"][0]
+        self.assertIn(["500 层", f"{row['swallowed_attack']:,}", f"{row['dps_delta_a_minus_b']:+,.1f}",
+                       f"{row['battle_dps_delta_a_minus_b']:+,.1f}", f"{row['battle_dps_difference_se_upper_bound']:,.1f}"], table["rows"])
+        self.assertIn("精锐克保留 20 层灵巧", table["note"])
+        self.assertIn(["普通克", "无乌尔比安覆盖", "0", "4,716"], tables["swallow-thresholds"]["rows"])
+
+    def test_skill_only_scope_and_distinct_direct_simulation_ids(self):
+        old = clementia_agility_examples((300,), trials=4)
+        table = next(section for section in build_components("clementia_agility_examples", old) if section["id"] == "comparison-300")
+        self.assertEqual(table["headers"][-1], "S3 总伤")
+        self.assertIn("只统计首轮 S3", table["note"])
+
+        plan_a = simulate_clementia_s3(base_attack=850, defense=800, trials=4, battle_duration_s=60)
+        plan_b = simulate_clementia_s3(base_attack=850, defense=800, trials=4, battle_duration_s=120)
+        [components_a] = build_components("simulate_clementia_s3", plan_a)
+        [components_b] = build_components("simulate_clementia_s3", plan_b)
+        self.assertNotEqual(components_a["id"], components_b["id"])
+        self.assertEqual(components_a["items"][-1]["value"], f"{plan_a['battle_window']['mean_dps']:,.0f}")
+        self.assertEqual(build_components("unsupported", {"result": 123}), [])
+        self.assertEqual(build_components("simulate_clementia_s3", {"error": "无资料"}), [])
+
+    def test_round15_report_uses_equal_average_and_all_bosses(self):
+        result = compare_round15_clementia_bosses(
+            plan_a={"base_attack": 840, "elite": False, "agility_layers": 40, "aegir_layers": 300},
+            plan_b={"base_attack": 954, "elite": True, "agility_layers": 20, "aegir_layers": 300},
+            battle_checkpoints_s=[0, 60, 120], trials=2,
+        )
+        components = {section["id"]: section for section in build_components("compare_round15_clementia_bosses", result)}
+        main, appendix = components["round15-mean"], components["round15-bosses-pair"]
+        self.assertEqual(main["headers"], ["配置", "60 秒累计", "120 秒累计", "窗口 DPS", "技能 DPS"])
+        boss = result["equal_mean"]["plan_a"]["battle_window"]
+        at_60 = next(row["mean_cumulative_damage"] for row in boss["timeline"] if row["battle_time_s"] == 60)
+        self.assertEqual(main["rows"][0][:4],
+                         ["方案 A", f"{at_60 / 10_000:,.2f} 万", f"{boss['mean_damage'] / 10_000:,.2f} 万",
+                          f"{boss['mean_dps']:,.0f}"])
+        self.assertTrue(appendix["appendix"])
+        self.assertEqual([row[0] for row in appendix["rows"]], [entry["boss"]["name"] for entry in result["bosses"]])
+
+        cases = [{"aegir_layers": 300, "elite_agility_layers": layers, "comparison": result} for layers in (None, 20)]
+        prepared = {section["id"]: section for section in build_components("prepared_round15_tradeoff", {"cases": cases})}
+        self.assertEqual([row[0] for row in prepared["round15-mean"]["rows"]],
+                         ["300 阿 · 普通克 · 40 灵", "300 阿 · 精锐克 · 未覆盖", "300 阿 · 精锐克 · 20 层灵巧"])
+        self.assertEqual(len(prepared["round15-bosses-300"]["rows"]), 6)

@@ -1,0 +1,29 @@
+# Deployment configuration and credentials
+.env
+.env.*
+!.env.example
+.env-staged-*
+.stronghold-config-*
+qq.txt
+*_api_key.txt
+.luckylillia/
+private/
+backup/
+backups/
+*.log
+
+# Local Python environment
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Generated reports, imported reference data and SQLite sidecars
+/data/
+/tests/luckylillia_function_demo.png
+*.sqlite3
+*.sqlite3-*
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
