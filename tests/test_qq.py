@@ -20,6 +20,7 @@ from stronghold.progress import notify_progress
 from stronghold.providers import ModelTurn, OpenAIProvider
 from stronghold.qq import EVENT_PATH, create_app
 from stronghold.report_data import record_calculation
+from stronghold.report_layout import record_components
 
 BOT = 12345678
 GROUP = 87654321
@@ -150,10 +151,62 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
         async def formatted_answer(*_):
             return "## 首开\n精锐早 **14 秒**。" + r"\(31-17=\mathbf{14}\)" + "\n[`技能表`](https://prts.wiki/skill)"
 
-        async with self.service(formatted_answer) as client:
+        async with self.service(formatted_answer, show_citations=True) as client:
             self.assertEqual((await post_event(client, group_event())).status_code, 204)
         self.assertEqual(self.sends[0][2]["message"][0]["data"]["text"].split("\n\n", 1)[0],
                          "首开\n精锐早 14 秒。31-17=14\n技能表 https://prts.wiki/skill")
+
+    async def test_text_answers_hide_citations_by_default(self):
+        async def cited_answer(*_):
+            return "精锐早 14 秒。详见[技能表](https://prts.wiki/w/%E6%8A%80)。\n\n来源\nhttps://prts.wiki/skill"
+
+        async with self.service(cited_answer) as client:
+            await post_event(client, group_event())
+        payload = self.sends[0][2]["message"][0]["data"]["text"]
+        self.assertIn("精锐早 14 秒", payload)
+        self.assertNotIn("prts.wiki", payload)
+        self.assertNotIn("来源", payload)
+
+    async def test_queued_citation_setting_changes_the_next_rendered_answer(self):
+        url = "https://prts.wiki/w/%E5%85%8B%E8%8E%B1%E9%97%A8%E8%8E%8E"
+
+        class Config:
+            enabled = False
+
+            def status(self):
+                return {"citations": "on" if self.enabled else "off"}
+
+            async def set(self, option, value):
+                self.enabled = option == "citations" and value == "on"
+                return self.status()
+
+        config = Config()
+        components = [
+            {"id": "sources", "kind": "sources", "title": "数值资料",
+             "items": [{"label": "克莱门莎", "url": url}]},
+        ]
+
+        async def cited_answer(*_):
+            record_components("scenario", {})
+            return f"累计 45 万。[技能表]({url})"
+
+        with (
+            patch("stronghold.report_layout.build_components", return_value=components),
+            patch("stronghold.qq.render_report_pages", return_value=[b"image"]) as render,
+        ):
+            async with self.service(cited_answer, render_images=True,
+                                    show_citations=lambda: config.enabled, configuration=config) as client:
+                await post_event(client, command_event("/ask 先算一组"))
+                await post_event(client, command_event("/config citations on", sender={"role": "owner"}, message_id=-124))
+                await post_event(client, command_event("/ask 再算一组", message_id=-125))
+
+        [hidden, settings, visible] = ["".join(call.args[0]) for call in render.call_args_list]
+        self.assertNotIn('class="sources"', hidden)
+        self.assertNotIn("prts.wiki", hidden)
+        self.assertIn("45 万", hidden)
+        self.assertIn("citations", settings)
+        self.assertIn('class="sources"', visible)
+        self.assertIn(url, visible)
 
     async def test_visual_reply_sends_one_png_to_the_allowed_group(self):
         async def calculated_answer(*_):

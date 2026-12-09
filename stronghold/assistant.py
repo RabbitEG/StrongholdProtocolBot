@@ -30,7 +30,7 @@ from .probability import DRAW_TOOL, calculate_draw_probability
 from .progress import notify_progress
 from .providers import MODEL_WAIT_SECONDS, PUBLIC_SEARCH_DOMAINS, ModelProvider
 from .report_data import current_charts, record_calculation
-from .report_layout import accept_report_answer, layout_instructions, record_report_version, report_memory_text
+from .report_layout import accept_report_answer, citations_visible, layout_instructions, record_report_version, report_memory_text
 from .round15_bosses import (
     ROUND15_BOSS_TOOL,
     ROUND15_REFERENCE_TOOL,
@@ -588,6 +588,11 @@ class Assistant:
                 "同档灵巧提升与吞噬敏感性只有实际另算后才可给出。"
             )
         evidence.update(group_context)
+        if not citations_visible():
+            instructions += (
+                "\n\n本次 QQ 答复关闭引用展示。使用资料来源核对事实，"
+                "回复保留版本、计算条件和不确定性，省略引用编号、链接和来源区。"
+            )
         if not core:
             recent = recent[-1:]
         history = []

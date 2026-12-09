@@ -21,6 +21,7 @@ from fastapi.responses import JSONResponse
 
 from .group_commands import GroupCommand, help_card, parse_group_command, usage_for
 from .progress import capture_progress
+from .reply_citations import without_citations
 from .report_browser import render_report_pages
 from .report_data import capture_charts
 from .report_html import report_html_pages
@@ -131,6 +132,7 @@ def create_app(
     memory: Assistant | Callable[[], Assistant] | None = None,
     configuration: RuntimeConfig | None = None,
     config_users: Collection[str] = (),
+    show_citations: bool | Callable[[], bool] = False,
     max_pending: int = 16,
     answer_timeout: float | None = None,
     render_images: bool = False,
@@ -277,6 +279,7 @@ def create_app(
             examples = (
                 "修改示例\n/config workers 32\n/config model gpt-6.2-sol\n/config reasoning high\n"
                 "/config provider openai\n/config mode local\n/config jev shadow\n"
+                "/config citations off\n"
                 "服务档位 /config tier default，DeepSeek 思考 /config thinking on。"
             )
             return f"{title}\n\n{settings}\n\n{examples}"
@@ -353,6 +356,7 @@ def create_app(
     async def reply(job: _Job) -> None:
         started_at = monotonic()
         queue_seconds = started_at - job.received_at
+        citations = job.command.name != "ask" or (show_citations() if callable(show_citations) else show_citations)
         interactive = job.command.name in ("ask", "memory_add")
         notice = current_notice()
         active_label = "正在整理群知识" if job.command.name == "memory_add" else "正在核对资料并分析"
@@ -378,11 +382,15 @@ def create_app(
             await send_stage(job, active_label + "，完成后会发出结果。")
 
         wait_notice = asyncio.create_task(report_wait()) if interactive and notice else None
-        with measure_usage() as usage, capture_charts() as charts, capture_report(render_images) as report:
+        with measure_usage() as usage, capture_charts() as charts, capture_report(
+            render_images, show_citations=citations,
+        ) as report:
             try:
                 with capture_progress(progress):
                     async with asyncio.timeout(answer_timeout):
                         output = await run_command(job, report)
+                if not citations:
+                    output = without_citations(output)
                 if not output:
                     output = "这次没有得到可用的回答，请再问一次。"
             except TimeoutError:

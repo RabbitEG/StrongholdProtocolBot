@@ -10,6 +10,7 @@ import re
 from unicodedata import east_asian_width
 
 from .report_image import Chart, _axis_limits, _validate_chart
+from .source_display import source_link
 
 
 PAGE_WIDTH = 650
@@ -23,7 +24,13 @@ _PLOT_RIGHT = 520
 _PLOT_TOP = 16
 _PLOT_BOTTOM = 204
 _SERIES_COLORS = ("#1462a2", "#aa4f04", "#007c66", "#7543a3", "#a64168", "#446335")
-_INLINE = re.compile(r"\*\*([^*\n]+)\*\*|`([^`\n]+)`")
+_INLINE = re.compile(
+    r"\*\*(?P<strong>[^*\n]+)\*\*|`(?P<code>[^`\n]+)`|"
+    r"\[(?P<label>[^\[\]\n]+)\]\((?P<target>https?://[^\s<>()]+(?:\([^\s<>()]*\)[^\s<>()]*)*)\)|"
+    r"<(?P<autolink>https?://[^\s<>]+)>|"
+    r"(?P<bare>https?://[^\s<>()\[\]\"'`，。！？、；：）】》』]+)",
+    re.IGNORECASE,
+)
 _NUMBER = re.compile(r"[+−-]?\d[\d,.]*\s*(?:%|万|亿|秒|次|层)?")
 
 _STYLE = """
@@ -52,6 +59,7 @@ h1 { font-size: 32px; font-weight: 760; line-height: 1.3; letter-spacing: -.025e
 .heading + * { margin-top: -8px; }
 .body { white-space: pre-wrap; }
 .body strong, .conclusion strong { font-weight: 750; color: #142f4a; }
+a { color: #245c8e; }
 code { font-family: inherit; font-variant-numeric: tabular-nums;
   background: #edf2f7; padding: 1px 4px; border-radius: 3px; }
 .metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(213px,100%),1fr)); gap: 10px; }
@@ -137,10 +145,25 @@ def _inline(text: str) -> str:
     start = 0
     for match in _INLINE.finditer(text):
         chunks.append(escape(text[start:match.start()]))
-        if match[1] is not None:
-            chunks.append(f"<strong>{escape(match[1])}</strong>")
+        if match["strong"] is not None:
+            chunks.append(f'<strong>{_inline(match["strong"])}</strong>')
+        elif match["code"] is not None:
+            code = match["code"]
+            source = source_link(code)
+            chunks.append(f"<code>{escape(source[0] if source else code)}</code>")
         else:
-            chunks.append(f"<code>{escape(match[2])}</code>")
+            url = match["target"] or match["autolink"] or match["bare"]
+            destination = url.rstrip(".,;:!?") if match["bare"] else url
+            label = match["label"]
+            source = source_link(destination)
+            if source is None:
+                chunks.append(escape(label or match[0]))
+            else:
+                shown, href = source
+                if label and not label.lower().startswith(("https://", "http://")):
+                    shown = label
+                chunks.append(f'<a href="{escape(href, quote=True)}">{escape(shown)}</a>')
+                chunks.append(escape(url[len(destination):]))
         start = match.end()
     chunks.append(escape(text[start:]))
     return "".join(chunks)
@@ -234,9 +257,17 @@ def _list_block(kind: str, title: str, items: Sequence) -> _Block:
                 url = _text(item.get("url") or "", 400)
             else:
                 label, url = _text(item, 400), ""
-            url_text = f'<span class="source-url">{escape(url)}</span>' if url else ""
+            source = source_link(url)
+            url_text = ""
+            if source is not None:
+                shown, href = source
+                url_text = f'<a class="source-url" href="{escape(href, quote=True)}">{escape(shown)}</a>'
+            if not label and not url_text:
+                continue
             entries.append(f'<li><span class="source-label">{_inline(label)}</span>{url_text}</li>')
-            height += 19 * _lines(label, 74) + (18 * _lines(url, 86) if url else 0) + 8
+            height += 19 * _lines(label, 74) + (18 * _lines(source[0], 86) if source else 0) + 8
+        if not entries:
+            return _Block("", 0)
         return _Block(f'<section class="sources">{_title(title)}<ul>{"".join(entries)}</ul></section>', height)
 
     lines = [_text(item) for item in items]

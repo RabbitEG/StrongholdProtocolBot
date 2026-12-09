@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
+from .reply_citations import without_citations
 from .report_components import build_components
 from .report_image import Chart
 
@@ -19,6 +20,7 @@ _PATCH = re.compile(r"\d{1,4}(?:\.\d{1,4}){1,3}")
 _FENCED_JSON = re.compile(r"\A```(?:json)?\s*\n(.*)\n```\s*\Z", re.I | re.S)
 _MAX_COMPONENTS = 18
 _MAX_BLOCKS = 18
+_CITATION_KINDS = {"sources", "references"}
 
 
 @dataclass
@@ -28,19 +30,33 @@ class Report:
     conclusion: str = ""
     layout: list[tuple[str, str]] = field(default_factory=list)
     metadata: str = ""
+    show_citations: bool = True
 
 
 _ACTIVE_REPORT: ContextVar[Report | None] = ContextVar("stronghold_report", default=None)
+_SHOW_CITATIONS = ContextVar("stronghold_show_citations", default=True)
 
 
 @contextmanager
-def capture_report(active: bool) -> Iterator[Report | None]:
-    report = Report() if active else None
-    token = _ACTIVE_REPORT.set(report)
+def capture_report(active: bool, *, show_citations: bool = True) -> Iterator[Report | None]:
+    report = Report(show_citations=show_citations) if active else None
+    report_token = _ACTIVE_REPORT.set(report)
+    citation_token = _SHOW_CITATIONS.set(show_citations)
     try:
         yield report
     finally:
-        _ACTIVE_REPORT.reset(token)
+        _SHOW_CITATIONS.reset(citation_token)
+        _ACTIVE_REPORT.reset(report_token)
+
+
+def citations_visible() -> bool:
+    return _SHOW_CITATIONS.get()
+
+
+def _visible_components(report: Report) -> dict[str, dict]:
+    if report.show_citations:
+        return report.components
+    return {key: value for key, value in report.components.items() if value["kind"] not in _CITATION_KINDS}
 
 
 def record_components(name: str, result: dict) -> None:
@@ -49,6 +65,8 @@ def record_components(name: str, result: dict) -> None:
         return
     try:
         for component in build_components(name, result):
+            if not report.show_citations and component["kind"] in _CITATION_KINDS:
+                continue
             component_id = component["id"]
             if component_id in report.components or len(report.components) < _MAX_COMPONENTS:
                 report.components[component_id] = component
@@ -83,7 +101,7 @@ def layout_instructions(charts: Sequence[Chart]) -> str:
     if report is None:
         return ""
     round15 = "round15-mean" in report.components
-    catalog = {**report.components, **_chart_components(charts, round15=round15)}
+    catalog = {**_visible_components(report), **_chart_components(charts, round15=round15)}
     choices = {key: value["title"] for key, value in catalog.items()}
     appendix_rule = "报告末尾会统一附上逐头领袖明细和辅助图。" if round15 else ""
     return (
@@ -100,29 +118,30 @@ def accept_report_answer(text: str, charts: Sequence[Chart]) -> str:
     """Keep only bounded prose and references into the current verified catalog."""
     report = _ACTIVE_REPORT.get()
     if report is None or len(text) > 20_000:
-        return text
+        return text if citations_visible() else without_citations(text)
+    clean = str.strip if report.show_citations else without_citations
     fenced = _FENCED_JSON.match(text)
     try:
         data = json.loads(fenced[1] if fenced else text)
     except (ValueError, RecursionError):
-        return text
+        return text if report.show_citations else clean(text)
     if not isinstance(data, dict) or not isinstance(data.get("blocks"), list):
-        return text
+        return text if report.show_citations else clean(text)
     title, conclusion = data.get("title"), data.get("conclusion")
     if not isinstance(title, str) or not isinstance(conclusion, str) or not conclusion.strip():
-        return text
-    allowed = {*report.components, *_chart_components(charts)}
+        return text if report.show_citations else clean(text)
+    allowed = {*_visible_components(report), *_chart_components(charts)}
     placements = []
     for block in data["blocks"][:_MAX_BLOCKS]:
         if not isinstance(block, dict):
             continue
         component_id, note = block.get("id"), block.get("note")
         key = component_id if isinstance(component_id, str) and component_id in allowed else ""
-        prose = note.strip()[:900] if isinstance(note, str) else ""
+        prose = clean(note)[:900] if isinstance(note, str) else ""
         if key or prose:
             placements.append((key, prose))
-    report.title = title.strip()[:80]
-    report.conclusion = conclusion.strip()[:1200]
+    report.title = clean(title)[:80]
+    report.conclusion = clean(conclusion)[:1200]
     report.layout = placements
     return "\n\n".join(part for part in (report.conclusion, *(note for _, note in placements)) if part)
 
@@ -137,15 +156,17 @@ def _component_order(component_id: str, component: dict) -> tuple[int, int, int]
 
 
 def compose_report(report: Report, question: str, answer: str, charts: Sequence[Chart]) -> tuple[str, str, list[dict]]:
-    catalog = {**report.components, **_chart_components(charts, round15="round15-mean" in report.components)}
+    catalog = {**_visible_components(report), **_chart_components(charts, round15="round15-mean" in report.components)}
     appendix = {key: component for key, component in catalog.items() if component.get("appendix")}
     appendix_notes = {}
-    title = report.title or question.strip().replace("\n", " ")[:64] or "数值回复"
-    conclusion = report.conclusion
+    clean = str.strip if report.show_citations else without_citations
+    title = clean(report.title) or clean(question).replace("\n", " ")[:64] or "数值回复"
+    conclusion = clean(report.conclusion)
     sections = []
     used = set()
     seen_notes = {conclusion}
     for component_id, note in report.layout:
+        note = clean(note)
         if component_id in appendix:
             if note and note not in seen_notes:
                 appendix_notes.setdefault(component_id, []).append(note)
@@ -159,7 +180,7 @@ def compose_report(report: Report, question: str, answer: str, charts: Sequence[
             seen_notes.add(note)
 
     if not conclusion:
-        paragraphs = re.split(r"\n\s*\n", answer.strip(), maxsplit=1)
+        paragraphs = re.split(r"\n\s*\n", clean(answer), maxsplit=1)
         conclusion = paragraphs[0]
         if len(paragraphs) > 1:
             sections.append({"kind": "paragraph", "text": paragraphs[1]})
@@ -174,10 +195,13 @@ def compose_report(report: Report, question: str, answer: str, charts: Sequence[
 
 def text_report(report: Report | None, answer: str) -> str:
     """Retain the main measured values even if images cannot be delivered."""
+    show_citations = report.show_citations if report is not None else citations_visible()
+    if not show_citations:
+        answer = without_citations(answer)
     if report is None or not report.conclusion:
         return answer
     lines = []
-    for component in report.components.values():
+    for component in _visible_components(report).values():
         if component["kind"] == "metrics":
             lines.append(" · ".join(f"{item['label']} {item['value']}" for item in component["items"]))
         elif component["kind"] == "table":
@@ -188,6 +212,8 @@ def text_report(report: Report | None, answer: str) -> str:
     if not lines:
         return answer
     tables = "\n\n".join(lines)
+    if not show_citations:
+        tables = without_citations(tables)
     if len(tables) > 2200:
         tables = tables[:2200].rsplit("\n", 1)[0]
     return answer + "\n\n" + tables

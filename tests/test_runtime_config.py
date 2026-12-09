@@ -84,6 +84,17 @@ class RuntimeConfigTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("sk-fake", str(app.status()))
         self.assertEqual(dotenv_values(self.path)["MODEL_PROVIDER"], "deepseek")
 
+    async def test_citations_default_off_and_persist_without_replacing_provider(self):
+        app = self.runtime()
+        original = app.assistant
+        self.assertFalse(app.show_citations)
+        self.assertEqual(app.status()["citations"], "off")
+        self.assertEqual((await app.set("citations", "on"))["citations"], "on")
+        self.assertTrue(self.runtime().show_citations)
+        self.assertIs(app.assistant, original)
+        self.assertEqual((await app.set("citations", "off"))["citations"], "off")
+        self.assertFalse(self.runtime().show_citations)
+
     async def test_invalid_settings_and_failed_persistence_retain_active_client(self):
         app = self.runtime()
         original = app.assistant

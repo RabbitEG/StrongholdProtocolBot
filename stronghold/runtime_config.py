@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 LOGGER = logging.getLogger(__name__)
 _WORKERS_KEY = "STRONGHOLD_SIM_WORKERS"
 _SAFE_MODE_KEY = "STRONGHOLD_SAFE_MODE"
+_CITATIONS_KEY = "STRONGHOLD_SHOW_CITATIONS"
 _PROVIDER_KEY = "MODEL_PROVIDER"
 _PROVIDERS = ("openai", "deepseek")
 _REASONING = {
@@ -81,6 +82,8 @@ def _setting_change(option: str, value: str, provider: str) -> tuple[str, str]:
         return _SAFE_MODE_KEY, "true" if _choose(option, value, ("local", "online")) == "local" else "false"
     if option == "jev":
         return "JEV_MODE", _choose(option, value, _JEV)
+    if option == "citations":
+        return _CITATIONS_KEY, "true" if _choose(option, value, ("on", "off")) == "on" else "false"
     raise ConfigError("没有这个群内设置。用 /config 查看可调整项。")
 
 
@@ -111,6 +114,10 @@ class RuntimeConfig:
         disk = dotenv_values(self._path, interpolate=False, encoding="utf-8-sig")
         return {**{key: value for key, value in disk.items() if value is not None}, **self._base_env}
 
+    @property
+    def show_citations(self) -> bool:
+        return option_bool(_CITATIONS_KEY, False, values=self._values)
+
     def status(self) -> dict[str, str]:
         provider_name = _provider(self._values)
         provider = self.assistant.provider
@@ -124,6 +131,7 @@ class RuntimeConfig:
             "jev_status": self.assistant.router.status_label,
             "workers": str(self._workers),
             "effective_workers": str(self._pool.workers if self._pool is not None else 1),
+            "citations": "on" if self.show_citations else "off",
         }
         if provider_name == "openai":
             tier = provider.service_tier
@@ -146,7 +154,7 @@ class RuntimeConfig:
             try:
                 if replacement_workers != self._workers:
                     replacement_pool = open_simulation_pool(replacement_workers)
-                if key != _WORKERS_KEY:
+                if key not in (_WORKERS_KEY, _CITATIONS_KEY):
                     disk = await asyncio.to_thread(self._read_settings)
                     for setting in _CONNECTION_KEYS:
                         values.pop(setting, None)

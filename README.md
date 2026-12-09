@@ -156,6 +156,7 @@ python -m stronghold ask '普通和精锐的红蒂 S3 对克莱门莎 S3 怎么�
 | `/config tier default`、`/config thinking on` | 设置 OpenAI 服务档位或 DeepSeek 思考开关。 |
 | `/config mode local` | 选择本地资料模式。用 `online` 开启部署允许的联网资料工具。 |
 | `/config jev shadow` | 选择 `local`、`shadow` 或 `jev` 分流。 |
+| `/config citations on` | 显示数值答复的来源，默认关闭。用 `off` 隐藏。资料检索和计算继续保留来源。 |
 
 报告的指标、对照表、图表和引用由本地计算结果或资料生成。回答模型可在同一轮结构化答复里为已存在的组件排序，并写结论和解释。固定 HTML 模板转义模型文字后，由 Playwright 的本地 Chromium 在离线模式以 2 倍分辨率截图。页面逻辑宽度 650px，长报告按组件分页，再以一条 OneBot 消息发送。累计伤害图使用实际采样时点。需要系统简体中文字体，例如 Noto Sans CJK SC。新部署机可用 `python -m playwright install --only-shell chromium` 安装浏览器。HTML 截图失败时回退到静态长图。图片渲染失败或桥接明确拒收时发带页脚的文字。 [Playwright 截图](https://playwright.dev/python/docs/screenshots) · [OneBot 图片消息](https://github.com/botuniverse/onebot-11/blob/master/message/segment.md#图片)
 

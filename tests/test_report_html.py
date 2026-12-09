@@ -1,6 +1,7 @@
 import re
 import unittest
 from dataclasses import replace
+from urllib.parse import quote
 
 from stronghold.report_html import ReportHTMLError, build_report_html, report_html_pages
 from stronghold.report_image import Chart, Series
@@ -23,6 +24,24 @@ class ReportHTMLTest(unittest.TestCase):
         self.assertIn("https://example.test/?a=&lt;壳&gt;", html)
         self.assertIn("<p class=\"metadata\">版本 1.0.1</p>", html)
         self.assertIn("default-src 'none'", html)
+
+    def test_visible_source_labels_use_readable_pages_and_pinned_revisions(self):
+        page = "https://prts.wiki/w/" + quote("卫戍协议·规程")
+        revision = "https://prts.wiki/index.php?oldid=457327"
+        document = build_report_html("比较", f"资料见 {page}。", [
+            {"kind": "paragraph", "text": f"核对 [盟约报告]({revision}) 和 `{page}`。"},
+            {"kind": "sources", "title": "出处", "items": [
+                {"label": "玩法", "url": page},
+                {"label": "盟约", "url": revision},
+                {"label": "无效目标", "url": "javascript:alert(1)"},
+            ]},
+        ], "")
+        self.assertIn(f'<a href="{page}">prts.wiki · 卫戍协议·规程</a>。', document)
+        self.assertIn(f'<a href="{revision}">盟约报告</a>', document)
+        self.assertIn("<code>prts.wiki · 卫戍协议·规程</code>", document)
+        self.assertIn(f'<a class="source-url" href="{revision}">prts.wiki · 修订 457327</a>', document)
+        self.assertNotIn("%E5", re.sub(r"<[^>]*>", "", document))
+        self.assertNotIn("javascript:", document)
 
     def test_pagination_keeps_headings_with_body_repeats_table_headers_and_finishes_with_footer(self):
         sections = [{"kind": "table", "title": "对照", "headers": ["样本编号", "伤害"],

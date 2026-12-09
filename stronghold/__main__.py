@@ -200,6 +200,7 @@ async def run_server(options, store: KnowledgeStore, *, base_env: Mapping[str, s
             processing_notice=notice,
             memory=lambda: runtime.assistant,
             configuration=runtime,
+            show_citations=lambda: runtime.show_citations,
             config_users=[user.strip() for user in os.environ.get("QQ_CONFIG_USER_IDS", "").split(",") if user.strip()],
             answer_timeout=None,
             render_images=True,
