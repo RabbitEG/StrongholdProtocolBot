@@ -10,6 +10,14 @@ from stronghold.report_layout import (
 
 
 class ReportLayoutTest(unittest.TestCase):
+    def test_condition_review_is_visible_once_in_structured_reply(self):
+        why = "用户指定了固定窗口和覆盖率，阈值取该区间的实测值。"
+        for notes in ([], [{"note": why}]):
+            with self.subTest(notes=notes), capture_report(True):
+                raw = json.dumps({"title": "固定窗口", "conclusion": "给出该窗口的比较结果。",
+                                  "condition_review": why, "blocks": notes})
+                self.assertEqual(accept_report_answer(raw, ()).count(why), 1)
+
     def test_suppressed_citations_keep_model_values_and_hide_verified_source_sections(self):
         url = "https://prts.wiki/w/%E5%85%8B%E8%8E%B1%E9%97%A8%E8%8E%8E"
         source = {"id": "sources", "kind": "sources", "title": "数值资料",
@@ -96,7 +104,7 @@ class ReportLayoutTest(unittest.TestCase):
         self.assertIn("31 秒", html)
         self.assertIn("93.99 万", html)
         self.assertIn("&lt;img src", html)
-        self.assertNotIn("<img src", html)
+        self.assertNotRegex(html, r"""<img\b[^>]*\bsrc=["']https?://""")
         self.assertNotIn("999 秒", html)
         self.assertNotIn("888 万", html)
 
@@ -110,15 +118,14 @@ class ReportLayoutTest(unittest.TestCase):
             title, conclusion, sections = compose_report(report, "题目", accepted, ())
         self.assertEqual((title, conclusion, sections), ("题目", "结果。", [{"kind": "paragraph", "text": "条件。"}]))
 
-    def test_round15_detail_and_auxiliary_chart_stay_in_appendix(self):
+    def test_round15_detail_stays_in_main_body_and_auxiliary_chart_in_appendix(self):
         series = (Series("A", ((0, 0), (60, 7))),)
         charts = (Chart("六头领袖等权均值｜300 层阿戈尔", "时间", "伤害", series),
-                  Chart("辅助图", "时间", "伤害", series))
+                  Chart("附录｜辅助图", "时间", "伤害", series))
         with capture_report(True) as report:
             report.components.update({
                 "round15-mean": {"id": "round15-mean", "kind": "table", "title": "六头领袖等权均值"},
-                "round15-bosses-300": {"id": "round15-bosses-300", "kind": "table", "title": "附录｜逐头累计伤害",
-                                       "appendix": True},
+                "round15-bosses-300": {"id": "round15-bosses-300", "kind": "table", "title": "逐领袖输出"},
             })
             reply = accept_report_answer(json.dumps({"title": "领袖比较", "conclusion": "按六头计算。", "blocks": [
                 {"id": "chart-extra-2"}, {"id": "round15-bosses-300", "note": "逐头备注"},
@@ -127,5 +134,5 @@ class ReportLayoutTest(unittest.TestCase):
             _, _, sections = compose_report(report, "题目", reply, charts)
 
         self.assertEqual([section.get("id") for section in sections],
-                         ["round15-mean", "chart-extra-1", "round15-bosses-300", None, "chart-extra-2"])
-        self.assertEqual(sections[-2]["text"], "逐头备注")
+                         ["round15-bosses-300", None, "round15-mean", "chart-extra-1", "chart-extra-2"])
+        self.assertEqual(sections[1]["text"], "逐头备注")

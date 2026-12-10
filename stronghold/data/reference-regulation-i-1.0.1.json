@@ -1,0 +1,3329 @@
+{
+  "schema_version": 1,
+  "version": {
+    "calculator_baseline": "1.0.1",
+    "fetched_at": "2026-12-09T10:34:18+08:00",
+    "patch": "1.0.1",
+    "patch_date": "2026-12-02",
+    "season": "卫戍协议·规程",
+    "sequence": "Ⅰ"
+  },
+  "sources": [
+    {
+      "kind": "alliance",
+      "title": "卫戍协议·规程/PRTS盟约记录/盟约报告",
+      "revision": 457327,
+      "url": "https://prts.wiki/w/%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE%C2%B7%E8%A7%84%E7%A8%8B/PRTS%E7%9B%9F%E7%BA%A6%E8%AE%B0%E5%BD%95/%E7%9B%9F%E7%BA%A6%E6%8A%A5%E5%91%8A"
+    },
+    {
+      "kind": "battlefield",
+      "title": "卫戍协议·规程/战场一览",
+      "revision": 451034,
+      "url": "https://prts.wiki/w/%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE%C2%B7%E8%A7%84%E7%A8%8B/%E6%88%98%E5%9C%BA%E4%B8%80%E8%A7%88"
+    },
+    {
+      "kind": "boss",
+      "title": "“萨米的意志”",
+      "revision": 435444,
+      "url": "https://prts.wiki/w/%E2%80%9C%E8%90%A8%E7%B1%B3%E7%9A%84%E6%84%8F%E5%BF%97%E2%80%9D"
+    },
+    {
+      "kind": "boss",
+      "title": "假想敌：械",
+      "revision": 451396,
+      "url": "https://prts.wiki/w/%E5%81%87%E6%83%B3%E6%95%8C%EF%BC%9A%E6%A2%B0"
+    },
+    {
+      "kind": "boss",
+      "title": "假想敌：管",
+      "revision": 435997,
+      "url": "https://prts.wiki/w/%E5%81%87%E6%83%B3%E6%95%8C%EF%BC%9A%E7%AE%A1"
+    },
+    {
+      "kind": "boss",
+      "title": "假想敌：胄",
+      "revision": 456020,
+      "url": "https://prts.wiki/w/%E5%81%87%E6%83%B3%E6%95%8C%EF%BC%9A%E8%83%84"
+    },
+    {
+      "kind": "boss",
+      "title": "假想敌：茧",
+      "revision": 451095,
+      "url": "https://prts.wiki/w/%E5%81%87%E6%83%B3%E6%95%8C%EF%BC%9A%E8%8C%A7"
+    },
+    {
+      "kind": "boss",
+      "title": "假想敌：铳",
+      "revision": 456653,
+      "url": "https://prts.wiki/w/%E5%81%87%E6%83%B3%E6%95%8C%EF%BC%9A%E9%93%B3"
+    },
+    {
+      "kind": "boss",
+      "title": "假想敌：鳍",
+      "revision": 451931,
+      "url": "https://prts.wiki/w/%E5%81%87%E6%83%B3%E6%95%8C%EF%BC%9A%E9%B3%8D"
+    },
+    {
+      "kind": "boss",
+      "title": "盐风主教昆图斯",
+      "revision": 444392,
+      "url": "https://prts.wiki/w/%E7%9B%90%E9%A3%8E%E4%B8%BB%E6%95%99%E6%98%86%E5%9B%BE%E6%96%AF"
+    },
+    {
+      "kind": "boss",
+      "title": "矩兽",
+      "revision": 446336,
+      "url": "https://prts.wiki/w/%E7%9F%A9%E5%85%BD"
+    },
+    {
+      "kind": "boss",
+      "title": "阿利斯泰尔，帝国余晖",
+      "revision": 443921,
+      "url": "https://prts.wiki/w/%E9%98%BF%E5%88%A9%E6%96%AF%E6%B3%B0%E5%B0%94%EF%BC%8C%E5%B8%9D%E5%9B%BD%E4%BD%99%E6%99%96"
+    },
+    {
+      "kind": "enemy_report",
+      "title": "卫戍协议·规程/PRTS盟约记录/敌方资料",
+      "revision": 456789,
+      "url": "https://prts.wiki/w/%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE%C2%B7%E8%A7%84%E7%A8%8B/PRTS%E7%9B%9F%E7%BA%A6%E8%AE%B0%E5%BD%95/%E6%95%8C%E6%96%B9%E8%B5%84%E6%96%99"
+    },
+    {
+      "kind": "equipment",
+      "title": "卫戍协议·规程/PRTS盟约记录/装备数据库",
+      "revision": 458387,
+      "url": "https://prts.wiki/w/%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE%C2%B7%E8%A7%84%E7%A8%8B/PRTS%E7%9B%9F%E7%BA%A6%E8%AE%B0%E5%BD%95/%E8%A3%85%E5%A4%87%E6%95%B0%E6%8D%AE%E5%BA%93"
+    },
+    {
+      "kind": "event",
+      "title": "卫戍协议·规程/PRTS盟约记录/机变阶段",
+      "revision": 455685,
+      "url": "https://prts.wiki/w/%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE%C2%B7%E8%A7%84%E7%A8%8B/PRTS%E7%9B%9F%E7%BA%A6%E8%AE%B0%E5%BD%95/%E6%9C%BA%E5%8F%98%E9%98%B6%E6%AE%B5"
+    },
+    {
+      "kind": "game_rule",
+      "title": "作战机制",
+      "revision": 458414,
+      "url": "https://prts.wiki/w/%E4%BD%9C%E6%88%98%E6%9C%BA%E5%88%B6"
+    },
+    {
+      "kind": "game_rule",
+      "title": "游戏数据基础",
+      "revision": 455974,
+      "url": "https://prts.wiki/w/%E6%B8%B8%E6%88%8F%E6%95%B0%E6%8D%AE%E5%9F%BA%E7%A1%80"
+    },
+    {
+      "kind": "game_rule",
+      "title": "特殊机制",
+      "revision": 458139,
+      "url": "https://prts.wiki/w/%E7%89%B9%E6%AE%8A%E6%9C%BA%E5%88%B6"
+    },
+    {
+      "kind": "glossary",
+      "title": "术语释义",
+      "revision": 456779,
+      "url": "https://prts.wiki/w/%E6%9C%AF%E8%AF%AD%E9%87%8A%E4%B9%89"
+    },
+    {
+      "kind": "guide",
+      "title": "卫戍协议·规程/PRTS盟约记录",
+      "revision": 455679,
+      "url": "https://prts.wiki/w/%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE%C2%B7%E8%A7%84%E7%A8%8B/PRTS%E7%9B%9F%E7%BA%A6%E8%AE%B0%E5%BD%95"
+    },
+    {
+      "kind": "mechanics",
+      "title": "Buff",
+      "revision": 455973,
+      "url": "https://prts.wiki/w/Buff"
+    },
+    {
+      "kind": "mechanics",
+      "title": "Buff的持续时间衰减率",
+      "revision": 429893,
+      "url": "https://prts.wiki/w/Buff%E7%9A%84%E6%8C%81%E7%BB%AD%E6%97%B6%E9%97%B4%E8%A1%B0%E5%87%8F%E7%8E%87"
+    },
+    {
+      "kind": "mechanics",
+      "title": "事件",
+      "revision": 455884,
+      "url": "https://prts.wiki/w/%E4%BA%8B%E4%BB%B6"
+    },
+    {
+      "kind": "mechanics",
+      "title": "仇恨",
+      "revision": 451030,
+      "url": "https://prts.wiki/w/%E4%BB%87%E6%81%A8"
+    },
+    {
+      "kind": "mechanics",
+      "title": "代理运行与判定机制",
+      "revision": 456021,
+      "url": "https://prts.wiki/w/%E4%BB%A3%E7%90%86%E8%BF%90%E8%A1%8C%E4%B8%8E%E5%88%A4%E5%AE%9A%E6%9C%BA%E5%88%B6"
+    },
+    {
+      "kind": "mechanics",
+      "title": "传送免疫",
+      "revision": 455947,
+      "url": "https://prts.wiki/w/%E4%BC%A0%E9%80%81%E5%85%8D%E7%96%AB"
+    },
+    {
+      "kind": "mechanics",
+      "title": "伤害分类",
+      "revision": 455949,
+      "url": "https://prts.wiki/w/%E4%BC%A4%E5%AE%B3%E5%88%86%E7%B1%BB"
+    },
+    {
+      "kind": "mechanics",
+      "title": "信赖值",
+      "revision": 455838,
+      "url": "https://prts.wiki/w/%E4%BF%A1%E8%B5%96%E5%80%BC"
+    },
+    {
+      "kind": "mechanics",
+      "title": "元素",
+      "revision": 455907,
+      "url": "https://prts.wiki/w/%E5%85%83%E7%B4%A0"
+    },
+    {
+      "kind": "mechanics",
+      "title": "单位属性",
+      "revision": 455851,
+      "url": "https://prts.wiki/w/%E5%8D%95%E4%BD%8D%E5%B1%9E%E6%80%A7"
+    },
+    {
+      "kind": "mechanics",
+      "title": "单位碰撞面积",
+      "revision": 455920,
+      "url": "https://prts.wiki/w/%E5%8D%95%E4%BD%8D%E7%A2%B0%E6%92%9E%E9%9D%A2%E7%A7%AF"
+    },
+    {
+      "kind": "mechanics",
+      "title": "受击闪红",
+      "revision": 455829,
+      "url": "https://prts.wiki/w/%E5%8F%97%E5%87%BB%E9%97%AA%E7%BA%A2"
+    },
+    {
+      "kind": "mechanics",
+      "title": "可选性",
+      "revision": 455984,
+      "url": "https://prts.wiki/w/%E5%8F%AF%E9%80%89%E6%80%A7"
+    },
+    {
+      "kind": "mechanics",
+      "title": "命中率",
+      "revision": 455938,
+      "url": "https://prts.wiki/w/%E5%91%BD%E4%B8%AD%E7%8E%87"
+    },
+    {
+      "kind": "mechanics",
+      "title": "地块",
+      "revision": 455972,
+      "url": "https://prts.wiki/w/%E5%9C%B0%E5%9D%97"
+    },
+    {
+      "kind": "mechanics",
+      "title": "基本公式",
+      "revision": 455968,
+      "url": "https://prts.wiki/w/%E5%9F%BA%E6%9C%AC%E5%85%AC%E5%BC%8F"
+    },
+    {
+      "kind": "mechanics",
+      "title": "失衡位移机制",
+      "revision": 455988,
+      "url": "https://prts.wiki/w/%E5%A4%B1%E8%A1%A1%E4%BD%8D%E7%A7%BB%E6%9C%BA%E5%88%B6"
+    },
+    {
+      "kind": "mechanics",
+      "title": "定点数与浮点数",
+      "revision": 455877,
+      "url": "https://prts.wiki/w/%E5%AE%9A%E7%82%B9%E6%95%B0%E4%B8%8E%E6%B5%AE%E7%82%B9%E6%95%B0"
+    },
+    {
+      "kind": "mechanics",
+      "title": "就近取整",
+      "revision": 455876,
+      "url": "https://prts.wiki/w/%E5%B0%B1%E8%BF%91%E5%8F%96%E6%95%B4"
+    },
+    {
+      "kind": "mechanics",
+      "title": "干员等级",
+      "revision": 457364,
+      "url": "https://prts.wiki/w/%E5%B9%B2%E5%91%98%E7%AD%89%E7%BA%A7"
+    },
+    {
+      "kind": "mechanics",
+      "title": "异常效果",
+      "revision": 456223,
+      "url": "https://prts.wiki/w/%E5%BC%82%E5%B8%B8%E6%95%88%E6%9E%9C"
+    },
+    {
+      "kind": "mechanics",
+      "title": "弹道",
+      "revision": 455960,
+      "url": "https://prts.wiki/w/%E5%BC%B9%E9%81%93"
+    },
+    {
+      "kind": "mechanics",
+      "title": "待部署区",
+      "revision": 455872,
+      "url": "https://prts.wiki/w/%E5%BE%85%E9%83%A8%E7%BD%B2%E5%8C%BA"
+    },
+    {
+      "kind": "mechanics",
+      "title": "技能",
+      "revision": 455956,
+      "url": "https://prts.wiki/w/%E6%8A%80%E8%83%BD"
+    },
+    {
+      "kind": "mechanics",
+      "title": "推与拉",
+      "revision": 455987,
+      "url": "https://prts.wiki/w/%E6%8E%A8%E4%B8%8E%E6%8B%89"
+    },
+    {
+      "kind": "mechanics",
+      "title": "攻击范围",
+      "revision": 455886,
+      "url": "https://prts.wiki/w/%E6%94%BB%E5%87%BB%E8%8C%83%E5%9B%B4"
+    },
+    {
+      "kind": "mechanics",
+      "title": "敌人移动",
+      "revision": 455918,
+      "url": "https://prts.wiki/w/%E6%95%8C%E4%BA%BA%E7%A7%BB%E5%8A%A8"
+    },
+    {
+      "kind": "mechanics",
+      "title": "数值范围",
+      "revision": 444062,
+      "url": "https://prts.wiki/w/%E6%95%B0%E5%80%BC%E8%8C%83%E5%9B%B4"
+    },
+    {
+      "kind": "mechanics",
+      "title": "检查点",
+      "revision": 455900,
+      "url": "https://prts.wiki/w/%E6%A3%80%E6%9F%A5%E7%82%B9"
+    },
+    {
+      "kind": "mechanics",
+      "title": "波次",
+      "revision": 455902,
+      "url": "https://prts.wiki/w/%E6%B3%A2%E6%AC%A1"
+    },
+    {
+      "kind": "mechanics",
+      "title": "状态机",
+      "revision": 455909,
+      "url": "https://prts.wiki/w/%E7%8A%B6%E6%80%81%E6%9C%BA"
+    },
+    {
+      "kind": "mechanics",
+      "title": "生命值",
+      "revision": 455892,
+      "url": "https://prts.wiki/w/%E7%94%9F%E5%91%BD%E5%80%BC"
+    },
+    {
+      "kind": "mechanics",
+      "title": "生命回复",
+      "revision": 455967,
+      "url": "https://prts.wiki/w/%E7%94%9F%E5%91%BD%E5%9B%9E%E5%A4%8D"
+    },
+    {
+      "kind": "mechanics",
+      "title": "符文",
+      "revision": 455980,
+      "url": "https://prts.wiki/w/%E7%AC%A6%E6%96%87"
+    },
+    {
+      "kind": "mechanics",
+      "title": "红字概论",
+      "revision": 455894,
+      "url": "https://prts.wiki/w/%E7%BA%A2%E5%AD%97%E6%A6%82%E8%AE%BA"
+    },
+    {
+      "kind": "mechanics",
+      "title": "结构性原理",
+      "revision": 416148,
+      "url": "https://prts.wiki/w/%E7%BB%93%E6%9E%84%E6%80%A7%E5%8E%9F%E7%90%86"
+    },
+    {
+      "kind": "mechanics",
+      "title": "结构性原理(敌方)",
+      "revision": 443828,
+      "url": "https://prts.wiki/w/%E7%BB%93%E6%9E%84%E6%80%A7%E5%8E%9F%E7%90%86%28%E6%95%8C%E6%96%B9%29"
+    },
+    {
+      "kind": "mechanics",
+      "title": "职业",
+      "revision": 456659,
+      "url": "https://prts.wiki/w/%E8%81%8C%E4%B8%9A"
+    },
+    {
+      "kind": "mechanics",
+      "title": "致命伤害",
+      "revision": 455958,
+      "url": "https://prts.wiki/w/%E8%87%B4%E5%91%BD%E4%BC%A4%E5%AE%B3"
+    },
+    {
+      "kind": "mechanics",
+      "title": "行动方式",
+      "revision": 455959,
+      "url": "https://prts.wiki/w/%E8%A1%8C%E5%8A%A8%E6%96%B9%E5%BC%8F"
+    },
+    {
+      "kind": "mechanics",
+      "title": "视野范围",
+      "revision": 455961,
+      "url": "https://prts.wiki/w/%E8%A7%86%E9%87%8E%E8%8C%83%E5%9B%B4"
+    },
+    {
+      "kind": "mechanics",
+      "title": "诱发移动",
+      "revision": 455853,
+      "url": "https://prts.wiki/w/%E8%AF%B1%E5%8F%91%E7%A7%BB%E5%8A%A8"
+    },
+    {
+      "kind": "mechanics",
+      "title": "追踪移动",
+      "revision": 455943,
+      "url": "https://prts.wiki/w/%E8%BF%BD%E8%B8%AA%E7%A7%BB%E5%8A%A8"
+    },
+    {
+      "kind": "mechanics",
+      "title": "选择器",
+      "revision": 455882,
+      "url": "https://prts.wiki/w/%E9%80%89%E6%8B%A9%E5%99%A8"
+    },
+    {
+      "kind": "mechanics",
+      "title": "部署费用",
+      "revision": 455915,
+      "url": "https://prts.wiki/w/%E9%83%A8%E7%BD%B2%E8%B4%B9%E7%94%A8"
+    },
+    {
+      "kind": "mechanics",
+      "title": "阻挡",
+      "revision": 458321,
+      "url": "https://prts.wiki/w/%E9%98%BB%E6%8C%A1"
+    },
+    {
+      "kind": "mechanics",
+      "title": "随机数",
+      "revision": 455878,
+      "url": "https://prts.wiki/w/%E9%9A%8F%E6%9C%BA%E6%95%B0"
+    },
+    {
+      "kind": "mode_rule",
+      "title": "卫戍协议/帮助v2",
+      "revision": 458435,
+      "url": "https://prts.wiki/w/%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE/%E5%B8%AE%E5%8A%A9v2"
+    },
+    {
+      "kind": "operator",
+      "title": "Mechanist(卫戍协议)",
+      "revision": 435056,
+      "url": "https://prts.wiki/w/Mechanist%28%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE%29"
+    },
+    {
+      "kind": "operator",
+      "title": "Misery(卫戍协议)",
+      "revision": 435068,
+      "url": "https://prts.wiki/w/Misery%28%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE%29"
+    },
+    {
+      "kind": "operator",
+      "title": "Miss.Christine",
+      "revision": 450743,
+      "url": "https://prts.wiki/w/Miss.Christine"
+    },
+    {
+      "kind": "operator",
+      "title": "Mon3tr",
+      "revision": 446534,
+      "url": "https://prts.wiki/w/Mon3tr"
+    },
+    {
+      "kind": "operator",
+      "title": "Pith(卫戍协议)",
+      "revision": 435096,
+      "url": "https://prts.wiki/w/Pith%28%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE%29"
+    },
+    {
+      "kind": "operator",
+      "title": "Raidian(卫戍协议)",
+      "revision": 435107,
+      "url": "https://prts.wiki/w/Raidian%28%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE%29"
+    },
+    {
+      "kind": "operator",
+      "title": "Sharp(卫戍协议)",
+      "revision": 435122,
+      "url": "https://prts.wiki/w/Sharp%28%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE%29"
+    },
+    {
+      "kind": "operator",
+      "title": "Stormeye(卫戍协议)",
+      "revision": 435155,
+      "url": "https://prts.wiki/w/Stormeye%28%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE%29"
+    },
+    {
+      "kind": "operator",
+      "title": "Touch(卫戍协议)",
+      "revision": 435173,
+      "url": "https://prts.wiki/w/Touch%28%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE%29"
+    },
+    {
+      "kind": "operator",
+      "title": "W",
+      "revision": 446656,
+      "url": "https://prts.wiki/w/W"
+    },
+    {
+      "kind": "operator",
+      "title": "“暴躁铁皮”",
+      "revision": 450685,
+      "url": "https://prts.wiki/w/%E2%80%9C%E6%9A%B4%E8%BA%81%E9%93%81%E7%9A%AE%E2%80%9D"
+    },
+    {
+      "kind": "operator",
+      "title": "乌啾",
+      "revision": 446658,
+      "url": "https://prts.wiki/w/%E4%B9%8C%E5%95%BE"
+    },
+    {
+      "kind": "operator",
+      "title": "乌尔比安",
+      "revision": 446659,
+      "url": "https://prts.wiki/w/%E4%B9%8C%E5%B0%94%E6%AF%94%E5%AE%89"
+    },
+    {
+      "kind": "operator",
+      "title": "云迹",
+      "revision": 446732,
+      "url": "https://prts.wiki/w/%E4%BA%91%E8%BF%B9"
+    },
+    {
+      "kind": "operator",
+      "title": "仇白",
+      "revision": 446574,
+      "url": "https://prts.wiki/w/%E4%BB%87%E7%99%BD"
+    },
+    {
+      "kind": "operator",
+      "title": "伊桑",
+      "revision": 446704,
+      "url": "https://prts.wiki/w/%E4%BC%8A%E6%A1%91"
+    },
+    {
+      "kind": "operator",
+      "title": "伺夜",
+      "revision": 446408,
+      "url": "https://prts.wiki/w/%E4%BC%BA%E5%A4%9C"
+    },
+    {
+      "kind": "operator",
+      "title": "余",
+      "revision": 446706,
+      "url": "https://prts.wiki/w/%E4%BD%99"
+    },
+    {
+      "kind": "operator",
+      "title": "佩佩",
+      "revision": 451373,
+      "url": "https://prts.wiki/w/%E4%BD%A9%E4%BD%A9"
+    },
+    {
+      "kind": "operator",
+      "title": "克莱门莎",
+      "revision": 451712,
+      "url": "https://prts.wiki/w/%E5%85%8B%E8%8E%B1%E9%97%A8%E8%8E%8E"
+    },
+    {
+      "kind": "operator",
+      "title": "冻河",
+      "revision": 458377,
+      "url": "https://prts.wiki/w/%E5%86%BB%E6%B2%B3"
+    },
+    {
+      "kind": "operator",
+      "title": "凛御银灰",
+      "revision": 456686,
+      "url": "https://prts.wiki/w/%E5%87%9B%E5%BE%A1%E9%93%B6%E7%81%B0"
+    },
+    {
+      "kind": "operator",
+      "title": "凯瑟琳",
+      "revision": 447213,
+      "url": "https://prts.wiki/w/%E5%87%AF%E7%91%9F%E7%90%B3"
+    },
+    {
+      "kind": "operator",
+      "title": "初雪",
+      "revision": 446412,
+      "url": "https://prts.wiki/w/%E5%88%9D%E9%9B%AA"
+    },
+    {
+      "kind": "operator",
+      "title": "华法琳",
+      "revision": 446450,
+      "url": "https://prts.wiki/w/%E5%8D%8E%E6%B3%95%E7%90%B3"
+    },
+    {
+      "kind": "operator",
+      "title": "卡涅利安",
+      "revision": 446498,
+      "url": "https://prts.wiki/w/%E5%8D%A1%E6%B6%85%E5%88%A9%E5%AE%89"
+    },
+    {
+      "kind": "operator",
+      "title": "卡达",
+      "revision": 451679,
+      "url": "https://prts.wiki/w/%E5%8D%A1%E8%BE%BE"
+    },
+    {
+      "kind": "operator",
+      "title": "历阵锐枪芬",
+      "revision": 446501,
+      "url": "https://prts.wiki/w/%E5%8E%86%E9%98%B5%E9%94%90%E6%9E%AA%E8%8A%AC"
+    },
+    {
+      "kind": "operator",
+      "title": "可露希尔",
+      "revision": 446502,
+      "url": "https://prts.wiki/w/%E5%8F%AF%E9%9C%B2%E5%B8%8C%E5%B0%94"
+    },
+    {
+      "kind": "operator",
+      "title": "史尔特尔",
+      "revision": 446617,
+      "url": "https://prts.wiki/w/%E5%8F%B2%E5%B0%94%E7%89%B9%E5%B0%94"
+    },
+    {
+      "kind": "operator",
+      "title": "吉星",
+      "revision": 456352,
+      "url": "https://prts.wiki/w/%E5%90%89%E6%98%9F"
+    },
+    {
+      "kind": "operator",
+      "title": "哈洛德",
+      "revision": 446456,
+      "url": "https://prts.wiki/w/%E5%93%88%E6%B4%9B%E5%BE%B7"
+    },
+    {
+      "kind": "operator",
+      "title": "圣聆初雪",
+      "revision": 446621,
+      "url": "https://prts.wiki/w/%E5%9C%A3%E8%81%86%E5%88%9D%E9%9B%AA"
+    },
+    {
+      "kind": "operator",
+      "title": "地灵",
+      "revision": 444164,
+      "url": "https://prts.wiki/w/%E5%9C%B0%E7%81%B5"
+    },
+    {
+      "kind": "operator",
+      "title": "塔露拉",
+      "revision": 451080,
+      "url": "https://prts.wiki/w/%E5%A1%94%E9%9C%B2%E6%8B%89"
+    },
+    {
+      "kind": "operator",
+      "title": "塞雷娅",
+      "revision": 446577,
+      "url": "https://prts.wiki/w/%E5%A1%9E%E9%9B%B7%E5%A8%85"
+    },
+    {
+      "kind": "operator",
+      "title": "复奏",
+      "revision": 446414,
+      "url": "https://prts.wiki/w/%E5%A4%8D%E5%A5%8F"
+    },
+    {
+      "kind": "operator",
+      "title": "夏栎",
+      "revision": 446666,
+      "url": "https://prts.wiki/w/%E5%A4%8F%E6%A0%8E"
+    },
+    {
+      "kind": "operator",
+      "title": "夕",
+      "revision": 446667,
+      "url": "https://prts.wiki/w/%E5%A4%95"
+    },
+    {
+      "kind": "operator",
+      "title": "夜莺",
+      "revision": 446710,
+      "url": "https://prts.wiki/w/%E5%A4%9C%E8%8E%BA"
+    },
+    {
+      "kind": "operator",
+      "title": "奥尔佳",
+      "revision": 447205,
+      "url": "https://prts.wiki/w/%E5%A5%A5%E5%B0%94%E4%BD%B3"
+    },
+    {
+      "kind": "operator",
+      "title": "奥斯塔",
+      "revision": 446364,
+      "url": "https://prts.wiki/w/%E5%A5%A5%E6%96%AF%E5%A1%94"
+    },
+    {
+      "kind": "operator",
+      "title": "妮芙",
+      "revision": 451181,
+      "url": "https://prts.wiki/w/%E5%A6%AE%E8%8A%99"
+    },
+    {
+      "kind": "operator",
+      "title": "安哲拉",
+      "revision": 446367,
+      "url": "https://prts.wiki/w/%E5%AE%89%E5%93%B2%E6%8B%89"
+    },
+    {
+      "kind": "operator",
+      "title": "安洁莉娜",
+      "revision": 446369,
+      "url": "https://prts.wiki/w/%E5%AE%89%E6%B4%81%E8%8E%89%E5%A8%9C"
+    },
+    {
+      "kind": "operator",
+      "title": "宴",
+      "revision": 446668,
+      "url": "https://prts.wiki/w/%E5%AE%B4"
+    },
+    {
+      "kind": "operator",
+      "title": "寒檀",
+      "revision": 446457,
+      "url": "https://prts.wiki/w/%E5%AF%92%E6%AA%80"
+    },
+    {
+      "kind": "operator",
+      "title": "山",
+      "revision": 446581,
+      "url": "https://prts.wiki/w/%E5%B1%B1"
+    },
+    {
+      "kind": "operator",
+      "title": "帕拉斯",
+      "revision": 450426,
+      "url": "https://prts.wiki/w/%E5%B8%95%E6%8B%89%E6%96%AF"
+    },
+    {
+      "kind": "operator",
+      "title": "幽灵鲨",
+      "revision": 446712,
+      "url": "https://prts.wiki/w/%E5%B9%BD%E7%81%B5%E9%B2%A8"
+    },
+    {
+      "kind": "operator",
+      "title": "异客",
+      "revision": 446713,
+      "url": "https://prts.wiki/w/%E5%BC%82%E5%AE%A2"
+    },
+    {
+      "kind": "operator",
+      "title": "引星棘刺",
+      "revision": 458399,
+      "url": "https://prts.wiki/w/%E5%BC%95%E6%98%9F%E6%A3%98%E5%88%BA"
+    },
+    {
+      "kind": "operator",
+      "title": "归溟幽灵鲨",
+      "revision": 446459,
+      "url": "https://prts.wiki/w/%E5%BD%92%E6%BA%9F%E5%B9%BD%E7%81%B5%E9%B2%A8"
+    },
+    {
+      "kind": "operator",
+      "title": "忍冬",
+      "revision": 446584,
+      "url": "https://prts.wiki/w/%E5%BF%8D%E5%86%AC"
+    },
+    {
+      "kind": "operator",
+      "title": "怒潮凛冬",
+      "revision": 451737,
+      "url": "https://prts.wiki/w/%E6%80%92%E6%BD%AE%E5%87%9B%E5%86%AC"
+    },
+    {
+      "kind": "operator",
+      "title": "慕斯",
+      "revision": 446587,
+      "url": "https://prts.wiki/w/%E6%85%95%E6%96%AF"
+    },
+    {
+      "kind": "operator",
+      "title": "截云",
+      "revision": 446509,
+      "url": "https://prts.wiki/w/%E6%88%AA%E4%BA%91"
+    },
+    {
+      "kind": "operator",
+      "title": "承曦格雷伊",
+      "revision": 446420,
+      "url": "https://prts.wiki/w/%E6%89%BF%E6%9B%A6%E6%A0%BC%E9%9B%B7%E4%BC%8A"
+    },
+    {
+      "kind": "operator",
+      "title": "折光",
+      "revision": 446736,
+      "url": "https://prts.wiki/w/%E6%8A%98%E5%85%89"
+    },
+    {
+      "kind": "operator",
+      "title": "折桠",
+      "revision": 446737,
+      "url": "https://prts.wiki/w/%E6%8A%98%E6%A1%A0"
+    },
+    {
+      "kind": "operator",
+      "title": "拉普兰德",
+      "revision": 446510,
+      "url": "https://prts.wiki/w/%E6%8B%89%E6%99%AE%E5%85%B0%E5%BE%B7"
+    },
+    {
+      "kind": "operator",
+      "title": "拜松",
+      "revision": 446372,
+      "url": "https://prts.wiki/w/%E6%8B%9C%E6%9D%BE"
+    },
+    {
+      "kind": "operator",
+      "title": "摆渡人",
+      "revision": 451182,
+      "url": "https://prts.wiki/w/%E6%91%86%E6%B8%A1%E4%BA%BA"
+    },
+    {
+      "kind": "operator",
+      "title": "斥罪",
+      "revision": 446421,
+      "url": "https://prts.wiki/w/%E6%96%A5%E7%BD%AA"
+    },
+    {
+      "kind": "operator",
+      "title": "斯卡蒂",
+      "revision": 446629,
+      "url": "https://prts.wiki/w/%E6%96%AF%E5%8D%A1%E8%92%82"
+    },
+    {
+      "kind": "operator",
+      "title": "旅骨",
+      "revision": 447397,
+      "url": "https://prts.wiki/w/%E6%97%85%E9%AA%A8"
+    },
+    {
+      "kind": "operator",
+      "title": "星极",
+      "revision": 446676,
+      "url": "https://prts.wiki/w/%E6%98%9F%E6%9E%81"
+    },
+    {
+      "kind": "operator",
+      "title": "星源",
+      "revision": 446677,
+      "url": "https://prts.wiki/w/%E6%98%9F%E6%BA%90"
+    },
+    {
+      "kind": "operator",
+      "title": "机械师",
+      "revision": 456694,
+      "url": "https://prts.wiki/w/%E6%9C%BA%E6%A2%B0%E5%B8%88"
+    },
+    {
+      "kind": "operator",
+      "title": "杰克",
+      "revision": 442737,
+      "url": "https://prts.wiki/w/%E6%9D%B0%E5%85%8B"
+    },
+    {
+      "kind": "operator",
+      "title": "极光",
+      "revision": 446462,
+      "url": "https://prts.wiki/w/%E6%9E%81%E5%85%89"
+    },
+    {
+      "kind": "operator",
+      "title": "棘刺",
+      "revision": 451731,
+      "url": "https://prts.wiki/w/%E6%A3%98%E5%88%BA"
+    },
+    {
+      "kind": "operator",
+      "title": "森蚺",
+      "revision": 451745,
+      "url": "https://prts.wiki/w/%E6%A3%AE%E8%9A%BA"
+    },
+    {
+      "kind": "operator",
+      "title": "歌蕾蒂娅",
+      "revision": 446468,
+      "url": "https://prts.wiki/w/%E6%AD%8C%E8%95%BE%E8%92%82%E5%A8%85"
+    },
+    {
+      "kind": "operator",
+      "title": "水月",
+      "revision": 447201,
+      "url": "https://prts.wiki/w/%E6%B0%B4%E6%9C%88"
+    },
+    {
+      "kind": "operator",
+      "title": "水灯心",
+      "revision": 446636,
+      "url": "https://prts.wiki/w/%E6%B0%B4%E7%81%AF%E5%BF%83"
+    },
+    {
+      "kind": "operator",
+      "title": "泡泡",
+      "revision": 446593,
+      "url": "https://prts.wiki/w/%E6%B3%A1%E6%B3%A1"
+    },
+    {
+      "kind": "operator",
+      "title": "波登可",
+      "revision": 446379,
+      "url": "https://prts.wiki/w/%E6%B3%A2%E7%99%BB%E5%8F%AF"
+    },
+    {
+      "kind": "operator",
+      "title": "流明",
+      "revision": 446549,
+      "url": "https://prts.wiki/w/%E6%B5%81%E6%98%8E"
+    },
+    {
+      "kind": "operator",
+      "title": "浊心斯卡蒂",
+      "revision": 450422,
+      "url": "https://prts.wiki/w/%E6%B5%8A%E5%BF%83%E6%96%AF%E5%8D%A1%E8%92%82"
+    },
+    {
+      "kind": "operator",
+      "title": "海沫",
+      "revision": 450748,
+      "url": "https://prts.wiki/w/%E6%B5%B7%E6%B2%AB"
+    },
+    {
+      "kind": "operator",
+      "title": "涤火杰西卡",
+      "revision": 446425,
+      "url": "https://prts.wiki/w/%E6%B6%A4%E7%81%AB%E6%9D%B0%E8%A5%BF%E5%8D%A1"
+    },
+    {
+      "kind": "operator",
+      "title": "淬羽赫默",
+      "revision": 451763,
+      "url": "https://prts.wiki/w/%E6%B7%AC%E7%BE%BD%E8%B5%AB%E9%BB%98"
+    },
+    {
+      "kind": "operator",
+      "title": "深巡",
+      "revision": 451734,
+      "url": "https://prts.wiki/w/%E6%B7%B1%E5%B7%A1"
+    },
+    {
+      "kind": "operator",
+      "title": "深靛",
+      "revision": 446596,
+      "url": "https://prts.wiki/w/%E6%B7%B1%E9%9D%9B"
+    },
+    {
+      "kind": "operator",
+      "title": "渡桥",
+      "revision": 446427,
+      "url": "https://prts.wiki/w/%E6%B8%A1%E6%A1%A5"
+    },
+    {
+      "kind": "operator",
+      "title": "温蒂",
+      "revision": 446683,
+      "url": "https://prts.wiki/w/%E6%B8%A9%E8%92%82"
+    },
+    {
+      "kind": "operator",
+      "title": "溯光星源",
+      "revision": 451934,
+      "url": "https://prts.wiki/w/%E6%BA%AF%E5%85%89%E6%98%9F%E6%BA%90"
+    },
+    {
+      "kind": "operator",
+      "title": "灰喉",
+      "revision": 451210,
+      "url": "https://prts.wiki/w/%E7%81%B0%E5%96%89"
+    },
+    {
+      "kind": "operator",
+      "title": "灵知",
+      "revision": 451292,
+      "url": "https://prts.wiki/w/%E7%81%B5%E7%9F%A5"
+    },
+    {
+      "kind": "operator",
+      "title": "烈夏",
+      "revision": 446511,
+      "url": "https://prts.wiki/w/%E7%83%88%E5%A4%8F"
+    },
+    {
+      "kind": "operator",
+      "title": "烛煌",
+      "revision": 446744,
+      "url": "https://prts.wiki/w/%E7%83%9B%E7%85%8C"
+    },
+    {
+      "kind": "operator",
+      "title": "焰尾",
+      "revision": 446719,
+      "url": "https://prts.wiki/w/%E7%84%B0%E5%B0%BE"
+    },
+    {
+      "kind": "operator",
+      "title": "玛恩纳",
+      "revision": 451768,
+      "url": "https://prts.wiki/w/%E7%8E%9B%E6%81%A9%E7%BA%B3"
+    },
+    {
+      "kind": "operator",
+      "title": "瑕光",
+      "revision": 446686,
+      "url": "https://prts.wiki/w/%E7%91%95%E5%85%89"
+    },
+    {
+      "kind": "operator",
+      "title": "瑰盐",
+      "revision": 446477,
+      "url": "https://prts.wiki/w/%E7%91%B0%E7%9B%90"
+    },
+    {
+      "kind": "operator",
+      "title": "白铁",
+      "revision": 446383,
+      "url": "https://prts.wiki/w/%E7%99%BD%E9%93%81"
+    },
+    {
+      "kind": "operator",
+      "title": "盟约·辅助干员",
+      "revision": 455716,
+      "url": "https://prts.wiki/w/%E7%9B%9F%E7%BA%A6%C2%B7%E8%BE%85%E5%8A%A9%E5%B9%B2%E5%91%98"
+    },
+    {
+      "kind": "operator",
+      "title": "真理",
+      "revision": 446745,
+      "url": "https://prts.wiki/w/%E7%9C%9F%E7%90%86"
+    },
+    {
+      "kind": "operator",
+      "title": "真言",
+      "revision": 446746,
+      "url": "https://prts.wiki/w/%E7%9C%9F%E8%A8%80"
+    },
+    {
+      "kind": "operator",
+      "title": "砾",
+      "revision": 446514,
+      "url": "https://prts.wiki/w/%E7%A0%BE"
+    },
+    {
+      "kind": "operator",
+      "title": "空弦",
+      "revision": 446517,
+      "url": "https://prts.wiki/w/%E7%A9%BA%E5%BC%A6"
+    },
+    {
+      "kind": "operator",
+      "title": "纯烬艾雅法拉",
+      "revision": 446430,
+      "url": "https://prts.wiki/w/%E7%BA%AF%E7%83%AC%E8%89%BE%E9%9B%85%E6%B3%95%E6%8B%89"
+    },
+    {
+      "kind": "operator",
+      "title": "维什戴尔",
+      "revision": 446690,
+      "url": "https://prts.wiki/w/%E7%BB%B4%E4%BB%80%E6%88%B4%E5%B0%94"
+    },
+    {
+      "kind": "operator",
+      "title": "维伊",
+      "revision": 446691,
+      "url": "https://prts.wiki/w/%E7%BB%B4%E4%BC%8A"
+    },
+    {
+      "kind": "operator",
+      "title": "维娜·维多利亚",
+      "revision": 446933,
+      "url": "https://prts.wiki/w/%E7%BB%B4%E5%A8%9C%C2%B7%E7%BB%B4%E5%A4%9A%E5%88%A9%E4%BA%9A"
+    },
+    {
+      "kind": "operator",
+      "title": "缪尔赛思",
+      "revision": 457319,
+      "url": "https://prts.wiki/w/%E7%BC%AA%E5%B0%94%E8%B5%9B%E6%80%9D"
+    },
+    {
+      "kind": "operator",
+      "title": "罗比菈塔",
+      "revision": 447197,
+      "url": "https://prts.wiki/w/%E7%BD%97%E6%AF%94%E8%8F%88%E5%A1%94"
+    },
+    {
+      "kind": "operator",
+      "title": "耀骑士临光",
+      "revision": 446722,
+      "url": "https://prts.wiki/w/%E8%80%80%E9%AA%91%E5%A3%AB%E4%B8%B4%E5%85%89"
+    },
+    {
+      "kind": "operator",
+      "title": "老鲤",
+      "revision": 446520,
+      "url": "https://prts.wiki/w/%E8%80%81%E9%B2%A4"
+    },
+    {
+      "kind": "operator",
+      "title": "耶拉",
+      "revision": 451688,
+      "url": "https://prts.wiki/w/%E8%80%B6%E6%8B%89"
+    },
+    {
+      "kind": "operator",
+      "title": "至简",
+      "revision": 451684,
+      "url": "https://prts.wiki/w/%E8%87%B3%E7%AE%80"
+    },
+    {
+      "kind": "operator",
+      "title": "艾丝黛尔",
+      "revision": 446387,
+      "url": "https://prts.wiki/w/%E8%89%BE%E4%B8%9D%E9%BB%9B%E5%B0%94"
+    },
+    {
+      "kind": "operator",
+      "title": "艾丽妮",
+      "revision": 446388,
+      "url": "https://prts.wiki/w/%E8%89%BE%E4%B8%BD%E5%A6%AE"
+    },
+    {
+      "kind": "operator",
+      "title": "艾雅法拉",
+      "revision": 446390,
+      "url": "https://prts.wiki/w/%E8%89%BE%E9%9B%85%E6%B3%95%E6%8B%89"
+    },
+    {
+      "kind": "operator",
+      "title": "荒芜拉普兰德",
+      "revision": 446481,
+      "url": "https://prts.wiki/w/%E8%8D%92%E8%8A%9C%E6%8B%89%E6%99%AE%E5%85%B0%E5%BE%B7"
+    },
+    {
+      "kind": "operator",
+      "title": "莎草",
+      "revision": 450730,
+      "url": "https://prts.wiki/w/%E8%8E%8E%E8%8D%89"
+    },
+    {
+      "kind": "operator",
+      "title": "莫菲丝",
+      "revision": 458443,
+      "url": "https://prts.wiki/w/%E8%8E%AB%E8%8F%B2%E4%B8%9D"
+    },
+    {
+      "kind": "operator",
+      "title": "蓝毒",
+      "revision": 450454,
+      "url": "https://prts.wiki/w/%E8%93%9D%E6%AF%92"
+    },
+    {
+      "kind": "operator",
+      "title": "蕾缪安",
+      "revision": 457296,
+      "url": "https://prts.wiki/w/%E8%95%BE%E7%BC%AA%E5%AE%89"
+    },
+    {
+      "kind": "operator",
+      "title": "薇薇安娜",
+      "revision": 447211,
+      "url": "https://prts.wiki/w/%E8%96%87%E8%96%87%E5%AE%89%E5%A8%9C"
+    },
+    {
+      "kind": "operator",
+      "title": "蛇屠箱",
+      "revision": 446606,
+      "url": "https://prts.wiki/w/%E8%9B%87%E5%B1%A0%E7%AE%B1"
+    },
+    {
+      "kind": "operator",
+      "title": "褐果",
+      "revision": 446483,
+      "url": "https://prts.wiki/w/%E8%A4%90%E6%9E%9C"
+    },
+    {
+      "kind": "operator",
+      "title": "角峰",
+      "revision": 442381,
+      "url": "https://prts.wiki/w/%E8%A7%92%E5%B3%B0"
+    },
+    {
+      "kind": "operator",
+      "title": "诗怀雅",
+      "revision": 446649,
+      "url": "https://prts.wiki/w/%E8%AF%97%E6%80%80%E9%9B%85"
+    },
+    {
+      "kind": "operator",
+      "title": "贝洛内",
+      "revision": 446394,
+      "url": "https://prts.wiki/w/%E8%B4%9D%E6%B4%9B%E5%86%85"
+    },
+    {
+      "kind": "operator",
+      "title": "赤刃明霄陈",
+      "revision": 446439,
+      "url": "https://prts.wiki/w/%E8%B5%A4%E5%88%83%E6%98%8E%E9%9C%84%E9%99%88"
+    },
+    {
+      "kind": "operator",
+      "title": "赫德雷",
+      "revision": 446484,
+      "url": "https://prts.wiki/w/%E8%B5%AB%E5%BE%B7%E9%9B%B7"
+    },
+    {
+      "kind": "operator",
+      "title": "赫拉格",
+      "revision": 456353,
+      "url": "https://prts.wiki/w/%E8%B5%AB%E6%8B%89%E6%A0%BC"
+    },
+    {
+      "kind": "operator",
+      "title": "车尔尼",
+      "revision": 446440,
+      "url": "https://prts.wiki/w/%E8%BD%A6%E5%B0%94%E5%B0%BC"
+    },
+    {
+      "kind": "operator",
+      "title": "远牙",
+      "revision": 451755,
+      "url": "https://prts.wiki/w/%E8%BF%9C%E7%89%99"
+    },
+    {
+      "kind": "operator",
+      "title": "迷迭香",
+      "revision": 448575,
+      "url": "https://prts.wiki/w/%E8%BF%B7%E8%BF%AD%E9%A6%99"
+    },
+    {
+      "kind": "operator",
+      "title": "逻各斯",
+      "revision": 456449,
+      "url": "https://prts.wiki/w/%E9%80%BB%E5%90%84%E6%96%AF"
+    },
+    {
+      "kind": "operator",
+      "title": "遥",
+      "revision": 446727,
+      "url": "https://prts.wiki/w/%E9%81%A5"
+    },
+    {
+      "kind": "operator",
+      "title": "郁金香(卫戍协议)",
+      "revision": 435266,
+      "url": "https://prts.wiki/w/%E9%83%81%E9%87%91%E9%A6%99%28%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE%29"
+    },
+    {
+      "kind": "operator",
+      "title": "酒神",
+      "revision": 446528,
+      "url": "https://prts.wiki/w/%E9%85%92%E7%A5%9E"
+    },
+    {
+      "kind": "operator",
+      "title": "野鬃",
+      "revision": 446728,
+      "url": "https://prts.wiki/w/%E9%87%8E%E9%AC%83"
+    },
+    {
+      "kind": "operator",
+      "title": "铃兰",
+      "revision": 446568,
+      "url": "https://prts.wiki/w/%E9%93%83%E5%85%B0"
+    },
+    {
+      "kind": "operator",
+      "title": "铸铁",
+      "revision": 446747,
+      "url": "https://prts.wiki/w/%E9%93%B8%E9%93%81"
+    },
+    {
+      "kind": "operator",
+      "title": "锏",
+      "revision": 451310,
+      "url": "https://prts.wiki/w/%E9%94%8F"
+    },
+    {
+      "kind": "operator",
+      "title": "锡人",
+      "revision": 446698,
+      "url": "https://prts.wiki/w/%E9%94%A1%E4%BA%BA"
+    },
+    {
+      "kind": "operator",
+      "title": "镜匠",
+      "revision": 447206,
+      "url": "https://prts.wiki/w/%E9%95%9C%E5%8C%A0"
+    },
+    {
+      "kind": "operator",
+      "title": "阿米娅",
+      "revision": 446400,
+      "url": "https://prts.wiki/w/%E9%98%BF%E7%B1%B3%E5%A8%85"
+    },
+    {
+      "kind": "operator",
+      "title": "陨星",
+      "revision": 446748,
+      "url": "https://prts.wiki/w/%E9%99%A8%E6%98%9F"
+    },
+    {
+      "kind": "operator",
+      "title": "隐德来希",
+      "revision": 446730,
+      "url": "https://prts.wiki/w/%E9%9A%90%E5%BE%B7%E6%9D%A5%E5%B8%8C"
+    },
+    {
+      "kind": "operator",
+      "title": "雪猎",
+      "revision": 446700,
+      "url": "https://prts.wiki/w/%E9%9B%AA%E7%8C%8E"
+    },
+    {
+      "kind": "operator",
+      "title": "霍尔海雅",
+      "revision": 446487,
+      "url": "https://prts.wiki/w/%E9%9C%8D%E5%B0%94%E6%B5%B7%E9%9B%85"
+    },
+    {
+      "kind": "operator",
+      "title": "霜叶",
+      "revision": 442362,
+      "url": "https://prts.wiki/w/%E9%9C%9C%E5%8F%B6"
+    },
+    {
+      "kind": "operator",
+      "title": "青枳",
+      "revision": 456400,
+      "url": "https://prts.wiki/w/%E9%9D%92%E6%9E%B3"
+    },
+    {
+      "kind": "operator",
+      "title": "预备干员-先锋(卫戍协议)",
+      "revision": 435261,
+      "url": "https://prts.wiki/w/%E9%A2%84%E5%A4%87%E5%B9%B2%E5%91%98-%E5%85%88%E9%94%8B%28%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE%29"
+    },
+    {
+      "kind": "operator",
+      "title": "预备干员-术师(卫戍协议)",
+      "revision": 435259,
+      "url": "https://prts.wiki/w/%E9%A2%84%E5%A4%87%E5%B9%B2%E5%91%98-%E6%9C%AF%E5%B8%88%28%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE%29"
+    },
+    {
+      "kind": "operator",
+      "title": "预备干员-近卫(卫戍协议)",
+      "revision": 435254,
+      "url": "https://prts.wiki/w/%E9%A2%84%E5%A4%87%E5%B9%B2%E5%91%98-%E8%BF%91%E5%8D%AB%28%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE%29"
+    },
+    {
+      "kind": "operator",
+      "title": "预备干员-重装(卫戍协议)",
+      "revision": 435264,
+      "url": "https://prts.wiki/w/%E9%A2%84%E5%A4%87%E5%B9%B2%E5%91%98-%E9%87%8D%E8%A3%85%28%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE%29"
+    },
+    {
+      "kind": "operator",
+      "title": "领主·Sharp",
+      "revision": 435040,
+      "url": "https://prts.wiki/w/%E9%A2%86%E4%B8%BB%C2%B7Sharp"
+    },
+    {
+      "kind": "operator",
+      "title": "风丸",
+      "revision": 446445,
+      "url": "https://prts.wiki/w/%E9%A3%8E%E4%B8%B8"
+    },
+    {
+      "kind": "operator",
+      "title": "风絮",
+      "revision": 451938,
+      "url": "https://prts.wiki/w/%E9%A3%8E%E7%B5%AE"
+    },
+    {
+      "kind": "operator",
+      "title": "魔王",
+      "revision": 446570,
+      "url": "https://prts.wiki/w/%E9%AD%94%E7%8E%8B"
+    },
+    {
+      "kind": "operator",
+      "title": "鸿雪",
+      "revision": 446488,
+      "url": "https://prts.wiki/w/%E9%B8%BF%E9%9B%AA"
+    },
+    {
+      "kind": "operator",
+      "title": "黍",
+      "revision": 446654,
+      "url": "https://prts.wiki/w/%E9%BB%8D"
+    },
+    {
+      "kind": "operator",
+      "title": "黑键",
+      "revision": 450494,
+      "url": "https://prts.wiki/w/%E9%BB%91%E9%94%AE"
+    },
+    {
+      "kind": "overview",
+      "title": "卫戍协议",
+      "revision": 456412,
+      "url": "https://prts.wiki/w/%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE"
+    },
+    {
+      "kind": "patch",
+      "title": "卫戍协议·规程/更新记录",
+      "revision": 457478,
+      "url": "https://prts.wiki/w/%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE%C2%B7%E8%A7%84%E7%A8%8B/%E6%9B%B4%E6%96%B0%E8%AE%B0%E5%BD%95"
+    },
+    {
+      "kind": "roster",
+      "title": "卫戍协议·规程/PRTS盟约记录/干员数据库",
+      "revision": 456741,
+      "url": "https://prts.wiki/w/%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE%C2%B7%E8%A7%84%E7%A8%8B/PRTS%E7%9B%9F%E7%BA%A6%E8%AE%B0%E5%BD%95/%E5%B9%B2%E5%91%98%E6%95%B0%E6%8D%AE%E5%BA%93"
+    },
+    {
+      "kind": "season",
+      "title": "卫戍协议·规程",
+      "revision": 458404,
+      "url": "https://prts.wiki/w/%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE%C2%B7%E8%A7%84%E7%A8%8B"
+    },
+    {
+      "kind": "strategy",
+      "title": "卫戍协议·规程/PRTS盟约记录/策略报告",
+      "revision": 457275,
+      "url": "https://prts.wiki/w/%E5%8D%AB%E6%88%8D%E5%8D%8F%E8%AE%AE%C2%B7%E8%A7%84%E7%A8%8B/PRTS%E7%9B%9F%E7%BA%A6%E8%AE%B0%E5%BD%95/%E7%AD%96%E7%95%A5%E6%8A%A5%E5%91%8A"
+    },
+    {
+      "kind": "summon",
+      "title": "卡尔顿",
+      "revision": 457263,
+      "url": "https://prts.wiki/w/%E5%8D%A1%E5%B0%94%E9%A1%BF"
+    },
+    {
+      "kind": "summon",
+      "title": "魂灵之影",
+      "revision": 386827,
+      "url": "https://prts.wiki/w/%E9%AD%82%E7%81%B5%E4%B9%8B%E5%BD%B1"
+    }
+  ],
+  "roster": [
+    {
+      "tier": 1,
+      "names": [
+        "卡达"
+      ],
+      "covenants": [
+        "奥术",
+        "灵巧"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 1,
+      "names": [
+        "地灵"
+      ],
+      "covenants": [
+        "莱塔尼亚",
+        "独行"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 1,
+      "names": [
+        "夏栎"
+      ],
+      "covenants": [
+        "助力"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 1,
+      "names": [
+        "幽灵鲨"
+      ],
+      "covenants": [
+        "阿戈尔",
+        "不屈"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 1,
+      "names": [
+        "慕斯"
+      ],
+      "covenants": [
+        "维多利亚"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 1,
+      "names": [
+        "折桠"
+      ],
+      "covenants": [
+        "乌萨斯",
+        "不屈"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 1,
+      "names": [
+        "拉普兰德"
+      ],
+      "covenants": [
+        "叙拉古",
+        "独行"
+      ],
+      "trait_category": "单次叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 1,
+      "names": [
+        "拜松"
+      ],
+      "covenants": [
+        "炎",
+        "坚守"
+      ],
+      "trait_category": "单次叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 1,
+      "names": [
+        "摆渡人"
+      ],
+      "covenants": [
+        "坚守",
+        "不屈"
+      ],
+      "trait_category": "单次叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 1,
+      "names": [
+        "杰克"
+      ],
+      "covenants": [
+        "突袭"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 1,
+      "names": [
+        "深靛"
+      ],
+      "covenants": [
+        "伊比利亚"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 1,
+      "names": [
+        "灰喉"
+      ],
+      "covenants": [
+        "精准"
+      ],
+      "trait_category": "单次叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 1,
+      "names": [
+        "烈夏"
+      ],
+      "covenants": [
+        "乌萨斯"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 1,
+      "names": [
+        "艾丝黛尔"
+      ],
+      "covenants": [
+        "萨尔贡",
+        "独行"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 1,
+      "names": [
+        "褐果"
+      ],
+      "covenants": [
+        "聚合"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 1,
+      "names": [
+        "角峰"
+      ],
+      "covenants": [
+        "谢拉格",
+        "坚守"
+      ],
+      "trait_category": "单次叠加",
+      "trait_status": "unsplit",
+      "source_revision": 456741
+    },
+    {
+      "tier": 1,
+      "names": [
+        "野鬃"
+      ],
+      "covenants": [
+        "卡西米尔",
+        "助力"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 1,
+      "names": [
+        "镜匠"
+      ],
+      "covenants": [
+        "协防干员"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 1,
+      "names": [
+        "陨星"
+      ],
+      "covenants": [
+        "迅捷",
+        "灵巧"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 1,
+      "names": [
+        "霜叶"
+      ],
+      "covenants": [
+        "灵巧"
+      ],
+      "trait_category": "单次叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "Miss.Christine"
+      ],
+      "covenants": [
+        "维多利亚",
+        "奥术"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "云迹"
+      ],
+      "covenants": [
+        "灵巧",
+        "奇迹"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "哈洛德"
+      ],
+      "covenants": [
+        "维多利亚",
+        "谢拉格"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "复奏"
+      ],
+      "covenants": [
+        "莱塔尼亚",
+        "叙拉古",
+        "奇迹"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "奥斯塔"
+      ],
+      "covenants": [
+        "叙拉古"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "unsplit",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "安哲拉"
+      ],
+      "covenants": [
+        "阿戈尔",
+        "助力"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "宴"
+      ],
+      "covenants": [
+        "不屈"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "截云"
+      ],
+      "covenants": [
+        "炎",
+        "精准"
+      ],
+      "trait_category": "单次叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "承曦格雷伊"
+      ],
+      "covenants": [
+        "精准",
+        "灵巧"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "折光"
+      ],
+      "covenants": [
+        "莱塔尼亚",
+        "精准"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "星极"
+      ],
+      "covenants": [
+        "奇迹"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "unsplit",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "星源"
+      ],
+      "covenants": [
+        "助力",
+        "奇迹"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "泡泡"
+      ],
+      "covenants": [
+        "萨尔贡",
+        "坚守"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "波登可"
+      ],
+      "covenants": [
+        "聚合",
+        "迅捷"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "渡桥"
+      ],
+      "covenants": [
+        "远见"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "瑰盐"
+      ],
+      "covenants": [
+        "伊比利亚",
+        "聚合"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "真理"
+      ],
+      "covenants": [
+        "乌萨斯",
+        "奥术"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "unsplit",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "砾"
+      ],
+      "covenants": [
+        "卡西米尔",
+        "不屈"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "莎草"
+      ],
+      "covenants": [
+        "萨尔贡",
+        "聚合"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "蓝毒"
+      ],
+      "covenants": [
+        "伊比利亚"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "蛇屠箱"
+      ],
+      "covenants": [
+        "坚守"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "铸铁"
+      ],
+      "covenants": [
+        "突袭"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "锡人"
+      ],
+      "covenants": [
+        "投资人"
+      ],
+      "trait_category": "单次叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 2,
+      "names": [
+        "雪猎"
+      ],
+      "covenants": [
+        "谢拉格",
+        "精准"
+      ],
+      "trait_category": "单次叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "乌啾"
+      ],
+      "covenants": [
+        "乌萨斯",
+        "聚合"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "伊桑"
+      ],
+      "covenants": [
+        "奥术",
+        "突袭"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "unsplit",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "伺夜"
+      ],
+      "covenants": [
+        "叙拉古",
+        "精准"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "凯瑟琳"
+      ],
+      "covenants": [
+        "维多利亚",
+        "远见"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "初雪"
+      ],
+      "covenants": [
+        "谢拉格",
+        "协防干员",
+        "迅捷"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "卡涅利安",
+        "Pith(卫戍协议)"
+      ],
+      "covenants": [
+        "莱塔尼亚",
+        "萨尔贡",
+        "迅捷"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "历阵锐枪芬"
+      ],
+      "covenants": [
+        "卡西米尔",
+        "远见"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "吉星"
+      ],
+      "covenants": [
+        "奇迹"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "奥尔佳"
+      ],
+      "covenants": [
+        "乌萨斯",
+        "灵巧"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "忍冬",
+        "郁金香(卫戍协议)"
+      ],
+      "covenants": [
+        "叙拉古",
+        "迅捷"
+      ],
+      "trait_category": "单次叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "斯卡蒂",
+        "Sharp(卫戍协议)"
+      ],
+      "covenants": [
+        "阿戈尔",
+        "突袭"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "旅骨"
+      ],
+      "covenants": [
+        "伊比利亚",
+        "精准"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "极光"
+      ],
+      "covenants": [
+        "谢拉格"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "水灯心"
+      ],
+      "covenants": [
+        "维多利亚",
+        "独行",
+        "灵巧"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "unsplit",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "海沫"
+      ],
+      "covenants": [
+        "伊比利亚",
+        "灵巧"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "深巡"
+      ],
+      "covenants": [
+        "阿戈尔",
+        "坚守"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "瑕光",
+        "预备干员-重装(卫戍协议)"
+      ],
+      "covenants": [
+        "卡西米尔",
+        "突袭"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "盟约·辅助干员"
+      ],
+      "covenants": [
+        "调和"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "空弦",
+        "Stormeye(卫戍协议)"
+      ],
+      "covenants": [
+        "精准",
+        "远见"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "罗比菈塔"
+      ],
+      "covenants": [
+        "坚守",
+        "助力"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "耶拉"
+      ],
+      "covenants": [
+        "谢拉格",
+        "奇迹"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "至简"
+      ],
+      "covenants": [
+        "萨尔贡"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "unsplit",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "诗怀雅"
+      ],
+      "covenants": [
+        "炎"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "车尔尼"
+      ],
+      "covenants": [
+        "莱塔尼亚",
+        "坚守"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "青枳"
+      ],
+      "covenants": [
+        "坚守",
+        "迅捷"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "风丸"
+      ],
+      "covenants": [
+        "不屈"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 3,
+      "names": [
+        "风絮"
+      ],
+      "covenants": [
+        "炎",
+        "聚合"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "W",
+        "Stormeye(卫戍协议)"
+      ],
+      "covenants": [
+        "迅捷"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "仇白",
+        "Sharp(卫戍协议)"
+      ],
+      "covenants": [
+        "炎",
+        "灵巧"
+      ],
+      "trait_category": "单次叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "余",
+        "Mechanist(卫戍协议)"
+      ],
+      "covenants": [
+        "炎"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "华法琳"
+      ],
+      "covenants": [
+        "灵巧",
+        "聚合"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "夜莺",
+        "Touch(卫戍协议)"
+      ],
+      "covenants": [
+        "聚合",
+        "协防干员"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "安洁莉娜",
+        "Raidian(卫戍协议)"
+      ],
+      "covenants": [
+        "叙拉古",
+        "奇迹"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "寒檀"
+      ],
+      "covenants": [
+        "远见"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "山",
+        "预备干员-近卫(卫戍协议)"
+      ],
+      "covenants": [
+        "投资人"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "unsplit",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "异客",
+        "Pith(卫戍协议)"
+      ],
+      "covenants": [
+        "萨尔贡",
+        "奥术"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "归溟幽灵鲨",
+        "Misery(卫戍协议)"
+      ],
+      "covenants": [
+        "阿戈尔"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "斥罪",
+        "Mechanist(卫戍协议)"
+      ],
+      "covenants": [
+        "叙拉古",
+        "不屈"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "森蚺",
+        "Sharp(卫戍协议)"
+      ],
+      "covenants": [
+        "萨尔贡",
+        "不屈"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "水月",
+        "Misery(卫戍协议)"
+      ],
+      "covenants": [
+        "阿戈尔",
+        "灵巧"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "流明"
+      ],
+      "covenants": [
+        "伊比利亚",
+        "聚合"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "涤火杰西卡",
+        "Mechanist(卫戍协议)"
+      ],
+      "covenants": [
+        "维多利亚",
+        "坚守"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "淬羽赫默"
+      ],
+      "covenants": [
+        "助力"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "温蒂",
+        "Misery(卫戍协议)"
+      ],
+      "covenants": [
+        "伊比利亚",
+        "坚守"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "灵知",
+        "Raidian(卫戍协议)"
+      ],
+      "covenants": [
+        "谢拉格"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "玛恩纳",
+        "领主·Sharp"
+      ],
+      "covenants": [
+        "卡西米尔"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "白铁",
+        "Raidian(卫戍协议)"
+      ],
+      "covenants": [
+        "维多利亚",
+        "助力"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "unsplit",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "维伊"
+      ],
+      "covenants": [
+        "乌萨斯"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "艾雅法拉",
+        "预备干员-术师(卫戍协议)"
+      ],
+      "covenants": [
+        "莱塔尼亚",
+        "奥术"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "赫德雷",
+        "Sharp(卫戍协议)"
+      ],
+      "covenants": [
+        "突袭"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "赫拉格",
+        "预备干员-近卫(卫戍协议)"
+      ],
+      "covenants": [
+        "乌萨斯",
+        "突袭"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "远牙",
+        "Stormeye(卫戍协议)"
+      ],
+      "covenants": [
+        "卡西米尔",
+        "精准"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "霍尔海雅",
+        "Pith(卫戍协议)"
+      ],
+      "covenants": [
+        "奥术",
+        "精准"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 4,
+      "names": [
+        "黑键",
+        "Pith(卫戍协议)"
+      ],
+      "covenants": [
+        "莱塔尼亚"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "Mon3tr",
+        "Touch(卫戍协议)"
+      ],
+      "covenants": [
+        "协防干员"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "“暴躁铁皮”"
+      ],
+      "covenants": [
+        "协防干员"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "乌尔比安",
+        "预备干员-近卫(卫戍协议)"
+      ],
+      "covenants": [
+        "阿戈尔"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "佩佩",
+        "Sharp(卫戍协议)"
+      ],
+      "covenants": [
+        "萨尔贡",
+        "灵巧"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "冻河",
+        "Stormeye(卫戍协议)"
+      ],
+      "covenants": [
+        "乌萨斯",
+        "迅捷"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "凛御银灰",
+        "郁金香(卫戍协议)"
+      ],
+      "covenants": [
+        "谢拉格",
+        "灵巧",
+        "投资人"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "可露希尔",
+        "郁金香(卫戍协议)"
+      ],
+      "covenants": [
+        "投资人"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "圣聆初雪",
+        "Pith(卫戍协议)"
+      ],
+      "covenants": [
+        "谢拉格",
+        "奥术"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "塞雷娅",
+        "Mechanist(卫戍协议)"
+      ],
+      "covenants": [
+        "坚守",
+        "协防干员"
+      ],
+      "trait_category": "特异化",
+      "trait_status": "unsplit",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "怒潮凛冬",
+        "领主·Sharp"
+      ],
+      "covenants": [
+        "乌萨斯",
+        "奇迹"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "棘刺",
+        "领主·Sharp"
+      ],
+      "covenants": [
+        "伊比利亚",
+        "奥术"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "歌蕾蒂娅"
+      ],
+      "covenants": [
+        "阿戈尔"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "溯光星源"
+      ],
+      "covenants": [
+        "奥术",
+        "迅捷"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "焰尾",
+        "预备干员-先锋(卫戍协议)"
+      ],
+      "covenants": [
+        "卡西米尔",
+        "迅捷"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "纯烬艾雅法拉",
+        "Touch(卫戍协议)"
+      ],
+      "covenants": [
+        "聚合",
+        "莱塔尼亚",
+        "远见"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "维娜·维多利亚",
+        "领主·Sharp"
+      ],
+      "covenants": [
+        "维多利亚",
+        "奇迹"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "老鲤",
+        "Misery(卫戍协议)"
+      ],
+      "covenants": [
+        "投资人",
+        "炎"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "艾丽妮",
+        "预备干员-近卫(卫戍协议)"
+      ],
+      "covenants": [
+        "伊比利亚",
+        "独行"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "薇薇安娜",
+        "郁金香(卫戍协议)"
+      ],
+      "covenants": [
+        "莱塔尼亚",
+        "卡西米尔",
+        "奥术"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "贝洛内",
+        "Sharp(卫戍协议)"
+      ],
+      "covenants": [
+        "叙拉古",
+        "突袭"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "迷迭香",
+        "Stormeye(卫戍协议)"
+      ],
+      "covenants": [
+        "精准",
+        "助力"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "铃兰",
+        "Raidian(卫戍协议)"
+      ],
+      "covenants": [
+        "叙拉古",
+        "聚合"
+      ],
+      "trait_category": "特异化",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "阿米娅"
+      ],
+      "covenants": [
+        "奇迹"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "隐德来希",
+        "Sharp(卫戍协议)"
+      ],
+      "covenants": [
+        "灵巧",
+        "不屈"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "鸿雪",
+        "Stormeye(卫戍协议)"
+      ],
+      "covenants": [
+        "萨尔贡",
+        "精准"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 5,
+      "names": [
+        "黍",
+        "Mechanist(卫戍协议)"
+      ],
+      "covenants": [
+        "炎",
+        "远见"
+      ],
+      "trait_category": "单次叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 6,
+      "names": [
+        "克莱门莎",
+        "领主·Sharp"
+      ],
+      "covenants": [
+        "阿戈尔"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 6,
+      "names": [
+        "史尔特尔",
+        "Sharp(卫戍协议)"
+      ],
+      "covenants": [
+        "突袭",
+        "不屈"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 6,
+      "names": [
+        "塔露拉",
+        "Sharp(卫戍协议)"
+      ],
+      "covenants": [
+        "乌萨斯",
+        "奥术",
+        "协防干员"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 6,
+      "names": [
+        "夕",
+        "Pith(卫戍协议)"
+      ],
+      "covenants": [
+        "炎",
+        "奥术"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 6,
+      "names": [
+        "妮芙",
+        "预备干员-术师(卫戍协议)"
+      ],
+      "covenants": [
+        "迅捷",
+        "远见"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 6,
+      "names": [
+        "帕拉斯",
+        "Mechanist(卫戍协议)"
+      ],
+      "covenants": [
+        "灵巧",
+        "助力"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 6,
+      "names": [
+        "引星棘刺",
+        "Misery(卫戍协议)"
+      ],
+      "covenants": [
+        "伊比利亚",
+        "迅捷"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 6,
+      "names": [
+        "机械师"
+      ],
+      "covenants": [
+        "协防干员",
+        "坚守"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 6,
+      "names": [
+        "浊心斯卡蒂",
+        "Raidian(卫戍协议)"
+      ],
+      "covenants": [
+        "阿戈尔",
+        "聚合"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 6,
+      "names": [
+        "烛煌",
+        "预备干员-术师(卫戍协议)"
+      ],
+      "covenants": [
+        "炎",
+        "维多利亚",
+        "迅捷"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 6,
+      "names": [
+        "真言",
+        "预备干员-术师(卫戍协议)"
+      ],
+      "covenants": [
+        "萨尔贡"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 6,
+      "names": [
+        "缪尔赛思",
+        "郁金香(卫戍协议)"
+      ],
+      "covenants": [
+        "协防干员"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 6,
+      "names": [
+        "耀骑士临光",
+        "预备干员-近卫(卫戍协议)"
+      ],
+      "covenants": [
+        "卡西米尔",
+        "突袭"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 6,
+      "names": [
+        "荒芜拉普兰德",
+        "Pith(卫戍协议)"
+      ],
+      "covenants": [
+        "叙拉古",
+        "奥术"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 6,
+      "names": [
+        "蕾缪安",
+        "Stormeye(卫戍协议)"
+      ],
+      "covenants": [
+        "精准",
+        "迅捷"
+      ],
+      "trait_category": "作战能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 6,
+      "names": [
+        "逻各斯",
+        "Pith(卫戍协议)"
+      ],
+      "covenants": [
+        "奥术",
+        "远见"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 6,
+      "names": [
+        "遥",
+        "Raidian(卫戍协议)"
+      ],
+      "covenants": [
+        "聚合",
+        "奇迹"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 6,
+      "names": [
+        "酒神",
+        "Raidian(卫戍协议)"
+      ],
+      "covenants": [
+        "维多利亚"
+      ],
+      "trait_category": "整备能力",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 6,
+      "names": [
+        "锏",
+        "Sharp(卫戍协议)"
+      ],
+      "covenants": [
+        "卡西米尔",
+        "谢拉格",
+        "莱塔尼亚"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    },
+    {
+      "tier": 6,
+      "names": [
+        "魔王"
+      ],
+      "covenants": [
+        "调和"
+      ],
+      "trait_category": "持续叠加",
+      "trait_status": "split",
+      "source_revision": 456741
+    }
+  ]
+}

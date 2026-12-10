@@ -44,7 +44,9 @@ class Round15BossTests(unittest.TestCase):
                 })
                 self.assertEqual(row[side]["mean_dps"], direct["mean_dps"])
                 self.assertEqual(row[side]["battle_window"]["mean_damage"], direct["battle_window"]["mean_damage"])
-        equal = result["equal_mean"]
+        self.assertNotIn("equal_mean", result)
+        equal = compare_round15_clementia_bosses(plan_a=PLAN_A, plan_b=PLAN_B, trials=8, aggregate=True)["equal_mean"]
+        self.assertEqual(equal["weights"], dict.fromkeys("胄铳管械茧鳍", 1 / 6))
         self.assertEqual(equal["plan_a"]["mean_dps"], round(fmean(row["plan_a"]["mean_dps"] for row in rows), 2))
         self.assertEqual(equal["plan_b"]["battle_window"]["mean_dps"],
                          round(fmean(row["plan_b"]["battle_window"]["mean_dps"] for row in rows), 2))
@@ -59,7 +61,7 @@ class Round15BossTests(unittest.TestCase):
         profiles = [row["boss"] for row in result["bosses"]]
         self.assertEqual([profile["physical_reduction_percent"] for profile in profiles], [0, 0, 0, 50, 0, 75])
         self.assertEqual([profile["all_damage_reduction_percent"] for profile in profiles], [0, 0, 0, 50, 0, 0])
-        self.assertEqual(result["equal_mean"]["battle_dps_delta_a_minus_b"], 0)
+        self.assertTrue(all(row["battle_dps_delta_a_minus_b"] == 0 for row in result["bosses"]))
 
     def test_applies_explicit_scope_only_to_the_given_boss_and_plan(self):
         plans = {"plan_a": {**PLAN_A, "scope_damage_multiplier": 1.5}, "plan_b": {**PLAN_B, "scope_damage_multiplier": 1.3}}
@@ -73,7 +75,7 @@ class Round15BossTests(unittest.TestCase):
 
     def test_hides_fixed_window_dps_delta_when_simulation_lacks_remaining_events(self):
         plan = {**PLAN_A, "start_time_s": 0, "max_duration_s": 1}
-        result = compare_round15_clementia_bosses(plan_a=plan, plan_b=plan, battle_duration_s=20, trials=2)
+        result = compare_round15_clementia_bosses(plan_a=plan, plan_b=plan, battle_duration_s=20, trials=2, aggregate=True)
         self.assertTrue(all(row["battle_dps_delta_a_minus_b"] is None for row in result["bosses"]))
         self.assertEqual(result["equal_mean"]["plan_a"]["battle_window"]["incomplete_trials"], 12)
         self.assertIsNone(result["equal_mean"]["battle_dps_delta_a_minus_b"])

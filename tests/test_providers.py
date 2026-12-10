@@ -1,11 +1,16 @@
 import asyncio
 import json
 import unittest
+from datetime import datetime, timezone
+from unittest.mock import patch
 
 import httpx
-from openai import APIStatusError, APITimeoutError, AsyncOpenAI
+from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI, DefaultAsyncHttpxClient
 
-from stronghold.providers import DeepSeekProvider, OpenAIProvider, ToolCall
+from stronghold.providers import DeepSeekProvider, IncompleteModelResponse, OpenAIProvider, ToolCall
+from stronghold.progress import capture_progress
+from stronghold.routing import AnalysisProfile, RouteResult, Topic
+from stronghold.settings import make_provider, make_topic_router
 from stronghold.usage import mark_model_timeout, measure_usage
 
 
@@ -19,6 +24,133 @@ FUNCTION_TOOL = {
 
 
 class ProviderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_openai_proxy_failover_after_five_retries(self):
+        from stronghold.providers import proxy_session
+
+        for mode in ("success", "both_fail", "backup_timeout", "denied"):
+            with self.subTest(mode=mode):
+                primary, backup, stages = [], [], []
+
+                def handler(request):
+                    primary.append(request)
+                    if mode == "denied":
+                        return httpx.Response(401, json={"error": {"message": "denied"}})
+                    raise httpx.ConnectError("primary link down")
+
+                def alternate(request):
+                    backup.append(request)
+                    if mode == "both_fail":
+                        raise httpx.ConnectTimeout("alternate link down")
+                    if mode == "backup_timeout":
+                        raise httpx.ReadTimeout("alternate response timed out")
+                    return httpx.Response(200, json={
+                        "id": "rsp_backup", "object": "response", "status": "completed", "output": [],
+                        "model": "gpt-6.2-sol", "service_tier": "default",
+                    })
+
+                async def progress(stage):
+                    stages.append(stage)
+
+                def transport(target, **options):
+                    return DefaultAsyncHttpxClient(transport=httpx.MockTransport(target),
+                                                   event_hooks=options.get("event_hooks"))
+
+                with (
+                    patch("stronghold.settings.DefaultAsyncHttpxClient",
+                          side_effect=lambda **options: transport(handler, **options)),
+                    patch("stronghold.providers.DefaultAsyncHttpxClient",
+                          side_effect=lambda **options: transport(alternate, **options)),
+                    patch.object(AsyncOpenAI, "_calculate_retry_timeout", return_value=0),
+                ):
+                    provider = make_provider(values={"OPENAI_API_KEY": "fixture-api-key-for-retry",
+                                                    "OPENAI_FALLBACK_PROXY_URL": "http://backup.example.test:8000"})
+                    async with provider.client, proxy_session():
+                        with measure_usage() as usage, capture_progress(progress):
+                            if mode == "success":
+                                await provider.request("initial", [], [])
+                                await provider.request("continue", [], [])
+                            elif mode in {"both_fail", "backup_timeout"}:
+                                with self.assertRaises(APIConnectionError):
+                                    await provider.request("initial", [], [])
+                            else:
+                                with self.assertRaises(APIStatusError):
+                                    await provider.request("initial", [], [])
+                if mode == "denied":
+                    self.assertEqual((len(primary), len(backup), stages), (1, 0, []))
+                    continue
+                self.assertEqual([r.headers["x-stainless-retry-count"] for r in primary], list("012345"))
+                self.assertEqual(json.loads(primary[-1].content), json.loads(backup[0].content))
+                outcome = {"success": "proxy_restored", "both_fail": "proxy_failed", "backup_timeout": "proxy_timeout"}
+                self.assertEqual(stages, ["proxy_switch", outcome[mode]])
+                self.assertEqual((len(backup), usage.calls), (2, 8) if mode == "success" else (1, 7))
+
+    async def test_default_jev_fallback_uses_terra_without_web_tools_and_records_its_cost(self):
+        def handler(request):
+            body = json.loads(request.content)
+            self.assertEqual(body["model"], "gpt-6.1-terra")
+            self.assertEqual(body["reasoning"], {"effort": "low"})
+            self.assertEqual(body["tools"], [])
+            self.assertEqual(body["text"]["format"]["type"], "json_schema")
+            self.assertTrue(body["text"]["format"]["strict"])
+            self.assertEqual(len(body["input"]), 1)
+            self.assertFalse(body["store"])
+            return httpx.Response(200, json={
+                "id": "rsp_router", "object": "response", "status": "completed", "service_tier": "default",
+                "model": "gpt-6.1-terra", "reasoning": {"effort": "low"},
+                "output": [{"type": "message", "id": "msg_1", "role": "assistant", "status": "completed",
+                            "content": [{"type": "output_text", "text": '{"topic":"stronghold","profile":"decision"}',
+                                         "annotations": []}]}],
+                "usage": {"input_tokens": 1000, "output_tokens": 100, "total_tokens": 1100,
+                          "input_tokens_details": {"cached_tokens": 200, "cache_write_tokens": 100}},
+            })
+
+        async with AsyncOpenAI(
+            api_key="sample", base_url="https://api.example.test/v1",
+            http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        ) as client:
+            provider = OpenAIProvider(client, "gpt-6.2-sol", "default", "max")
+            router = make_topic_router(values={}, model_provider=provider)
+            self.addAsyncCleanup(router.aclose)
+            with measure_usage() as usage:
+                result = await router.route("卫戍协议的叙拉古要转谢还是转维？")
+        self.assertEqual(result, RouteResult(Topic.STRONGHOLD, AnalysisProfile.DECISION))
+        self.assertEqual((usage.calls, usage.jev_calls, usage.priced_calls), (1, 0, 1))
+        self.assertEqual(usage.totals().cost_nanos, 1_335_000)
+
+    async def test_configured_model_retries_transport_and_rate_limit_and_counts_attempts(self):
+        attempts = []
+
+        def handler(request):
+            attempts.append(request.headers["x-stainless-retry-count"])
+            if len(attempts) == 1:
+                raise httpx.RemoteProtocolError("disconnect")
+            if 2 <= len(attempts) <= 5:
+                return httpx.Response(429, headers={"Retry-After-Ms": "1"}, json={"error": {"message": "test"}})
+            if len(attempts) == 7:
+                return httpx.Response(401, json={"error": {"message": "test"}})
+            return httpx.Response(200, json={
+                "id": "rsp_retry", "object": "response", "status": "completed", "output": [],
+                "model": "gpt-6.2-sol", "service_tier": "default",
+                "usage": {"input_tokens": 1000, "output_tokens": 100, "total_tokens": 1100,
+                          "input_tokens_details": {"cached_tokens": 0, "cache_write_tokens": 0}},
+            })
+
+        def mock_sdk_transport(**kwargs):
+            return DefaultAsyncHttpxClient(transport=httpx.MockTransport(handler), **kwargs)
+
+        with patch("stronghold.settings.DefaultAsyncHttpxClient", mock_sdk_transport):
+            provider = make_provider(values={"OPENAI_API_KEY": "fixture-api-key-for-retry"})
+        async with provider.client:
+            with measure_usage() as usage:
+                await provider.request("temporary failure", [], [])
+            with self.assertRaises(APIStatusError) as denied:
+                await provider.request("invalid credentials", [], [])
+        self.assertEqual(attempts, ["0", "1", "2", "3", "4", "5", "0"])
+        self.assertEqual(denied.exception.status_code, 401)
+        self.assertEqual((usage.calls, usage.priced_calls), (6, 1))
+        self.assertIn("$0.00（约 ¥0.02） · 已计价 1/6", usage.footer(1))
+        self.assertIn("API 自动重试，前次未收到用量（5 次）", usage.footer(1))
+
     async def test_message_usage_counts_cached_tokens_and_partial_failed_round(self):
         def handler(request):
             if json.loads(request.content)["instructions"] == "failure":
@@ -43,8 +175,8 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(APIStatusError):
                     await provider.request("failure", [], [])
         self.assertEqual(usage.footer(12.345), (
-            "本次处理｜耗时 12.3 秒 · 模型 API 2 次 · gpt-6.2-sol/max\n"
-            "Token 输入 20,000 / 输出 550（含推理 350） · 模型费用估算 US$0.0390（仅计 1/2 次）\n"
+            "处理记录 · GPT-6.2 Sol/Max · 12.3s · API 2 次\n"
+            "Token 20,000 in / 550 out · $0.04（约 ¥0.26） · 已计价 1/2\n"
             "API 返回 HTTP 503，未收到用量（1 次）"
         ))
 
@@ -68,7 +200,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             with measure_usage() as missing:
                 await provider.request("no usage", [], [])
 
-        self.assertIn("Token 用量未知 · 费用暂无法估算", timed_out.footer(300))
+        self.assertIn("Token ? in / ? out · 费用未知", timed_out.footer(300))
         self.assertIn("等待模型超时，未收到用量（1 次）", timed_out.footer(300))
         self.assertIn("API 响应缺少用量（1 次）", missing.footer(1))
 
@@ -127,12 +259,12 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
                 return usage.footer(0.2)
 
             one, two = await asyncio.gather(answer(300), answer(700))
-        self.assertIn("模型 API 1 次", one)
-        self.assertIn("模型 API 1 次", two)
-        self.assertIn("输入 300", one)
-        self.assertIn("输入 700", two)
+        self.assertIn("API 1 次", one)
+        self.assertIn("API 1 次", two)
+        self.assertIn("300 in", one)
+        self.assertIn("700 in", two)
         with measure_usage() as no_api:
-            self.assertTrue(no_api.footer(0).endswith("模型 API 0 次 · 费用 US$0"))
+            self.assertTrue(no_api.footer(0).endswith("API 0 次 · $0.00（约 ¥0.00）"))
 
     async def test_openai_standard_tier_reports_max_effort_and_token_usage(self):
         def handler(request):
@@ -284,6 +416,74 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await provider.probe(), {
                 "provider": "deepseek", "model": "deepseek-v4-pro", "thinking": False, "reply": "OK",
             })
+
+    async def test_deepseek_retries_a_truncated_tool_turn_once_without_replaying_it(self):
+        for recovered in (True, False):
+            with self.subTest(recovered=recovered):
+                payloads = []
+                calls = [{"type": "function", "id": "call_fresh", "function": {"name": "lookup", "arguments": "{}"}}]
+
+                def handler(request):
+                    payload = json.loads(request.content)
+                    payloads.append(payload)
+                    full = recovered and len(payloads) == 2
+                    message = {"role": "assistant", "content": None, "reasoning_content": "synthetic",
+                               "tool_calls": calls if full else [
+                                   {"type": "function", "id": "call_truncated",
+                                    "function": {"name": "lookup", "arguments": "{"}},
+                               ]}
+                    return httpx.Response(200, json={
+                        "id": "chat_length", "object": "chat.completion", "created": 1, "model": "deepseek-flash",
+                        "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls" if full else "length"}],
+                    })
+
+                async with AsyncOpenAI(
+                    api_key="sample", base_url="https://deepseek.example.test",
+                    http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+                ) as client:
+                    provider = DeepSeekProvider(client, "deepseek-flash", reasoning_effort="high")
+                    history = [{"role": "user", "content": "继续核对上一轮结果"},
+                               provider.tool_result("earlier_call", '{"damage":500}')]
+                    with measure_usage() as usage:
+                        if recovered:
+                            turn = await provider.request("system", history, [FUNCTION_TOOL])
+                            self.assertEqual(turn.calls, [ToolCall("lookup", "{}", "call_fresh")])
+                        else:
+                            with self.assertRaises(IncompleteModelResponse) as caught:
+                                await provider.request("system", history, [FUNCTION_TOOL])
+                            self.assertEqual(caught.exception.reason, "max_output_tokens")
+                self.assertEqual(usage.calls, 2)
+                self.assertEqual(payloads[0]["messages"], payloads[1]["messages"])
+                self.assertEqual(payloads[0]["reasoning_effort"], payloads[1]["reasoning_effort"])
+                self.assertGreater(payloads[1]["max_tokens"], payloads[0]["max_tokens"])
+
+    async def test_deepseek_prices_reported_cache_usage_by_beijing_time(self):
+        for moment, currency, expected in (
+            (datetime(2026, 12, 10, 1, tzinfo=timezone.utc), "USD", 253_460_340),
+            (datetime(2026, 12, 10, 4, tzinfo=timezone.utc), "USD", 126_730_170),
+            (datetime(2026, 12, 12, 1, tzinfo=timezone.utc), "USD", 126_730_170),
+            (datetime(2026, 10, 1, 1, tzinfo=timezone.utc), "USD", 126_730_170),
+            (datetime(2026, 12, 10, 6, tzinfo=timezone.utc), "CNY", 252_000_000),
+        ):
+            with self.subTest(moment=moment, currency=currency):
+                result = {
+                    "id": "chat_1", "object": "chat.completion", "created": int(moment.timestamp()),
+                    "model": "deepseek-flash", "choices": [{"index": 0, "finish_reason": "stop",
+                        "message": {"role": "assistant", "content": "OK"}}],
+                    "usage": {"prompt_tokens": 400_000, "completion_tokens": 5_000, "total_tokens": 405_000,
+                              "prompt_cache_hit_tokens": 300_000, "prompt_cache_miss_tokens": 100_000},
+                }
+                async with AsyncOpenAI(
+                    api_key="sample", base_url="https://deepseek.example.test",
+                    http_client=httpx.AsyncClient(transport=httpx.MockTransport(lambda _: httpx.Response(200, json=result))),
+                ) as client:
+                    with measure_usage() as usage:
+                        await DeepSeekProvider(client, "deepseek-flash", billing_currency=currency).probe()
+                self.assertEqual(usage.totals().priced_calls, 1)
+                self.assertEqual(usage.totals().cost_nanos, 0)
+                self.assertEqual(usage.totals().deepseek_cost_cny_nanos, expected)
+                self.assertIn("DeepSeek V4.1 Flash/High", usage.footer(1))
+                self.assertNotIn("费用未知", usage.footer(1))
 
     async def test_deepseek_standalone_search_limits_query_and_rejects_untrusted_urls(self):
         def handler(request):

@@ -13,7 +13,8 @@ from typing import TypeVar
 
 
 LOGGER = logging.getLogger(__name__)
-_MAX_CONFIGURED_WORKERS = 64
+SIM_WORKERS_DEFAULT = "2"
+SIM_WORKERS_MAX = 64
 _Batch = TypeVar("_Batch")
 _Result = TypeVar("_Result")
 
@@ -92,13 +93,13 @@ _ACTIVE_POOL: ContextVar[_SimulationPool | None] = ContextVar("simulation_pool",
 
 
 def configured_worker_count(value: str | None = None) -> int:
-    configured = os.environ.get("STRONGHOLD_SIM_WORKERS", "2") if value is None else value
+    configured = os.environ.get("STRONGHOLD_SIM_WORKERS", SIM_WORKERS_DEFAULT) if value is None else value
     try:
         workers = int(configured)
     except ValueError:
         workers = 0
-    if not 1 <= workers <= _MAX_CONFIGURED_WORKERS:
-        raise ValueError(f"STRONGHOLD_SIM_WORKERS 必须是 1 到 {_MAX_CONFIGURED_WORKERS} 的整数")
+    if not 1 <= workers <= SIM_WORKERS_MAX:
+        raise ValueError(f"STRONGHOLD_SIM_WORKERS 必须是 1 到 {SIM_WORKERS_MAX} 的整数")
     return workers
 
 

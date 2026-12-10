@@ -8,6 +8,8 @@ from stat import S_IMODE
 from unittest.mock import patch
 from warnings import warn
 
+from openai import DefaultAsyncHttpxClient
+
 from stronghold.routing import RoutingMode
 from stronghold.settings import (
     apply_bridge_secrets, bridge_launch_settings, jev_config, load_config, make_provider, make_topic_router,
@@ -64,10 +66,11 @@ class SettingsTests(unittest.TestCase):
 
             self.assertEqual(path.read_bytes(), original)
 
-    def test_jev_provider_is_pinned_to_typesafe(self):
+    def test_jev_provider_uses_the_native_typesafe_key_and_rejects_unknown_providers(self):
         settings = {
             "JEV_PROVIDER": "typesafe", "JEV_API_KEY": "test-jev", "JEV_MODEL": "test-model",
             "JEV_PROXY_URL": " http://127.0.0.1:17890 ",
+            "OPENROUTER_API_KEY": "test-openrouter-key",
         }
         with patch.dict(os.environ, settings, clear=True):
             self.assertEqual(jev_config(), {
@@ -78,6 +81,23 @@ class SettingsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "typesafe"):
                 jev_config()
 
+    def test_openrouter_jev_uses_only_the_openrouter_credential(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "openrouter-api.txt"
+            path.write_text("test-openrouter-file-key\n", encoding="utf-8")
+            values = {
+                "JEV_PROVIDER": "openrouter",
+                "JEV_API_KEY": "test-typesafe-key",
+                "OPENROUTER_API_KEY_FILE": str(path),
+            }
+            self.assertEqual(jev_config(values=values), {
+                "api_key": "test-openrouter-file-key", "provider": "openrouter", "model": None, "proxy_url": None,
+            })
+            self.assertEqual(jev_config(values={**values, "OPENROUTER_API_KEY": "test-openrouter-env-key"})["api_key"],
+                             "test-openrouter-env-key")
+            del values["OPENROUTER_API_KEY_FILE"]
+            self.assertIsNone(jev_config(values=values)["api_key"])
+
     def test_jev_mode_is_explicit_and_independent_of_reference_search_controls(self):
         with patch.dict(os.environ, {
             "JEV_API_KEY": "sample-key",
@@ -85,10 +105,16 @@ class SettingsTests(unittest.TestCase):
             "PRTS_LIVE_SEARCH": "false",
             "MODEL_PUBLIC_SEARCH": "false",
         }, clear=True):
+            router = make_topic_router()
+            self.assertEqual(router.mode, RoutingMode.JEV)
+            self.assertTrue(router.enabled)
+            asyncio.run(router.aclose())
+            os.environ["JEV_MODE"] = "local"
             with patch("stronghold.settings.jev_config", side_effect=AssertionError("local must not read credentials")):
                 router = make_topic_router()
                 self.assertEqual(router.mode, RoutingMode.LOCAL)
                 self.assertFalse(router.enabled)
+                self.assertFalse(router.skill_intent)
                 asyncio.run(router.aclose())
             for value in ("shadow", "jev"):
                 os.environ["JEV_MODE"] = value
@@ -99,6 +125,23 @@ class SettingsTests(unittest.TestCase):
             os.environ["JEV_MODE"] = "external"
             with self.assertRaisesRegex(ValueError, "JEV_MODE"):
                 make_topic_router()
+
+    def test_jev_skill_intent_loads_credentials_with_local_topic_routing(self):
+        values = {
+            "JEV_MODE": "local", "JEV_SKILL_INTENT": "true", "JEV_API_KEY": "sample-key",
+            "OPENAI_API_KEY": "sk-fake-openai-key-for-settings-test",
+        }
+        provider = make_provider(values=values)
+        self.addCleanup(lambda: asyncio.run(provider.client.close()))
+        router = make_topic_router(values=values, model_provider=provider)
+        self.addCleanup(lambda: asyncio.run(router.aclose()))
+
+        self.assertEqual(router.mode, RoutingMode.LOCAL)
+        self.assertTrue(router.skill_intent)
+        self.assertTrue(router.enabled)
+        self.assertIsNone(router._model_fallback)
+        with self.assertRaisesRegex(ValueError, "JEV_SKILL_INTENT"):
+            make_topic_router(values={**values, "JEV_SKILL_INTENT": "maybe"})
 
     def test_bridge_receives_only_explicit_local_settings(self):
         settings = {
@@ -133,6 +176,25 @@ class SettingsTests(unittest.TestCase):
             with patch.dict(os.environ, {"QQ_BOT_ID_FILE": str(account_file)}, clear=True):
                 self.assertEqual(qq_account(), "1234567890")
 
+    def test_explicit_openai_proxy_applies_only_to_openai_transport(self):
+        values = {
+            "OPENAI_API_KEY": "sk-sample-openai-key-for-settings-test",
+            "DEEPSEEK_API_KEY": "sk-sample-deepseek-key-for-settings-test",
+            "OPENAI_PROXY_URL": "http://test-user:test-password@127.0.0.1:17892",
+        }
+        with patch("stronghold.settings.DefaultAsyncHttpxClient", wraps=DefaultAsyncHttpxClient) as create_client:
+            first = make_provider(values=values)
+            second = make_provider(values={**values, "MODEL_PROVIDER": "deepseek"})
+        try:
+            options = create_client.call_args_list[0].kwargs
+            self.assertEqual(options["proxy"].url.host, "127.0.0.1")
+            self.assertEqual(options["proxy"].auth, ("test-user", "test-password"))
+            self.assertIn("request", options["event_hooks"])
+            self.assertNotIn("proxy", create_client.call_args_list[1].kwargs)
+        finally:
+            asyncio.run(first.client.close())
+            asyncio.run(second.client.close())
+
     def test_provider_selection_keeps_credentials_and_hosts_separate(self):
         with tempfile.TemporaryDirectory() as directory:
             openai_file = Path(directory) / "openai.txt"
@@ -153,8 +215,8 @@ class SettingsTests(unittest.TestCase):
                     self.assertEqual(second.client.base_url.host, "api.deepseek.com")
                     self.assertEqual(first.client.api_key, openai_file.read_text().strip())
                     self.assertEqual(second.client.api_key, deepseek_file.read_text().strip())
-                    self.assertEqual(first.client.timeout.read, 300.0)
-                    self.assertEqual(second.client.timeout.read, 300.0)
+                    self.assertEqual(first.client.timeout.read, 1800.0)
+                    self.assertEqual(second.client.timeout.read, 1800.0)
                     self.assertEqual(first.client.timeout.connect, 8.0)
                     self.assertEqual(second.client.timeout.connect, 8.0)
                 finally:

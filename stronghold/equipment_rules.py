@@ -3,6 +3,7 @@
 from dataclasses import asdict, dataclass
 from math import floor, prod
 
+from .operator_aliases import EQUIPMENT_ALIASES
 from .store import KnowledgeStore
 
 
@@ -15,7 +16,6 @@ CLIENT_SOURCE = {
 EQUIPMENT_SLOTS = 2
 _MORPH = "变形同构体"
 _SCOPE = "精准狙击镜"
-_ALIASES = {"转职球": _MORPH, "狙击镜": _SCOPE}
 _MERGEABLE = frozenset((
     "维式重锤 坚守盾牌 盟约之币 随身身份牌 源石溶剂 虹彩活血饮料 雪祀之衣 不屈弹射器 紧急调度券 战栗维式重锤 "
     "萨尔贡浓茶 精打细算玩偶 简易通讯机 见钱眼开玩偶 卫戍推荐信 聚合急救箱 灵巧涡轮手套 叙拉古正装 精准狙击镜 炎国短刀 "
@@ -117,7 +117,7 @@ def _read_items(value: list[dict] | None, field: str) -> list[_Gear]:
         name = row.get("name")
         if not isinstance(name, str) or not 1 <= len(name.strip()) <= 40:
             raise ValueError("请填写装备名称。")
-        name = _ALIASES.get(name.strip(), name.strip())
+        name = EQUIPMENT_ALIASES.get(name.strip(), name.strip())
         quality = row.get("quality", "进阶" if name in _FUSIONS.values() else "基础")
         if quality not in ("基础", "进阶") or (name in _FUSIONS.values() and quality != "进阶"):
             raise ValueError("装备品质应使用基础或进阶，已合成装备按进阶处理。")
@@ -174,6 +174,7 @@ _OWN_STATS = {
     "奥术法阵": {"resistance_add": (20, 30), "silence_seconds": (5, 5)},
     "萨尔贡浓茶": {"natural_sp_per_s_add": (0.15, 0.25)},
     "叙拉古正装": {"attack_speed_add": (15, 25), "adjacent_ally_attack_speed_add": (10, 15)},
+    "谢拉格不融冰": {"cold_on_damage_nominal_chance_pct": (12, 20), "cold_seconds": (1.5, 1.5)},
     "天马之耀": {"attack_percent_add": (50, 50), "max_hp_percent_add": (60, 60),
                 "heal_max_hp_percent_per_s": (8, 8), "extra_true_damage_percent_of_attack": (30, 30)},
     "双模机械臂": {"attack_percent_add": (30, 50)},

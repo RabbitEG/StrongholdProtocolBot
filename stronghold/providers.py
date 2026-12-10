@@ -1,18 +1,50 @@
 """Provider-specific model calls and tool continuation formats."""
 
 import logging
-from dataclasses import dataclass, field
+from contextlib import AsyncExitStack, asynccontextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
-from openai import AsyncOpenAI
+import httpx
+from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpenAI, DefaultAsyncHttpxClient
 
+from .answer_receipt import record_answer_event
+from .battle_engine import BATTLE_NAME
+from .progress import notify_progress
 from .usage import track_api_call
 
 
 PUBLIC_SEARCH_DOMAINS = ("prts.wiki", "ak.hypergryph.com", "arknights.hypergryph.com")
-MODEL_WAIT_SECONDS = 300.0
+MODEL_WAIT_SECONDS = 30 * 60.0
 LOGGER = logging.getLogger(__name__)
+
+
+@dataclass
+class _ProxySession:
+    resources: AsyncExitStack
+    backup_clients: dict[AsyncOpenAI, AsyncOpenAI] = field(default_factory=dict)
+
+
+_PROXY_SESSION: ContextVar[_ProxySession | None] = ContextVar("openai_proxy_session", default=None)
+
+
+@asynccontextmanager
+async def proxy_session():
+    """Keep the backup connection pool for the rest of this answer."""
+    async with AsyncExitStack() as resources:
+        token = _PROXY_SESSION.set(_ProxySession(resources))
+        try:
+            yield
+        finally:
+            _PROXY_SESSION.reset(token)
+
+
+class IncompleteModelResponse(ValueError):
+    def __init__(self, reason: str | None):
+        super().__init__(f"Model response incomplete: {reason}")
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -32,6 +64,7 @@ class ModelTurn:
 
 class ModelProvider(Protocol):
     client: AsyncOpenAI
+    model: str
     requires_tool_reasoning_replay: bool
     supports_web_search: bool
     supports_public_search: bool
@@ -52,29 +85,44 @@ class OpenAIProvider:
     model: str
     service_tier: str
     reasoning_effort: str
+    response_format: dict[str, Any] | None = None
+    backup_proxy: httpx.Proxy | None = field(default=None, repr=False)
     requires_tool_reasoning_replay = False
     supports_web_search = True
     supports_public_search = False
 
     async def request(self, instructions: str, history: list[dict], tools: list[dict], *, compact: bool = False) -> ModelTurn:
         native_search_only = len(tools) == 1 and tools[0]["type"] == "web_search"
+        battle_only = len(tools) == 1 and tools[0].get("name") == BATTLE_NAME
         output_limit = 1500 if compact else 7500
-        with track_api_call() as meter:
-            response = await self.client.responses.create(
-                model=self.model,
-                service_tier=self.service_tier,
-                reasoning={"effort": self.reasoning_effort},
-                instructions=instructions,
-                input=history,
-                tools=tools,
-                include=["reasoning.encrypted_content"],
-                **({"tool_choice": "required", "max_tool_calls": 3} if native_search_only else {}),
-                max_output_tokens=output_limit,
-                store=False,
+        has_tool_results = any(item.get("type") == "function_call_output" for item in history)
+        if not compact and self.reasoning_effort == "max" and has_tool_results:
+            # The API counts reasoning against this limit as well as the report.
+            output_limit = 12_000
+        response, report = await self._responses(
+            output_limit,
+            model=self.model,
+            service_tier=self.service_tier,
+            reasoning={"effort": self.reasoning_effort},
+            instructions=instructions,
+            input=history,
+            tools=tools,
+            include=["reasoning.encrypted_content"],
+            **({"tool_choice": "required", "max_tool_calls": 3} if native_search_only else {}),
+            **({"tool_choice": "required", "parallel_tool_calls": False} if battle_only else {}),
+            **({"text": {"format": self.response_format}} if self.response_format is not None else {}),
+            max_output_tokens=output_limit,
+            store=False,
+        )
+        if (
+            not tools and not compact and has_tool_results and self.reasoning_effort == "max"
+            and report["status"] == "incomplete" and report["incomplete_reason"] == "max_output_tokens"
+        ):
+            record_answer_event("model_fallback", reason="max_output_tokens", reasoning_effort="high")
+            return await replace(self, reasoning_effort="high").request(
+                instructions + "\n根据本次工具已经返回的结果写出正文。指出尚未得到结果的部分。",
+                history, tools, compact=compact,
             )
-        report = self._report(response, output_limit)
-        if meter is not None:
-            meter.record_openai(report)
         self._check_response(response)
         calls = [
             ToolCall(item.name, item.arguments, item.call_id)
@@ -94,21 +142,62 @@ class OpenAIProvider:
         return ModelTurn(response.output_text, calls, replay, list(citations.values()))
 
     async def probe(self) -> dict:
-        output_limit = 512
-        with track_api_call() as meter:
-            response = await self.client.responses.create(
-                model=self.model,
-                service_tier=self.service_tier,
-                reasoning={"effort": self.reasoning_effort},
-                input="Reply with OK only.",
-                max_output_tokens=output_limit,
-                store=False,
-            )
-        report = self._report(response, output_limit)
-        if meter is not None:
-            meter.record_openai(report)
+        response, report = await self._responses(
+            512, model=self.model, service_tier=self.service_tier, reasoning={"effort": self.reasoning_effort},
+            input="Reply with OK only.", max_output_tokens=512, store=False,
+        )
         self._check_response(response)
         return {**report, "reply": response.output_text}
+
+    async def _responses(self, output_limit: int, **arguments):
+        async def send(client):
+            with track_api_call() as meter:
+                response = await client.responses.create(**arguments)
+            report = self._report(response, output_limit)
+            if meter is not None:
+                meter.record_openai(report)
+            return response, report
+
+        async def send_backup(client, *, switched: bool):
+            try:
+                result = await send(client)
+            except APIConnectionError as error:
+                response_timeout = isinstance(error, APITimeoutError) and not isinstance(error.__cause__, httpx.ConnectTimeout)
+                record_answer_event("proxy_failover", outcome="response_timeout" if response_timeout else "connection_failed")
+                await notify_progress("proxy_timeout" if response_timeout else "proxy_failed")
+                raise
+            except APIStatusError as error:
+                record_answer_event("proxy_failover", outcome="http_response", status=error.status_code)
+                await notify_progress("proxy_responded")
+                raise
+            if switched:
+                record_answer_event("proxy_failover", outcome="recovered")
+                await notify_progress("proxy_restored")
+            return result
+
+        session = _PROXY_SESSION.get()
+        if session is not None and (client := session.backup_clients.get(self.client)) is not None:
+            return await send_backup(client, switched=False)
+        try:
+            return await send(self.client)
+        except APIConnectionError as error:
+            if self.backup_proxy is None or (
+                isinstance(error, APITimeoutError) and not isinstance(error.__cause__, httpx.ConnectTimeout)
+            ):
+                raise
+            retries = self.client.max_retries
+            record_answer_event("proxy_failover", outcome="switching", retries=retries)
+            LOGGER.warning("OpenAI connection failed after %s retries, trying the configured backup proxy", retries)
+            await notify_progress("proxy_switch")
+            backup = self.client.with_options(
+                max_retries=0, http_client=DefaultAsyncHttpxClient(proxy=self.backup_proxy, trust_env=False),
+            )
+            if session is None:
+                async with backup:
+                    return await send_backup(backup, switched=True)
+            await session.resources.enter_async_context(backup)
+            session.backup_clients[self.client] = backup
+            return await send_backup(backup, switched=True)
 
     def _report(self, response, output_limit: int) -> dict:
         usage = response.usage
@@ -130,14 +219,18 @@ class OpenAIProvider:
             "max_output_tokens": output_limit,
             "function_calls_requested": sum(item.type == "function_call" for item in response.output),
             "status": response.status,
+            "incomplete_reason": getattr(response.incomplete_details, "reason", None),
         }
         LOGGER.info("Model response %s", report)
+        record_answer_event("model_response", **report)
         return report
 
     def tool_result(self, call_id: str, output: str) -> dict:
         return {"type": "function_call_output", "call_id": call_id, "output": output}
 
     def _check_response(self, response) -> None:
+        if response.status == "incomplete":
+            raise IncompleteModelResponse(getattr(response.incomplete_details, "reason", None))
         if response.status != "completed":
             raise ValueError(f"Response status: {response.status}")
         expected_tier = {"fast": "priority"}.get(self.service_tier, self.service_tier)
@@ -151,6 +244,8 @@ class DeepSeekProvider:
     model: str
     reasoning_effort: str = "high"
     thinking: bool = True
+    think_in_compact_replies: bool = False
+    billing_currency: str = "USD"
     supports_web_search = False
     supports_public_search = True
 
@@ -159,10 +254,15 @@ class DeepSeekProvider:
         return self.thinking
 
     async def request(self, instructions: str, history: list[dict], tools: list[dict], *, compact: bool = False) -> ModelTurn:
-        completion = await self._create(
-            [{"role": "system", "content": instructions}, *history], tools,
-            800 if compact else 4500, thinking=self.thinking and not compact,
-        )
+        messages = [{"role": "system", "content": instructions}, *history]
+        thinking = self.thinking and (not compact or self.think_in_compact_replies)
+        output_limit = 8192 if thinking else (800 if compact and not self.think_in_compact_replies else 4500)
+        completion = await self._create(messages, tools, output_limit, thinking=thinking)
+        if completion.choices and completion.choices[0].finish_reason == "length":
+            retry_limit = output_limit * 2
+            LOGGER.info("DeepSeek output truncated at %d tokens, retrying the turn with %d", output_limit, retry_limit)
+            record_answer_event("model_fallback", reason="max_output_tokens", max_output_tokens=retry_limit)
+            completion = await self._create(messages, tools, retry_limit, thinking=thinking)
         choice = self._choice(completion)
         message = choice.message
         replay = {"role": "assistant", "content": message.content}
@@ -262,15 +362,29 @@ class DeepSeekProvider:
                 }
                 for tool in tools
             ]
+            if not thinking and len(tools) == 1 and tools[0].get("name") == BATTLE_NAME:
+                request["tool_choice"] = "required"
         with track_api_call() as meter:
             completion = await self.client.chat.completions.create(**request)
+        usage = completion.usage
+        cached = getattr(usage, "prompt_cache_hit_tokens", None)
+        if cached is None and usage:
+            cached = getattr(usage.prompt_tokens_details, "cached_tokens", None)
+        report = {
+            "model": completion.model,
+            "input_tokens": usage.prompt_tokens if usage else None,
+            "output_tokens": usage.completion_tokens if usage else None,
+            "reasoning_tokens": getattr(usage.completion_tokens_details, "reasoning_tokens", None) if usage else None,
+            "effort": self.reasoning_effort if thinking else None,
+            "cached_input_tokens": cached,
+            "uncached_input_tokens": getattr(usage, "prompt_cache_miss_tokens", None),
+            "created_at": completion.created,
+            "max_output_tokens": max_tokens,
+            "finish_reason": completion.choices[0].finish_reason if completion.choices else None,
+        }
         if meter is not None:
-            usage = completion.usage
-            meter.record_response(
-                model=completion.model, effort=self.reasoning_effort if thinking else None,
-                input_tokens=usage.prompt_tokens if usage else None, output_tokens=usage.completion_tokens if usage else None,
-                reasoning_tokens=getattr(usage.completion_tokens_details, "reasoning_tokens", None) if usage else None,
-            )
+            meter.record_deepseek(report, currency=self.billing_currency)
+        record_answer_event("model_response", provider="deepseek", **report)
         return completion
 
     @staticmethod
@@ -278,6 +392,19 @@ class DeepSeekProvider:
         if not completion.choices:
             raise ValueError("DeepSeek returned no choices")
         choice = completion.choices[0]
+        if choice.finish_reason == "length":
+            raise IncompleteModelResponse("max_output_tokens")
         if choice.finish_reason not in {"stop", "tool_calls"}:
             raise ValueError(f"DeepSeek completion status: {choice.finish_reason}")
         return choice
+
+
+def with_reasoning_effort(provider: ModelProvider, effort: str | None) -> ModelProvider:
+    """Reuse the existing client with an immutable request-only provider."""
+    if effort is None:
+        return provider
+    if isinstance(provider, OpenAIProvider):
+        return replace(provider, reasoning_effort=effort)
+    if isinstance(provider, DeepSeekProvider):
+        return replace(provider, reasoning_effort=effort, thinking=True, think_in_compact_replies=True)
+    raise ValueError("当前模型不支持单次推理强度设置。")

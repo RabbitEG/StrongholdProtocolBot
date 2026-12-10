@@ -8,8 +8,8 @@ from threading import Lock
 
 REPORT_WIDTH = 650
 REPORT_MAX_HEIGHT = 2700
-REPORT_MAX_PAGES = 8
-_MAX_HTML_BYTES = 12 * 1024 * 1024
+REPORT_MAX_PAGES = 40
+_MAX_HTML_BYTES = 48 * 1024 * 1024
 _MAX_PNG_BYTES = 3 * 1024 * 1024
 _HEAD = re.compile(r"<head(?:\s[^>]*)?>", re.IGNORECASE)
 _OFFLINE_POLICY = (
@@ -58,22 +58,22 @@ def render_report_pages(html: list[str]) -> list[bytes]:
                 context.route("**/*", lambda route: route.abort())
                 page = context.new_page()
                 images = []
-                for document in pages:
+                for index, document in enumerate(pages, 1):
                     page.set_content(document, wait_until="load", timeout=6000)
                     width, height = page.evaluate("""() => [
                         document.documentElement.scrollWidth,
                         document.documentElement.scrollHeight
                     ]""")
                     if width > REPORT_WIDTH or height > REPORT_MAX_HEIGHT:
-                        raise ReportBrowserError("回复页面尺寸超出截图范围")
+                        raise ReportBrowserError(f"第 {index} 页尺寸 {width}×{height}，截图上限 {REPORT_WIDTH}×{REPORT_MAX_HEIGHT}")
                     png = page.screenshot(type="png", full_page=True, animations="disabled", timeout=8000)
                     if len(png) > _MAX_PNG_BYTES:
-                        raise ReportBrowserError("回复页面的 PNG 文件过大")
+                        raise ReportBrowserError(f"第 {index} 页 PNG 为 {len(png)} 字节，超过上限 {_MAX_PNG_BYTES}")
                     images.append(png)
                 return images
             finally:
                 browser.close()
     except PlaywrightError as exc:
-        raise ReportBrowserError("本机 Chromium 未能完成截图") from exc
+        raise ReportBrowserError(f"本机 Chromium 未能完成截图，{str(exc).splitlines()[0][:240]}") from exc
     finally:
         _SCREENSHOT_SLOT.release()

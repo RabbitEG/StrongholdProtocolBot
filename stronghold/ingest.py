@@ -10,6 +10,7 @@ from contextlib import closing, contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
+from http.client import IncompleteRead
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote, urlencode
@@ -18,6 +19,7 @@ from zoneinfo import ZoneInfo
 
 from lxml import html
 
+from .reinforcements import REINFORCEMENTS
 from .store import DEFAULT_DATABASE, ROSTER_SCHEMA, SCHEMA, index_tokens, insert_roster_entry
 
 
@@ -61,6 +63,10 @@ EXAMPLE_OPERATORS = (
     "克莱门莎", "浊心斯卡蒂", "斯卡蒂", "乌尔比安", "深巡", "水月", "归溟幽灵鲨",
     "魔王", "荒芜拉普兰德", "贝洛内", "佩佩", "斥罪", "铃兰", "忍冬",
 )
+REINFORCEMENT_PAGES = {
+    **dict.fromkeys(REINFORCEMENTS, "operator"),
+    **{summon: "summon" for row in REINFORCEMENTS.values() for summon in row["summons"]},
+}
 HIDDEN_BOSSES = tuple(f"假想敌：{name}" for name in "胄铳管械茧鳍")
 OTHER_BOSSES = ("盐风主教昆图斯", "阿利斯泰尔，帝国余晖", "“萨米的意志”", "矩兽")
 BOSSES = HIDDEN_BOSSES + OTHER_BOSSES
@@ -130,7 +136,7 @@ class Wiki:
                     time.sleep(5 * (attempt + 1))
                     continue
                 break
-            except (URLError, TimeoutError) as error:
+            except (URLError, TimeoutError, IncompleteRead) as error:
                 if isinstance(error, HTTPError) and error.code not in {429, 500, 502, 503, 504}:
                     raise
                 if attempt == 2:
@@ -407,7 +413,7 @@ def extract(source: Source) -> list[Passage]:
         pending = []
         previous_id = ""
         skill_number = 0
-        subject = source.title if source.kind in {"operator", "boss", "mechanics"} else ""
+        subject = source.title if source.kind in {"operator", "summon", "boss", "mechanics"} else ""
         for block in blocks:
             if source.kind == "glossary" and block.tag == "p":
                 names = block.xpath("./b[1]/span")
@@ -552,6 +558,7 @@ def refresh(database: Path, delay: float, all_operators: bool = False) -> None:
                 **BASE_PAGES,
                 **{boss: "boss" for boss in BOSSES},
                 **{operator: "operator" for operator in EXAMPLE_OPERATORS},
+                **REINFORCEMENT_PAGES,
             }
             for title, kind in pages.items():
                 source = log_source if title == LOG else wiki.fetch(title, kind)
@@ -657,6 +664,27 @@ def refresh_leaders(database: Path, delay: float) -> None:
                 print(f"{source.revision}  {count:>3}  {source.title}", flush=True)
 
 
+def refresh_reinforcements(database: Path, delay: float) -> None:
+    """Refresh the self-selected operators and their summons in the existing snapshot."""
+    wiki = Wiki(delay)
+    sources = [wiki.fetch(title, kind) for title, kind in REINFORCEMENT_PAGES.items()]
+    with _upgrade_snapshot(database) as connection:
+        for source in sources:
+            existing = connection.execute("SELECT id, kind, revision FROM sources WHERE title = ?", (source.title,)).fetchone()
+            if existing:
+                source_id, kind, revision = existing
+                if kind != source.kind:
+                    raise RuntimeError(f"Unexpected kind for {source.title}: {kind}")
+                if revision == source.revision:
+                    continue
+                connection.execute("DELETE FROM passage_search WHERE rowid IN (SELECT id FROM passages WHERE source_id = ?)",
+                                   (source_id,))
+                connection.execute("DELETE FROM passages WHERE source_id = ?", (source_id,))
+                connection.execute("DELETE FROM sources WHERE id = ?", (source_id,))
+            count = _insert_source(connection, source)
+            print(f"{source.revision}  {count:>3}  {source.title}", flush=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, default=DEFAULT_DATABASE, help="Path to the output SQLite database")
@@ -666,10 +694,12 @@ def main() -> None:
     incremental.add_argument("--refresh-roster", action="store_true", help="Add structured fields to the existing roster revision")
     incremental.add_argument("--refresh-leaders", action="store_true", help="Add leader articles to the existing enemy report revision")
     incremental.add_argument("--refresh-mechanics", action="store_true", help="Update the split PRTS mechanics articles in an existing snapshot")
+    incremental.add_argument("--refresh-reinforcements", action="store_true", help="Update the self-selected operators and their summons")
     arguments = parser.parse_args()
     if arguments.delay < 0.5:
         parser.error("--delay must be at least 0.5 seconds")
-    if arguments.all_operators and (arguments.refresh_roster or arguments.refresh_leaders or arguments.refresh_mechanics):
+    if arguments.all_operators and any((arguments.refresh_roster, arguments.refresh_leaders, arguments.refresh_mechanics,
+                                       arguments.refresh_reinforcements)):
         parser.error("Incremental refresh and --all-operators are separate operations")
     if arguments.refresh_roster:
         refresh_roster(arguments.db.resolve(), arguments.delay)
@@ -678,6 +708,8 @@ def main() -> None:
     elif arguments.refresh_mechanics:
         with _upgrade_snapshot(arguments.db.resolve()) as connection:
             _index_mechanics(connection, Wiki(arguments.delay))
+    elif arguments.refresh_reinforcements:
+        refresh_reinforcements(arguments.db.resolve(), arguments.delay)
     else:
         refresh(arguments.db.resolve(), arguments.delay, arguments.all_operators)
 

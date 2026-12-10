@@ -4,11 +4,13 @@ import json
 import os
 import re
 import sqlite3
-import unicodedata
 from contextlib import closing
+from itertools import permutations
 from pathlib import Path
 from urllib.parse import quote
 
+from .operator_aliases import ALIASES, BUILTIN_ALIASES, STRATEGY_PREFIX, OperatorAliases, normalize
+from .reinforcements import reinforcement_profile
 
 DEFAULT_DATABASE = Path(__file__).resolve().parent.parent / "data" / "knowledge.sqlite3"
 
@@ -45,32 +47,13 @@ CREATE TABLE passages (
 CREATE VIRTUAL TABLE passage_search USING fts5(heading, content);
 """ + ROSTER_SCHEMA
 
-ALIASES = {
-    "红蒂": "浊心斯卡蒂",
-    "异格斯卡蒂": "浊心斯卡蒂",
-    "异格红蒂": "浊心斯卡蒂",
-    "克莱门沙": "克莱门莎",
-    "归鲨": "归溟幽灵鲨",
-    "异格蒂": "浊心斯卡蒂",
-    "异拉": "荒芜拉普兰德",
-    "异格拉普兰德": "荒芜拉普兰德",
-    "易拉": "荒芜拉普兰德",
-    "赤穗": "斥罪",
-    "贝贝": "贝洛内/佩佩",
-}
-
 _WORD = re.compile(r"[\u3400-\u9fff]+|[a-z]+[0-9]*|[0-9]+")
 _FILLER = re.compile(r"帮我|能不能|一下|分别|怎么样|怎么|什么|多少|哪个|还是|卫戍协议|来源")
-_ALIASES = re.compile("|".join(re.escape(alias) for alias in sorted(ALIASES, key=len, reverse=True)))
 _SKILL = re.compile(r"(?<![a-z\d])s\s*([123])(?!\d)|(?<!\d)([123一二三])\s*技能|技能\s*([123一二三])(?!\d)")
 _SKILL_NUMBERS = str.maketrans("一二三", "123")
 _ELEMENTAL_TERMS = ("神经损伤", "侵蚀损伤", "灼燃损伤", "凋亡损伤", "狂躁损伤")
 _SKILL_TRIGGER = re.compile(r"(自动回复|攻击回复|受击回复)\s*(自动触发|手动触发)$")
 _NUMBER = re.compile(r"\d+(?:\.\d+)?$")
-
-
-def normalize(text: str) -> str:
-    return unicodedata.normalize("NFKC", text).lower()
 
 
 def index_tokens(text: str) -> list[str]:
@@ -229,11 +212,30 @@ class KnowledgeStore:
                     })
         return profiles
 
+    def skill_titles(self, names: tuple[str, ...]) -> dict[str, dict[int, str]]:
+        if not names or not self.path.is_file():
+            return {}
+        placeholders = ", ".join("?" for _ in names)
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                "SELECT DISTINCT s.title, p.section FROM passages p JOIN sources s ON p.source_id = s.id "
+                f"WHERE s.kind = 'operator' AND s.title IN ({placeholders}) AND p.section LIKE '技能_ / S_ / %'",
+                names,
+            )
+            titles: dict[str, dict[int, str]] = {}
+            for name, section in rows:
+                _, number, title = section.split(" / ", 2)
+                if number in {"S1", "S2", "S3"}:
+                    titles.setdefault(name, {})[int(number[1])] = title
+        return titles
+
     def operator_profile(self, name: str, skill_number: int | None = None) -> dict:
         """Combine mode-specific traits and base skill rows for an exact name."""
         if not name.strip():
             raise ValueError("请提供干员或原型的名称")
         result = {"roster": self.roster(name)}
+        if not result["roster"] and (reinforcement := reinforcement_profile(name)):
+            result["self_selected"] = reinforcement
         if skill_number is not None:
             result["skills"] = self.skill_profiles(name, skill_number)
         return result
@@ -296,17 +298,76 @@ class KnowledgeStore:
         return coverage
 
     def has_operator_mention(self, text: str) -> bool:
+        return bool(self.mentioned_operators(text))
+
+    def operator_names(self) -> set[str]:
         if not self.path.is_file():
-            return False
-        normalized = _ALIASES.sub(lambda match: ALIASES[match.group()], normalize(text))
+            return set()
         with closing(self._connect()) as connection:
-            titles = connection.execute("SELECT title FROM sources WHERE kind = 'operator' AND length(title) >= 2")
-            return any(normalize(row["title"]) in normalized for row in titles)
+            names = {row["title"] for row in connection.execute("SELECT title FROM sources WHERE kind = 'operator'")}
+            if self._has_roster(connection):
+                names.update(name for row in connection.execute("SELECT names FROM roster_entries")
+                             for name in json.loads(row["names"]))
+        return names
+
+    def game_term_names(self) -> dict[str, str]:
+        if not self.path.is_file():
+            return {}
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                "SELECT DISTINCT p.subject, s.kind FROM passages p JOIN sources s ON s.id = p.source_id "
+                "WHERE s.kind IN ('equipment', 'alliance', 'strategy') AND p.subject <> ''"
+            )
+            return {
+                f"{STRATEGY_PREFIX}{subject}" if kind == "strategy" else subject: kind for subject, kind in rows
+            }
+
+    def strategy_titles(self) -> dict[str, str]:
+        """Read each portrait's opening directive name from the strategy report."""
+        if not self.path.is_file():
+            return {}
+        titles = {}
+        with closing(self._connect()) as connection:
+            rows = connection.execute(
+                "SELECT p.subject, p.text FROM passages p JOIN sources s ON p.source_id = s.id "
+                "WHERE s.kind = 'strategy' AND p.subject <> '' ORDER BY p.id"
+            )
+            for portrait, text in rows:
+                header, _, details = text.partition("\n")
+                if "初始生命值" in header and (directive := re.match(r"【([^】]+)】", details)):
+                    titles.setdefault(portrait, directive[1])
+        return titles
+
+    def covenant_operator_aliases(self) -> dict[str, tuple[str, ...]]:
+        """Index names formed by joining a unit's covenants in either order."""
+        candidates: dict[str, set[str]] = {}
+        for entry in self.roster():
+            if not entry["names"]:
+                continue
+            bonds = tuple(dict.fromkeys(entry["covenants"]))
+            for count in range(2, len(bonds) + 1):
+                for order in permutations(bonds, count):
+                    candidates.setdefault(normalize("".join(order)), set()).add(entry["names"][0])
+        return {name: tuple(sorted(operators)) for name, operators in candidates.items()}
+
+    def single_covenant_operators(self, covenant: str) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(
+            entry["names"][0] for entry in self.roster()
+            if entry["names"] and set(entry["covenants"]) == {covenant}
+        ))
+
+    def mentioned_operators(self, text: str) -> set[str]:
+        aliases = OperatorAliases(self.operator_names(), terms=self.game_term_names(),
+                                  covenant_aliases=self.covenant_operator_aliases(), strategy_titles=self.strategy_titles())
+        return {name for name in aliases.mentioned(text) if aliases.kind(name) == "operator"}
 
     def search(self, query: str, limit: int = 5, *, base_game_only: bool = False) -> list[dict]:
-        if not self.path.is_file():
+        limit = min(max(limit, 0), 20)
+        if not limit or not self.path.is_file():
             return []
-        query = _ALIASES.sub(lambda match: ALIASES[match.group()], normalize(query))[:250]
+        from .ban_pool import BAN_REFERENCE_QUERY, ban_reference_passage
+
+        query = normalize(BUILTIN_ALIASES.expand(query))[:250]
         query = re.sub(r"\bsp\b", "技力", query)
         skills = list(_SKILL.finditer(query))
         numbers = [next(group for group in match.groups() if group).translate(_SKILL_NUMBERS)
@@ -316,13 +377,23 @@ class KnowledgeStore:
         if not keywords:
             return []
         match = " OR ".join(f'"{keyword}"' for keyword in keywords)
+        ban_reference = None
         with closing(self._connect()) as connection:
+            if not base_game_only and BAN_REFERENCE_QUERY.search(query):
+                version = {
+                    row["key"]: json.loads(row["value"]) for row in connection.execute(
+                        "SELECT key, value FROM metadata WHERE key IN ('season', 'sequence', 'patch')",
+                    )
+                }
+                ban_reference = ban_reference_passage(query, version)
             candidates = connection.execute(
-                "SELECT DISTINCT subject FROM passages WHERE length(subject) >= 2 "
+                "SELECT DISTINCT subject FROM passages WHERE subject <> '' "
+                "AND (length(subject) >= 2 OR instr(?, ? || subject) > 0) "
                 "AND instr(?, lower(replace(subject, '：', ':'))) > 0",
-                (query,),
+                (query, STRATEGY_PREFIX, query),
             )
             subjects = _query_subjects([row[0] for row in candidates], query)
+            named_strategies = [entry for entry in subjects if query[:entry[0]].endswith(STRATEGY_PREFIX)]
             operators = {row[0] for row in connection.execute(
                 "SELECT title FROM sources WHERE kind = 'operator'"
             )}
@@ -330,7 +401,9 @@ class KnowledgeStore:
             for term in _ELEMENTAL_TERMS:
                 if f"|{term}|" in names:
                     names += f"|{term}·我方|"
-            named_operators = [entry for entry in subjects if entry[2] in operators]
+            named_operators = [entry for entry in subjects if entry[2] in operators and entry not in named_strategies]
+            strategy_names = {entry[2] for entry in named_strategies}
+            strategy_only = strategy_names - {entry[2] for entry in named_operators}
             priority = []
             for skill, number in zip(skills, numbers, strict=True):
                 prior = [entry for entry in named_operators if entry[0] < skill.start()]
@@ -351,12 +424,14 @@ class KnowledgeStore:
                 JOIN passages ON passages.id = passage_search.rowid
                 JOIN sources ON sources.id = passages.source_id
                 WHERE passage_search MATCH ?
-                    AND (? = 0 OR sources.kind IN ('operator', 'game_rule', 'glossary', 'mechanics'))
+                    AND (? = 0 OR sources.kind IN ('operator', 'summon', 'game_rule', 'glossary', 'mechanics'))
+                    AND NOT (sources.kind = 'operator' AND instr(?, '|' || sources.title || '|') > 0)
                 ORDER BY
                     bm25(passage_search, 4, 1)
                     - CASE
                         WHEN instr(?, '|' || passages.subject || '|') > 0 AND passages.subject <> '' THEN
-                            CASE WHEN sources.kind = 'operator'
+                            CASE WHEN sources.kind = 'strategy' AND instr(?, '|' || passages.subject || '|') > 0 THEN 85
+                                 WHEN sources.kind = 'operator'
                                       AND passages.section LIKE '技能_ / S%'
                                       AND instr(?, '|' || passages.subject || ':' || substr(passages.section, 1, 3) || '|') > 0 THEN 75
                                  WHEN sources.kind IN ('glossary', 'mechanics') THEN 28
@@ -367,9 +442,11 @@ class KnowledgeStore:
                     passages.id
                 LIMIT ?
                 """,
-                (match, int(base_game_only), names, "".join(priority), min(max(limit, 0), 20)),
+                (match, int(base_game_only), "".join(f"|{name}|" for name in sorted(strategy_only)),
+                 names, "".join(f"|{name}|" for name in sorted(strategy_names)),
+                 "".join(priority), limit - int(ban_reference is not None)),
             ).fetchall()
-        results = []
+        results = [ban_reference] if ban_reference is not None else []
         for row in rows:
             hit = dict(row)
             anchor = hit.pop("anchor")

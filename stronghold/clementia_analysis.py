@@ -24,7 +24,7 @@ def prepare_round15_tradeoff(layers: tuple[int, ...], *, trials: int = DEFAULT_C
         "trials": trials,
         "seed": seed,
         "assumptions": [
-            "终极模拟第 15 回合六种隐秘核心，每种领袖等权。",
+            "终极模拟第 15 回合六种隐秘核心，逐领袖展示。",
             "示例攻击面板普通840、精锐954，已含满养成加成，潜能1，两边吞噬加攻4700。",
             "零秒部署，无额外回技、装备和队友联动。模拟固定领袖状态，按碎铳之簧全程在场处理铳的减伤。",
         ],

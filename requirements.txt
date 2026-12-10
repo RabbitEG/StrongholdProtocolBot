@@ -1,3 +1,4 @@
+chinesecalendar>=1.12.1,<2
 fastapi>=0.115,<1
 httpx>=0.28,<1
 lxml>=5,<7
@@ -6,4 +7,5 @@ openai>=2,<3
 Pillow>=10,<13
 playwright==1.63.0
 python-dotenv>=1,<2
+pypinyin==0.55.0
 uvicorn>=0.34,<1

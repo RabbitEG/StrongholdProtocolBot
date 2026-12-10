@@ -25,20 +25,24 @@ class ReportImageTest(unittest.TestCase):
         )
         text = "## 结论\n短窗口里精锐更快。\n\n300 层阿戈尔的计算结果如下。\n\n详见[数据页](https://prts.wiki)。"
         footer = "本次处理｜耗时 1.2 秒 · 模型费用估算 US$0.0034"
-        try:
-            output = render_report(text, (self.timeline, categories), footer)
-        except ReportImageError as exc:
-            if str(exc) == "找不到支持简体中文的字体":
-                self.skipTest(str(exc))
-            raise
+        avatar = BytesIO()
+        Image.new("RGBA", (80, 62), (190, 20, 70, 255)).save(avatar, format="PNG")
+        with patch("stronghold.report_image.choose_closure_avatar", return_value=avatar.getvalue()):
+            try:
+                output = render_report(text, (self.timeline, categories), footer)
+            except ReportImageError as exc:
+                if str(exc) == "找不到支持简体中文的字体":
+                    self.skipTest(str(exc))
+                raise
+            self.assertEqual(output, render_report(text, (self.timeline, categories), footer))
         with Image.open(BytesIO(output)) as image:
             self.assertEqual(image.format, "PNG")
             self.assertEqual(image.mode, "RGB")
             self.assertEqual(image.width, 960)
             self.assertGreater(image.height, 1000)
             self.assertLessEqual(image.height, 7200)
+            self.assertEqual(image.getpixel((838, 90)), (190, 20, 70))
         self.assertLess(len(output), 3 * 1024 * 1024)
-        self.assertEqual(output, render_report(text, (self.timeline, categories), footer))
 
     def test_anchors_follow_the_matched_sections_instead_of_the_overview(self):
         later = replace(self.timeline, anchor=("500 阿",), after_paragraph=3)

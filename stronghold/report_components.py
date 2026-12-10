@@ -215,18 +215,18 @@ def _round15_totals(summary: dict, checkpoints: tuple, skill_trials: int) -> lis
 def _round15_boss_table(layers, plans, duration) -> dict:
     totals_by_plan = [
         {
-            item["boss"]["name"]: _damage(item[side]["battle_window"]["mean_damage"],
-                                          partial=bool(item[side]["battle_window"]["incomplete_trials"]))
+            item["boss"]["name"]: _round15_totals(item[side], (duration,), comparison["trials_per_plan_per_boss"])
             for item in comparison["bosses"]
         }
         for _, comparison, side in plans
     ]
     prefix = f"{layers} 层阿戈尔｜" if layers is not None else ""
-    table = _table(f"round15-bosses-{layers if layers is not None else 'pair'}", f"附录｜{prefix}逐头累计伤害",
+    table = _table(f"round15-bosses-{layers if layers is not None else 'pair'}", f"{prefix}逐领袖输出",
                    ["领袖", *(label for label, _, _ in plans)],
-                   [[name, *(totals.get(name, _UNAVAILABLE) for totals in totals_by_plan)] for name in totals_by_plan[0]],
-                   f"作战窗口 {duration:g} 秒。≥ 表示该场结果为已知下界。")
-    return {**table, "appendix": True}
+                   [[name, *(" / ".join(totals[name]) if name in totals else _UNAVAILABLE for totals in totals_by_plan)]
+                    for name in totals_by_plan[0]],
+                   f"{duration:g} 秒累计伤害／窗口 DPS／技能 DPS。≥ 表示已知下界。")
+    return table
 
 
 def _round15(result: dict) -> list[dict]:
@@ -237,13 +237,15 @@ def _round15(result: dict) -> list[dict]:
     duration = first["battle_duration_s"]
     checkpoints = (60, duration) if duration > 60 else (duration,)
     headers = ["配置", *(f"{second:g} 秒累计" for second in checkpoints), "窗口 DPS", "技能 DPS"]
-    rows, appendix = [], []
+    rows, tables = [], []
     for layers, plans in groups.items():
         for label, comparison, side in plans:
+            if "equal_mean" not in comparison:
+                continue
             total = len(comparison["bosses"]) * comparison["trials_per_plan_per_boss"]
             values = _round15_totals(comparison["equal_mean"][side], checkpoints, total)
             rows.append([label if layers is None else f"{layers} 阿 · {label}", *values])
-        appendix.append(_round15_boss_table(layers, plans, duration))
+        tables.append(_round15_boss_table(layers, plans, duration))
 
     assumptions = list(result.get("assumptions") or first.get("scope", []))
     if "cases" not in result:
@@ -255,11 +257,122 @@ def _round15(result: dict) -> list[dict]:
     sample = f"每个配置每头 {_number(first['trials_per_plan_per_boss'])} 次仿真 · 随机种子 {_number(first['seed'])}"
     scope = "各领袖等权。统计首轮 S3 及前后普攻。≥ 为未完成作战窗口的已知下界。技能 DPS 采用技能段。"
     return [
-        _table("round15-mean", "六头领袖等权均值", headers, rows, scope),
+        *tables,
+        *([_table("round15-mean", "六头领袖等权均值", headers, rows, scope)] if rows else []),
         _component("round15-conditions", "conditions", "仿真条件", lines=[*assumptions, sample]),
         *_sources(first, "round15-sources"),
-        *appendix,
     ]
+
+
+def battle_peer_sweeps(result: dict):
+    """Measured same-party shares, grouped by target state. Each column is one focus slot."""
+    axis = result.get("sweep")
+    if not axis or len(result["targets"]) <= 1 or result.get("aggregation"):
+        return
+    for plan in result["plans"]:
+        slots = plan.get("focus", [])
+        if len(slots) < 2 or len(plan["points"]) < 2:
+            continue
+        roster = {unit["uid"]: unit for unit in plan.get("roster", [])}
+        if not all(slot in roster for slot in slots):
+            continue
+        points = sorted(plan["points"], key=lambda p: p["x"])
+        conditions = []
+        for key, value in sorted(plan.get("layers", {}).items()):
+            if key != axis["id"]:
+                name = result.get("layer_names", {}).get(key, key)
+                conditions.append(f"{value:g} 层{name}")
+        counts = {p.get("bonds", {}).get(axis["id"], {}).get("count") for p in points}
+        if len(counts) == 1 and None not in counts:
+            conditions.append(f"{counts.pop()} 人{axis['name']}")
+        heading = " · ".join(conditions) or plan["label"]
+        by_state = {key: [] for key in result["targets"]}
+        for point in points:
+            fights = {f["target"]: f for f in point["fights"]}
+            for target_id, samples in by_state.items():
+                fight = fights.get(target_id, {})
+                units = fight.get("units", {}) if not fight.get("warnings") else {}
+                samples.append((point["x"], {slot: units.get(slot, {}).get("team_share") for slot in slots}))
+        labels = {}
+        for slot in slots:
+            unit = roster[slot]
+            skill = unit.get("skillIndex")
+            name = unit.get("name") or slot
+            labels[slot] = f"{name} S{skill + 1}" if isinstance(skill, int) and skill >= 0 else name
+        # Per-panel legend and appendix width: retain the first operator as the reference in each group.
+        for i in range(1, len(slots), 3):
+            group = [slots[0], *slots[i:i + 3]]
+            if any(all(shares[slot] is not None for slot in group)
+                   for samples in by_state.values() for _, shares in samples):
+                yield plan, heading, {key: labels[key] for key in group}, by_state
+
+
+def _first_peer_lead(samples, reference, peer):
+    pairs = [(x, shares[reference], shares[peer]) for x, shares in samples]
+    if any(a is None or b is None for x, a, b in pairs):
+        return "数据不全"
+    for i, (x, a, b) in enumerate(pairs):
+        if a > b:
+            return f"起点 {x:g}" if not i else f"{pairs[i - 1][0]:g} → {x:g}"
+    gap = 100 * max(a - b for x, a, b in pairs)
+    return f"未超过（最接近 {gap:+.1f} 个百分点）"
+
+
+def _battle_targets(result: dict) -> list[dict]:
+    plans = result["plans"]
+    targets = result["targets"]
+    window = result["window_s"]
+    summary = []
+    scenario = battle_scenario_id(result)
+    compared = set()
+    for plan, heading, slots, by_state in battle_peer_sweeps(result):
+        primary, *others = slots
+        rows = [[targets[key].get("label") or targets[key]["name"],
+                 *(_first_peer_lead(samples, primary, peer) for peer in others)] for key, samples in by_state.items()]
+        identity = _digest([battle_scenario_id({**result, "plans": [plan]}), list(slots)])
+        axis = result["sweep"]["name"]
+        points = sorted(p["x"] for p in plan["points"])
+        title = (f"{heading}｜{slots[primary]} 首次测得领先的{axis}层数"
+                 f"（{points[0]:g}–{points[-1]:g} 层，每档 {len(result['seeds'])} 个种子）")
+        table = _table("battle-peer-states-" + identity, title, ["领袖／状态", *(slots[s] for s in others)], rows,
+                       f"{window:g} 秒，每个测点 {len(result['seeds'])} 个种子。各列与列名干员比较同队伤害占比。"
+                       f"箭头连接相邻实测档位，测试层数为 {'、'.join(f'{x:g}' for x in points)}。")
+        summary.append(dict(table, appendix=True))
+        compared.add(id(plan))
+    if len(compared) == len(plans):
+        return summary
+    names = result.get("layer_names", {})
+    fixed = [tuple(sorted((names.get(key, key), value) for key, value in plan.get("layers", {}).items()
+                          if key != (result.get("sweep") or {}).get("id"))) for plan in plans]
+    common = set(fixed[0]).intersection(*fixed[1:])
+    fixed_label = "、".join(f"{layers} 层{name}" for name, layers in sorted(common))
+    selected = (0, -1) if result["sweep"] else (0,)
+    for index in selected:
+        layer = plans[0]["points"][index]["x"]
+        heading = f"{layer} 层{result['sweep']['name']}｜各目标累计伤害" if layer is not None else "各目标累计伤害"
+        if fixed_label:
+            heading = f"{fixed_label}｜{heading}"
+        if result["model"] == "L2":
+            heading = f"L2 条件对照｜{heading}"
+        rows = []
+        for target_id, target in targets.items():
+            values = []
+            for plan in plans:
+                point = plan["points"][index]
+                fight = next(row for row in point["fights"] if row["target"] == target_id)
+                label = _damage(point["target_values"][target_id]["value"])
+                if fight["warnings"]:
+                    label += "（待核对）"
+                values.append(label)
+            rows.append([target.get("label") or target["name"], *values])
+        note = f"共同观察窗 {window:g} 秒，按 {len(result['seeds'])} 个种子取均值。"
+        if result["model"] == "L2":
+            times = [f"{plan['label']} {plan['effective_output_s']:g} 秒" for plan in plans]
+            note += " 各方案的有效输出截止时点为 " + "、".join(times) + "。"
+        identity = _digest([scenario, layer])
+        summary.append(_table("battle-targets-" + identity, heading,
+                              ["领袖／状态", *(plan["label"] for plan in plans)], rows, note))
+    return summary if len(targets) > 1 else []
 
 
 def _swallow_thresholds(scans: list[dict], grouped: bool) -> list[dict]:
@@ -319,6 +432,15 @@ def _digest(values) -> str:
     return hashlib.sha256(data.encode()).hexdigest()[:10]
 
 
+def battle_scenario_id(result: dict) -> str:
+    conditions = {field: result.get(field) for field in (
+        "engine_commit", "version", "model", "metric", "window_s", "lock_layers", "stage", "targets",
+        "target_kind", "seeds", "times", "sweep", "aggregation",
+    )}
+    conditions["plans"] = [{key: value for key, value in plan.items() if key != "points"} for plan in result["plans"]]
+    return _digest(conditions)
+
+
 def _single_simulation(result: dict) -> list[dict]:
     inputs = result["inputs"]
     rank = "精锐" if inputs["elite"] else "普通"
@@ -339,6 +461,62 @@ def _window_comparison(result: dict) -> list[dict]:
                    result.get("assumption"))] if rows else []
 
 
+def _conversion(result: dict) -> list[dict]:
+    if (worked := result.get("worked_examples")) and worked["rows"]:
+        status_text = {
+            "tie_all": "伤害相同", "kjerag_always_higher": "谢拉格始终更高", "victoria_always_higher": "维多利亚始终更高",
+        }
+        rows = []
+        for example in worked["rows"]:
+            damage = example["damage"]
+            crossing = example["crossover"]
+            share = crossing["cold_damage_share"]
+            crossing_text = f"{share:.2%}" if share is not None else status_text[crossing["status"]]
+            rows.append([example["label"], _number(damage["no_conversion"], 1), _number(damage["kjerag"], 1),
+                         _number(damage["victoria"], 1), crossing_text])
+        coverage = worked["cold_damage_share"]
+        return [
+            _table("secondary-conversion", "转职单次伤害比较",
+                   ["干员", "不转职", f"谢拉格（{coverage:.0%}）", "维多利亚", "持平所需覆盖率"],
+                   rows),
+            _component("secondary-conversion-conditions", "conditions", "转职比较口径", lines=[worked["conditions"]]),
+            *_sources(result, "secondary-conversion-sources"),
+        ]
+    cases = result["modeled_cases"]
+    hit_profile = result.get("hit_profile")
+    roster = result.get("roster_constraints", {})
+    fits = roster.get("fits_if_only_carry_overlaps") or {}
+    rows = []
+    has_damage = any("damage_bounds" in case for case in cases)
+    def format_damage(value):
+        return _number(value, 1) if hit_profile else _damage(value)
+
+    for case in cases:
+        low, high = (case["bounds"][key] for key in ("min", "max"))
+        multiplier = case["multiplier"]
+        value = f"{multiplier:.3g} 倍" if multiplier is not None else f"{low:.3g}–{high:.3g} 倍"
+        row = [case["label"], value]
+        if has_damage:
+            bounds = case.get("damage_bounds", {})
+            low, high = bounds.get("min"), bounds.get("max")
+            row.append(format_damage(low) if low == high else f"{format_damage(low)}–{format_damage(high)}")
+        rows.append(row)
+    crossover = result["crossover"].get("cold_damage_share")
+    note = "倍率以不转职为基准。寒冷覆盖按发生在目标受寒冷影响期间的基准伤害占比计算。"
+    if hit_profile and hit_profile["victoria_attack_percent_add"]:
+        note += f"重锤将攻击面板由 {_number(hit_profile['baseline_attack'])} 提至 {_number(hit_profile['victoria_attack'])}。"
+    if crossover is not None:
+        note += f"寒冷覆盖达到 {crossover:.2%} 时，转为谢拉格或维多利亚的伤害相同。"
+    if any(fit is False for fit in fits.values()):
+        blocked = "、".join(case["label"] for case in cases if fits.get(case["id"]) is False)
+        note += f"只有主要输出干员同时属于两个盟约时，{blocked}需要超过 {roster['deployment_limit']} 个部署位。"
+    damage_header = "单次伤害" if hit_profile else "伤害估算"
+    return [
+        _table("secondary-conversion", "转职方案解析比较", ["方案", "伤害倍率"] + ([damage_header] if has_damage else []), rows, note),
+        *_sources(result, "secondary-conversion-sources"),
+    ]
+
+
 def _probability(result: dict) -> list[dict]:
     if result.get("model") != "等概率无放回抽样":
         return []
@@ -349,6 +527,7 @@ def _probability(result: dict) -> list[dict]:
 
 
 _BUILDERS = {
+    "run_battle_experiment": _battle_targets,
     "clementia_agility_examples": _clementia,
     "compare_round15_clementia_bosses": _round15,
     "prepared_round15_tradeoff": _round15,
@@ -356,6 +535,7 @@ _BUILDERS = {
     "calculate_swallow_sensitivity": _swallow,
     "simulate_clementia_s3": _single_simulation,
     "compare_damage_windows": _window_comparison,
+    "compare_secondary_conversion": _conversion,
     "calculate_draw_probability": _probability,
 }
 

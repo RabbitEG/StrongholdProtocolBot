@@ -5,7 +5,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from math import isfinite
 
-from .report_components import round15_report_groups
+from .report_components import battle_peer_sweeps, battle_scenario_id, round15_report_groups
 from .report_image import Chart, Series
 from .report_layout import record_components
 
@@ -23,6 +23,7 @@ class _ReplyFigures:
     charts: list[Chart] = field(default_factory=list)
     keys: list[object] = field(default_factory=list)
     draw_samples: dict[tuple[int, int, int], dict[int, float]] = field(default_factory=dict)
+    peer_chart_rank: dict[tuple, tuple] = field(default_factory=dict)
 
     def add(self, chart: Chart, key=None) -> None:
         if key is not None and key in self.keys:
@@ -132,6 +133,8 @@ def _round15(figures: _ReplyFigures, result: dict) -> None:
         lines = []
         incomplete = False
         for label, comparison, side in plans[:_MAX_SERIES]:
+            if "equal_mean" not in comparison:
+                continue
             window = comparison["equal_mean"][side]["battle_window"]
             timeline = window["timeline"]
             if len(timeline) < 2:
@@ -228,6 +231,52 @@ def _scan(figures: _ReplyFigures, result: dict) -> None:
     ))
 
 
+def _conversion_chart(
+    figures: _ReplyFigures, title: str, samples: list[dict], crossover: dict, *, single_hit: bool,
+) -> None:
+    metric = "damage" if single_hit else "multiplier"
+    points = {
+        _number(row["cold_damage_share"]) * 100:
+            (_number(row[f"kjerag_{metric}"]), _number(row[f"victoria_{metric}"]))
+        for row in samples
+    }
+    if len(points) < 2:
+        return
+    note = "覆盖率指符合增伤条件的基准伤害中，有多少是在目标寒冷或冻结时打出的。"
+    note += "曲线给出单次攻击的估算伤害。" if single_hit else "以不转职方案的伤害为 1。"
+    crossing = crossover["cold_damage_share"]
+    marker = ()
+    if crossing is not None:
+        x = _number(crossing) * 100
+        # The Victoria value is independent of cold coverage within this calculation.
+        y = next(iter(points.values()))[1]
+        points[x] = (y, y)
+        marker = (Series("伤害相同", ((x, y),)),)
+        note += f"两种方案在覆盖率为 {crossing:.2%} 时伤害相同。"
+    elif crossover["status"] == "tie_all":
+        note += "在整个覆盖范围内，两种方案的伤害相同。"
+    else:
+        note += "在 0% 至 100% 的覆盖范围内，两种方案的伤害不会相同。"
+
+    xs, values = zip(*sorted(points.items()), strict=True)
+    kjerag, victoria = zip(*values, strict=True)
+    figures.add(Chart(
+        title=title, x_label="寒冷或冻结覆盖率（%）", y_label="单次伤害" if single_hit else "伤害倍率",
+        series=(_series("转职为谢拉格", xs, kjerag), _series("转职为维多利亚", xs, victoria), *marker),
+        note=note, connect_points=True,
+    ), ("secondary_conversion", title))
+
+
+def _secondary_conversion(figures: _ReplyFigures, result: dict) -> None:
+    examples = result.get("worked_examples", {}).get("rows", [])
+    if examples:
+        for example in examples:
+            _conversion_chart(figures, example["label"], example["coverage"], example["crossover"], single_hit=True)
+        return
+    _conversion_chart(figures, "转职伤害随寒冷或冻结覆盖率变化", result["sensitivity"]["coverage"],
+                      result["crossover"], single_hit=False)
+
+
 def _probability(figures: _ReplyFigures, result: dict) -> None:
     if result.get("model") != "等概率无放回抽样":
         return
@@ -270,6 +319,68 @@ def _skill_timing(figures: _ReplyFigures, result: dict) -> None:
     ))
 
 
+def _battle_peer_charts(figures: _ReplyFigures, result: dict) -> None:
+    for plan, heading, labels, by_state in battle_peer_sweeps(result):
+        # A single state has one physical denominator; another state's shares cannot be averaged in.
+        for target_id, samples in by_state.items():
+            if any(sum(shares.get(slot) is not None for _, shares in samples) < 2 for slot in labels):
+                continue
+            axis = result["sweep"]
+            state = result["targets"][target_id]
+            name = state.get("label") or state["name"]
+            measure = "领袖伤害" if result["metric"] == "leader_damage" else "累计伤害"
+            lines = tuple(_series(label, (x for x, _ in samples), (v[slot] for _, v in samples), scale=100)
+                          for slot, label in labels.items())
+            # Rank complete curves as a unit so a local narrow retest cannot replace the full sweep.
+            scenario = battle_scenario_id({**result, "seeds": None, "sweep": {"id": axis["id"]},
+                                            "plans": [{**plan, "label": ""}]})
+            key = ("battle_peer", scenario, target_id, *labels)
+            rank = (samples[-1][0] - samples[0][0], len(samples), len(result["seeds"]))
+            if rank >= figures.peer_chart_rank.get(key, ()):
+                figures.peer_chart_rank[key] = rank
+                figures.add(Chart(
+                    title=f"{heading}｜{measure}占比", x_label=f"{axis['name']}层数",
+                    y_label=f"占全队{measure}（%）", series=lines, connect_points=True,
+                    note=f"{name}，{result['model']}，开战后 {result['window_s']:g} 秒。"
+                         f"每档 {len(result['seeds'])} 个种子，按同场全队{measure}合计计算占比。"
+                         "连线仅连接实测层数，其余状态见附录。",
+                ), key)
+            break
+
+
+def _battle_experiment(figures: _ReplyFigures, result: dict) -> None:
+    if len(result["targets"]) > 1 and not result.get("aggregation"):
+        _battle_peer_charts(figures, result)
+        return
+    scope = "领袖" if result["target_kind"] in {"round15", "round15_profile"} and result["metric"] == "leader_damage" else "目标"
+    axis = result["sweep"]
+    counts = tuple(plan["points"][0]["bonds"].get(axis["id"], {}).get("count") for plan in result["plans"]) if axis else ()
+    heading = f"{axis['name']}层数与累计伤害" if axis else f"{scope}累计伤害"
+    if counts and counts[0] and len(set(counts)) == 1:
+        heading = f"{counts[0]} 人{axis['name']}｜累计伤害"
+    if result["model"] == "L2":
+        heading = f"L2 条件对照｜{heading}"
+    lines = []
+    for plan in result["plans"][:_MAX_SERIES]:
+        if axis:
+            points = plan["points"]
+            line = _series(plan["label"], (point["x"] for point in points), (point["value"] for point in points),
+                           scale=1 / _DAMAGE_SCALE)
+        else:
+            line = _series(plan["label"], result["times"], plan["points"][0]["timeline"], scale=1 / _DAMAGE_SCALE)
+        lines.append(line)
+    note = f"{result['simulations']:g} 场逐帧仿真，{result['window_s']:g} 秒战斗窗口。"
+    if aggregation := result.get("aggregation"):
+        note += aggregation["method"] + "。"
+    if result["warnings"]:
+        note += "部分场景或技能覆盖不足。"
+    figures.add(Chart(
+        title=heading,
+        x_label=f"{axis['name']}层数" if axis else _BATTLE_TIME, y_label=f"{scope}累计伤害（万）",
+        series=tuple(lines), note=note, connect_points=True,
+    ), ("battle_experiment", battle_scenario_id(result)))
+
+
 _CALCULATIONS = {
     "clementia_agility_examples": _agility_cases,
     "compare_round15_clementia_bosses": _round15,
@@ -281,6 +392,8 @@ _CALCULATIONS = {
     "calculate_draw_probability": _probability,
     "compare_damage_windows": _damage_windows,
     "compare_skill_timing": _skill_timing,
+    "compare_secondary_conversion": _secondary_conversion,
+    "run_battle_experiment": _battle_experiment,
 }
 
 

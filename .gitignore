@@ -6,11 +6,18 @@
 .stronghold-config-*
 qq.txt
 *_api_key.txt
+/openrouter-api.txt
+/dsapi.txt
 .luckylillia/
 private/
 backup/
 backups/
 *.log
+
+# Incoming private decision-analysis materials at the workspace root
+/SKILL.md
+/domain-priors.yaml
+/examples.md
 
 # Local Python environment
 .venv/

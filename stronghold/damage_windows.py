@@ -6,8 +6,9 @@ from math import isfinite
 WINDOW_TOOL = {
     "type": "function",
     "name": "compare_damage_windows",
-    "description": "基于明确给定的有效输出区间、DPS 和增伤倍率，计算总伤害和相对比例。区间可以依 Boss 格子、索敌、暖机或技能覆盖拆开。DPS 或时长没有实测时，这只是给定参数的情景计算。",
-    "strict": True,
+    "description": "用已测或已知的分段 DPS 计算条件化累计伤害。辅助覆盖、装备生效和可攻击时间可分别给 0–1 的比例。"
+                   "覆盖率指可攻击时间内的比例。两个增益都部分覆盖时，另填它们同时覆盖的比例。",
+    "strict": False,
     "parameters": {
         "type": "object",
         "additionalProperties": False,
@@ -33,6 +34,12 @@ WINDOW_TOOL = {
                                     "end_s": {"type": "number"},
                                     "dps": {"type": "number"},
                                     "multiplier": {"type": "number"},
+                                    "target_uptime": {"type": "number", "minimum": 0, "maximum": 1},
+                                    "support_coverage": {"type": "number", "minimum": 0, "maximum": 1},
+                                    "support_multiplier": {"type": "number", "minimum": 0},
+                                    "equipment_uptime": {"type": "number", "minimum": 0, "maximum": 1},
+                                    "equipment_multiplier": {"type": "number", "minimum": 0},
+                                    "overlap_coverage": {"type": "number", "minimum": 0, "maximum": 1},
                                 },
                                 "required": ["start_s", "end_s", "dps", "multiplier"],
                             },
@@ -45,6 +52,29 @@ WINDOW_TOOL = {
         "required": ["baseline", "combatants"],
     },
 }
+
+
+def _coverage_multiplier(window: dict) -> tuple[float, float]:
+    uptime = window.get("target_uptime", 1)
+    support = window.get("support_coverage", 0)
+    gear = window.get("equipment_uptime", 0)
+    support_bonus = window.get("support_multiplier", 1) - 1
+    gear_bonus = window.get("equipment_multiplier", 1) - 1
+    if not all(isfinite(value) and 0 <= value <= 1 for value in (uptime, support, gear)):
+        raise ValueError("可攻击时间、辅助及装备覆盖比例须在 0–1 之间")
+    if not all(isfinite(value) and value >= -1 for value in (support_bonus, gear_bonus)):
+        raise ValueError("辅助和装备倍率须为非负有限值")
+    minimum = max(0, support + gear - 1)
+    maximum = min(support, gear)
+    overlap = window.get("overlap_coverage")
+    if overlap is None:
+        if support_bonus and gear_bonus and maximum - minimum > 1e-12:
+            raise ValueError("两个有伤害收益的效果均部分覆盖时，请指定重叠比例 overlap_coverage")
+        overlap = minimum
+    if not isfinite(overlap) or not minimum - 1e-12 <= overlap <= maximum + 1e-12:
+        raise ValueError("辅助与装备同时覆盖的比例超出两者可行范围")
+    multiplier = 1 + support * support_bonus + gear * gear_bonus + overlap * support_bonus * gear_bonus
+    return uptime, multiplier
 
 
 def compare_damage_windows(baseline: float, combatants: list[dict]) -> dict:
@@ -66,9 +96,10 @@ def compare_damage_windows(baseline: float, combatants: list[dict]) -> dict:
                 raise ValueError(f"{name}的区间含有非有限数值")
             if not (last_end <= start < end and dps >= 0 and multiplier >= 0):
                 raise ValueError(f"{name}的区间重叠或参数无效")
-            duration = end - start
+            uptime, coverage = _coverage_multiplier(window)
+            duration = (end - start) * uptime
             active_seconds += duration
-            total_damage += duration * dps * multiplier
+            total_damage += duration * dps * multiplier * coverage
             last_end = end
         if not isfinite(total_damage):
             raise ValueError(f"{name}的累计伤害超出数值范围")
@@ -81,4 +112,4 @@ def compare_damage_windows(baseline: float, combatants: list[dict]) -> dict:
         row["relative_damage"] = baseline * (row["damage"] / first_damage)
         if not isfinite(row["relative_damage"]):
             raise ValueError("相对伤害超出数值范围")
-    return {"comparison": rows, "assumption": "每段内使用输入的恒定有效 DPS 与倍率。"}
+    return {"comparison": rows, "assumption": "每段采用题设恒定 DPS。辅助和装备覆盖按可攻击时间计，重叠部分按给定倍率相乘。"}

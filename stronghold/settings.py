@@ -3,6 +3,7 @@
 import os
 import re
 from collections.abc import Mapping
+from dataclasses import replace
 from getpass import GetPassWarning, getpass
 from io import StringIO
 from pathlib import Path
@@ -13,16 +14,34 @@ from warnings import catch_warnings, simplefilter
 import httpx
 from dotenv import load_dotenv
 from dotenv.parser import parse_stream
-from openai import AsyncOpenAI
+from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 
 from .providers import MODEL_WAIT_SECONDS, DeepSeekProvider, OpenAIProvider
-from .routing import RoutingMode, TopicRouter
+from .routing import ROUTING_RESPONSE_FORMAT, RoutingMode, TopicRouter, jev_backend
+from .usage import record_model_retry
 
 
 CONFIG_PATH = Path(__file__).resolve().parent.parent / ".env"
+MODEL_PROVIDERS = ("openai", "deepseek")
+DEFAULT_MODEL_PROVIDER = "openai"
+DEFAULT_MODEL_SETTINGS = {
+    "OPENAI_MODEL": "gpt-6.2-sol",
+    "OPENAI_REASONING_EFFORT": "max",
+    "OPENAI_SERVICE_TIER": "default",
+    "DEEPSEEK_MODEL": "deepseek-flash",
+    "DEEPSEEK_REASONING_EFFORT": "high",
+}
+DEFAULT_DEEPSEEK_THINKING = True
+DEFAULT_SAFE_MODE = True
+DEFAULT_ROUTING_MODE = RoutingMode.JEV
+JEV_SKILL_INTENT_KEY = "JEV_SKILL_INTENT"
+DEFAULT_JEV_SKILL_INTENT = False
+_OPENAI_ROUTING_MODEL = "gpt-6.1-terra"
+_MODEL_MAX_RETRIES = 5
 PRIVATE_CONFIG_KEYS = frozenset({
-    "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "JEV_API_KEY", "QQ_BOT_ID", "QQ_PASSWORD",
+    "OPENAI_API_KEY", "DEEPSEEK_API_KEY", "JEV_API_KEY", "OPENROUTER_API_KEY", "QQ_BOT_ID", "QQ_PASSWORD",
     "LUCKYLILLIA_AUTH_TOKEN", "LUCKYLILLIA_WEBUI_PASSWORD", "ONEBOT_API_TOKEN", "ONEBOT_POST_SECRET",
+    "OPENAI_FALLBACK_PROXY_URL",
 })
 _CONFIG_NAME = re.compile(r"[A-Z_][A-Z0-9_]*\Z")
 _QQ_ACCOUNT = re.compile(r"[1-9][0-9]{4,19}\Z")
@@ -162,26 +181,39 @@ def qq_account() -> str:
 def jev_config(*, values: Mapping[str, str] | None = None) -> dict[str, str | None]:
     settings = os.environ if values is None else values
     provider = settings.get("JEV_PROVIDER", "").strip().lower() or "typesafe"
-    if provider != "typesafe":
-        raise ValueError("JEV_PROVIDER 应为 typesafe")
+    backend = jev_backend(provider)
     return {
-        "api_key": read_setting("JEV_API_KEY", values=values) or None,
+        "api_key": read_setting(backend.key_setting, values=values) or None,
         "provider": provider,
         "model": settings.get("JEV_MODEL", "").strip() or None,
         "proxy_url": settings.get("JEV_PROXY_URL", "").strip() or None,
     }
 
 
-def make_topic_router(*, values: Mapping[str, str] | None = None) -> TopicRouter:
+def make_topic_router(
+    *, values: Mapping[str, str] | None = None, model_provider: OpenAIProvider | DeepSeekProvider | None = None,
+) -> TopicRouter:
     settings = os.environ if values is None else values
-    raw_mode = settings.get("JEV_MODE", "").strip().lower() or RoutingMode.LOCAL.value
+    raw_mode = settings.get("JEV_MODE", "").strip().lower() or DEFAULT_ROUTING_MODE.value
     try:
         mode = RoutingMode(raw_mode)
     except ValueError:
         raise ValueError("JEV_MODE 应为 local、shadow 或 jev") from None
-    if mode is RoutingMode.LOCAL:
+    skill_intent = option_bool(JEV_SKILL_INTENT_KEY, DEFAULT_JEV_SKILL_INTENT, values=values)
+    analysis_focus = option_bool("JEV_ANALYSIS_FOCUS", False, values=values)
+    if mode is RoutingMode.LOCAL and not (skill_intent or analysis_focus):
         return TopicRouter(mode=mode)
-    return TopicRouter(mode=mode, **jev_config(values=values))
+    fallback = None
+    if mode is RoutingMode.JEV:
+        if isinstance(model_provider, OpenAIProvider):
+            fallback = replace(
+                model_provider, model=_OPENAI_ROUTING_MODEL, service_tier="default", reasoning_effort="low",
+                response_format=ROUTING_RESPONSE_FORMAT,
+            )
+        elif isinstance(model_provider, DeepSeekProvider):
+            fallback = replace(model_provider, model=DEFAULT_MODEL_SETTINGS["DEEPSEEK_MODEL"], thinking=False)
+    return TopicRouter(mode=mode, model_fallback=fallback, skill_intent=skill_intent, analysis_focus=analysis_focus,
+                       **jev_config(values=values))
 
 
 def bridge_launch_settings(webhook_port: int = 8080) -> dict[str, str]:
@@ -237,10 +269,22 @@ def apply_bridge_secrets(data_directory: str | Path) -> tuple[str, ...]:
     return tuple(applied)
 
 
+def _openai_proxy(setting: str, values: Mapping[str, str] | None) -> httpx.Proxy | None:
+    if not (url := read_setting(setting, values=values)):
+        return None
+    try:
+        proxy = httpx.Proxy(url)
+        if proxy.url.scheme in {"http", "https"} and proxy.url.host:
+            return proxy
+    except (ValueError, httpx.InvalidURL):
+        pass
+    raise ValueError(f"{setting} 需为有效的 HTTP 或 HTTPS 代理地址")
+
+
 def make_provider(*, values: Mapping[str, str] | None = None) -> OpenAIProvider | DeepSeekProvider:
     settings = os.environ if values is None else values
-    provider = settings.get("MODEL_PROVIDER", "openai").strip().lower()
-    if provider not in {"openai", "deepseek"}:
+    provider = settings.get("MODEL_PROVIDER", DEFAULT_MODEL_PROVIDER).strip().lower()
+    if provider not in MODEL_PROVIDERS:
         raise ValueError("MODEL_PROVIDER 应为 openai 或 deepseek")
 
     key_setting = f"{provider.upper()}_API_KEY"
@@ -248,28 +292,35 @@ def make_provider(*, values: Mapping[str, str] | None = None) -> OpenAIProvider 
     if not key or not re.fullmatch(r"[A-Za-z0-9_-]{20,}", key):
         raise ValueError(f"请设置 {key_setting}，或用 {key_setting}_FILE 指向单行密钥文件")
 
+    thinking = provider == "deepseek" and option_bool("DEEPSEEK_THINKING", DEFAULT_DEEPSEEK_THINKING, values=values)
+    billing_currency = settings.get("DEEPSEEK_BILLING_CURRENCY", "USD").strip().upper() or "USD"
+    if provider == "deepseek" and billing_currency not in {"CNY", "USD"}:
+        raise ValueError("DEEPSEEK_BILLING_CURRENCY 应为 CNY 或 USD")
+    primary = _openai_proxy("OPENAI_PROXY_URL", values) if provider == "openai" else None
+    backup = _openai_proxy("OPENAI_FALLBACK_PROXY_URL", values) if provider == "openai" else None
+    if primary is not None and backup is not None and primary.url == backup.url and primary.auth == backup.auth:
+        raise ValueError("OpenAI 的主代理和备用代理需使用不同的连接")
+    client = AsyncOpenAI(
+        api_key=key,
+        base_url="https://api.openai.com/v1" if provider == "openai" else "https://api.deepseek.com",
+        timeout=httpx.Timeout(MODEL_WAIT_SECONDS, connect=8.0),
+        max_retries=_MODEL_MAX_RETRIES,
+        http_client=DefaultAsyncHttpxClient(event_hooks={"request": [record_model_retry]},
+                                          **({"proxy": primary} if primary is not None else {})),
+    )
     if provider == "openai":
-        client = AsyncOpenAI(
-            api_key=key,
-            base_url="https://api.openai.com/v1",
-            timeout=httpx.Timeout(MODEL_WAIT_SECONDS, connect=8.0),
-            max_retries=0,
-        )
         return OpenAIProvider(
             client,
-            model=settings.get("OPENAI_MODEL", "gpt-6.2-sol"),
-            service_tier=settings.get("OPENAI_SERVICE_TIER", "default"),
-            reasoning_effort=settings.get("OPENAI_REASONING_EFFORT", "max"),
+            model=settings.get("OPENAI_MODEL", DEFAULT_MODEL_SETTINGS["OPENAI_MODEL"]),
+            service_tier=settings.get("OPENAI_SERVICE_TIER", DEFAULT_MODEL_SETTINGS["OPENAI_SERVICE_TIER"]),
+            reasoning_effort=settings.get("OPENAI_REASONING_EFFORT", DEFAULT_MODEL_SETTINGS["OPENAI_REASONING_EFFORT"]),
+            backup_proxy=backup,
         )
 
-    thinking = option_bool("DEEPSEEK_THINKING", True, values=values)
-    client = AsyncOpenAI(
-        api_key=key, base_url="https://api.deepseek.com",
-        timeout=httpx.Timeout(MODEL_WAIT_SECONDS, connect=8.0), max_retries=0,
-    )
     return DeepSeekProvider(
         client,
-        model=settings.get("DEEPSEEK_MODEL", "deepseek-flash"),
-        reasoning_effort=settings.get("DEEPSEEK_REASONING_EFFORT", "high"),
+        model=settings.get("DEEPSEEK_MODEL", DEFAULT_MODEL_SETTINGS["DEEPSEEK_MODEL"]),
+        reasoning_effort=settings.get("DEEPSEEK_REASONING_EFFORT", DEFAULT_MODEL_SETTINGS["DEEPSEEK_REASONING_EFFORT"]),
         thinking=thinking,
+        billing_currency=billing_currency,
     )

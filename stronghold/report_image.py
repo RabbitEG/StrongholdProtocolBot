@@ -12,6 +12,8 @@ from math import isfinite
 from pathlib import Path
 from threading import Lock
 
+from .report_theme import CHASSIS, COBALT, CYAN, INK, MUTED, PAPER, RULE, SERIES_COLORS, YELLOW, choose_closure_avatar
+
 try:
     from PIL import Image, ImageDraw, ImageFont
 except ImportError:
@@ -24,16 +26,19 @@ _MAX_PNG_BYTES = 3 * 1024 * 1024
 _MARGIN = 56
 _GAP = 24
 _PANEL_PAD = 24
+_TEXT_PAD = 24
 _CONTENT = _WIDTH - 2 * _MARGIN
 _PLOT_WIDTH = _CONTENT - 2 * _PANEL_PAD
 _PLOT_HEIGHT = 272
 _PLOT_LEFT = .115
 _PLOT_RIGHT = .975
-_INK = "#162129"
-_MUTED = "#465866"
-_PANEL = "#F5F8FC"
-_RULE = "#D8E3EB"
-_PALETTE = ("#0072B2", "#BD5000", "#008269", "#7145A5", "#8A3F61", "#476033")
+_PANEL = "#fcfcfe"
+_SHELL = "#211853"
+_INSTRUMENT = "#181233"
+_EDGE = "#6b53ca"
+_LAVENDER = "#ded8f6"
+_ON_DARK = "#f5f2ff"
+_PINK = "#f47ac3"
 _MARKERS = ("o", "s", "^", "D", "v", "X")
 _TOKEN = re.compile(
     r"[+-]?\d[\d,]*(?:\.\d+)?[ \t]*(?:个百分点|万|亿|秒|层|次|阿|灵|%)"
@@ -60,23 +65,25 @@ class Chart:
     category_labels: tuple[tuple[float, str], ...] = ()
     y_limits: tuple[float, float] | None = None
     anchor: tuple[str, ...] = ()
+    connect_points: bool = False
 
 
 class ReportImageError(ValueError):
     """The reply could not fit a readable, bounded PNG."""
 
 
-@lru_cache(maxsize=2)
-def _font_path(bold: bool) -> tuple[str, int]:
+@lru_cache(maxsize=4)
+def _font_path(bold: bool, monospace: bool = False) -> tuple[str, int]:
     style = "Bold" if bold else "Regular"
     for folder in ("/usr/share/fonts/google-noto-cjk", "/usr/share/fonts/opentype/noto"):
         path = Path(folder) / f"NotoSansCJK-{style}.ttc"
-        if path.is_file():
+        if not monospace and path.is_file():
             return str(path), 2
 
     try:
+        family = "Noto Sans Mono CJK SC" if monospace else "sans-serif"
         output = subprocess.check_output(
-            ["fc-match", "-f", "%{file}\t%{index}\t%{lang}", f"sans-serif:lang=zh-cn:style={style}"],
+            ["fc-match", "-f", "%{file}\t%{index}\t%{lang}", f"{family}:lang=zh-cn:style={style}"],
             text=True, timeout=2,
         )
         path, index, languages = output.split("\t")
@@ -84,12 +91,14 @@ def _font_path(bold: bool) -> tuple[str, int]:
             return path, int(index)
     except (OSError, ValueError, subprocess.SubprocessError):
         pass
+    if monospace:
+        return _font_path(bold)
     raise ReportImageError("找不到支持简体中文的字体")
 
 
 @lru_cache(maxsize=10)
-def _font(size: int, bold: bool = False) -> ImageFont.FreeTypeFont:
-    path, index = _font_path(bold)
+def _font(size: int, bold: bool = False, *, monospace: bool = False) -> ImageFont.FreeTypeFont:
+    path, index = _font_path(bold, monospace)
     return ImageFont.truetype(path, size, index=index)
 
 
@@ -136,8 +145,33 @@ def _paragraphs(text: str) -> list[str]:
     return [block.strip() for block in re.split(r"\n[ \t]*\n+|\n(?=#{1,6}\s)", text.strip()) if block.strip()]
 
 
-def _text_block(block: str) -> Image.Image:
+def _window_bar() -> Image.Image:
+    height = 72
+    end = _CONTENT - 1
+    bar_end = end - 113
+    image = Image.new("RGB", (_CONTENT, height), _SHELL)
+    draw = ImageDraw.Draw(image)
+    shoulder = round(_CONTENT * .63)
+    draw.polygon(((0, 0), (shoulder, 0), (shoulder, 7), (end, 7), (end, 68), (end - 18, 68),
+                  (end - 18, height - 1), (0, height - 1)), fill=_INSTRUMENT, outline=_EDGE, width=2)
+    draw.rectangle((8, 11, bar_end, 42), fill=COBALT)
+    draw.line((8, 43, bar_end, 43), fill=_LAVENDER, width=2)
+    draw.text((20, 15), "卫戍协议数值计算", font=_font(27, True), fill=_ON_DARK, anchor="lt")
+    draw.text((bar_end, 48), "made by 光绫", font=_font(18), fill=_LAVENDER, anchor="rt")
+    draw.rectangle((end - 17, 19, end - 12, 23), fill=_PINK)
+    draw.rectangle((end - 17, 26, end - 12, 30), fill=CYAN)
+    avatar = choose_closure_avatar()
+    if avatar:
+        with Image.open(BytesIO(avatar)) as source:
+            portrait = source.convert("RGBA")
+        portrait.thumbnail((80, 62), Image.Resampling.LANCZOS)
+        image.paste(portrait, (end - 65 - portrait.width // 2, (height - portrait.height) // 2), portrait)
+    return image
+
+
+def _text_block(block: str, *, lead: bool = False) -> Image.Image:
     rows = []
+    width = _CONTENT - 2 * _TEXT_PAD
     for line in block.splitlines():
         stripped = line.strip()
         if not stripped or re.fullmatch(r"[| :\-]+", stripped):
@@ -151,15 +185,25 @@ def _text_block(block: str) -> Image.Image:
         text = re.sub(r"^[-*]\s+", "• ", text)
         font = _font(34, bold=True) if is_title else _font(30)
         advance = 48 if is_title else 44
-        rows.extend((row, font, advance) for row in _wrap(text, font, _CONTENT))
-    height = sum(row[2] for row in rows)
+        rows.extend((row, font, advance, is_title) for row in _wrap(text, font, width))
+    height = 2 * _TEXT_PAD + sum(row[2] for row in rows)
     if not rows or height > _MAX_HEIGHT:
         raise ReportImageError("答复正文超出图片版面或为空")
-    image = Image.new("RGB", (_CONTENT, height), "white")
+    image = Image.new("RGB", (_CONTENT, height), _SHELL)
     draw = ImageDraw.Draw(image)
-    y = 0
-    for line, font, advance in rows:
-        draw.text((0, y), line, font=font, fill=_INK, anchor="lt")
+    draw.polygon(((0, 0), (_CONTENT - 12, 0), (_CONTENT - 1, 11),
+                  (_CONTENT - 1, height - 1), (0, height - 1)),
+                 fill=_PANEL if lead else PAPER, outline=_EDGE, width=2)
+    draw.rectangle((2, 2, 7, height - 3), fill=COBALT)
+    if lead:
+        draw.polygon(((8, 2), (162, 2), (153, 11), (8, 11)), fill=YELLOW)
+    y = _TEXT_PAD
+    for line, font, advance, is_title in rows:
+        if is_title:
+            end = max(180, round(font.getlength(line)) + _TEXT_PAD + 16)
+            draw.polygon(((8, y - 4), (end, y - 4), (end, y + advance - 13),
+                          (end - 11, y + advance - 3), (8, y + advance - 3)), fill=COBALT)
+        draw.text((_TEXT_PAD, y), line, font=font, fill=_ON_DARK if is_title else INK, anchor="lt")
         y += advance
     return image
 
@@ -167,7 +211,7 @@ def _text_block(block: str) -> Image.Image:
 def _validate_chart(chart: Chart) -> list[tuple[float, float]]:
     if not chart.title.strip() or not chart.x_label.strip() or not chart.y_label.strip():
         raise ReportImageError("图表需要标题和坐标轴单位")
-    if not 1 <= len(chart.series) <= len(_PALETTE) or len(chart.category_labels) > 12:
+    if not 1 <= len(chart.series) <= len(SERIES_COLORS) or len(chart.category_labels) > 12:
         raise ReportImageError("图表序列或类目数量超出图片版面")
     visible = []
     for series in chart.series:
@@ -221,11 +265,14 @@ def _chart_plot(chart: Chart, x_limits: tuple[float, float], y_limits: tuple[flo
     canvas = FigureCanvasAgg(figure)
     axes = figure.add_axes((_PLOT_LEFT, .15, _PLOT_RIGHT - _PLOT_LEFT, .8), facecolor=_PANEL)
     axes.set(xlim=x_limits, ylim=y_limits, axisbelow=True)
-    axes.grid(axis="y", color=_RULE, linewidth=.8)
-    axes.tick_params(colors=_MUTED, labelsize=14, length=0, pad=6)
+    axes.grid(axis="y", color=RULE, linewidth=.8)
+    axes.tick_params(colors=MUTED, labelsize=14, length=0, pad=6)
     axes.xaxis.set_major_locator(MaxNLocator(nbins=6, steps=[1, 2, 2.5, 5, 10]))
     axes.yaxis.set_major_locator(MaxNLocator(nbins=4, steps=[1, 2, 2.5, 5, 10], prune="both"))
-    formatter = FuncFormatter(lambda value, _: format(value, ".4g") if value else "0")
+    if chart.connect_points:
+        formatter = FuncFormatter(lambda value, _: f"{value:,.4f}".rstrip("0").rstrip("."))
+    else:
+        formatter = FuncFormatter(lambda value, _: format(value, ".4g") if value else "0")
     axes.yaxis.set_major_formatter(formatter)
     axes.xaxis.set_major_formatter(FuncFormatter(lambda value, _: format(value, ".4g") if value else "0"))
     if chart.category_labels:
@@ -236,18 +283,36 @@ def _chart_plot(chart: Chart, x_limits: tuple[float, float], y_limits: tuple[flo
         spine.set_visible(name in {"bottom", "left"})
         spine.set_color("#9CAFC0")
     for index, series in enumerate(chart.series):
+        connected = chart.connect_points and len(series.points) > 1
+        if connected:
+            x, y = zip(*series.points)
+            axes.plot(x, tuple(float("nan") if value is None else value for value in y),
+                      color=SERIES_COLORS[index], linestyle=("-", "--", "-.", ":")[index % 4], linewidth=2.8)
         visible = [(x, y) for x, y in series.points if y is not None]
         if visible:
+            if connected and len(visible) > 12:
+                visible = [visible[0], visible[-1]]
             x, y = zip(*visible)
-            axes.scatter(x, y, marker=_MARKERS[index], s=80, facecolor="none",
-                         edgecolor=_PALETTE[index], linewidth=2.2, clip_on=False)
+            axes.scatter(x, y, marker=_MARKERS[index], s=100 if chart.connect_points and not connected else 80,
+                         facecolor=_PANEL if chart.connect_points else "none", edgecolor=SERIES_COLORS[index],
+                         linewidth=2.2, clip_on=False, zorder=3)
     canvas.draw()
     rgba = Image.frombuffer("RGBA", canvas.get_width_height(), canvas.buffer_rgba(), "raw", "RGBA", 0, 1)
     return rgba.convert("RGB")
 
 
+def render_chart_plot(chart: Chart) -> tuple[bytes, int, int]:
+    """Render a labelled numeric plot's central axes with Python."""
+    visible = _validate_chart(chart)
+    with _RENDER_LOCK:
+        plot = _chart_plot(chart, *_axis_limits(chart, visible))
+    stream = BytesIO()
+    plot.save(stream, format="PNG")
+    return stream.getvalue(), plot.width, plot.height
+
+
 def _draw_marker(draw: ImageDraw.ImageDraw, x: float, y: float, index: int) -> None:
-    color = _PALETTE[index]
+    color = SERIES_COLORS[index]
     if index == 0:
         draw.ellipse((x-7, y-7, x+7, y+7), outline=color, width=3)
     elif index == 1:
@@ -296,47 +361,60 @@ def _chart_block(chart: Chart) -> Image.Image:
     if height > _MAX_HEIGHT:
         raise ReportImageError("图表说明超出图片版面")
 
-    image = Image.new("RGB", (_CONTENT, height), "white")
+    image = Image.new("RGB", (_CONTENT, height), _SHELL)
     draw = ImageDraw.Draw(image)
-    draw.rounded_rectangle((0, 0, _CONTENT - 1, height - 1), radius=20, fill=_PANEL, outline=_RULE, width=2)
+    end = _CONTENT - 1
+    draw.polygon(((0, 0), (end - 15, 0), (end, 15), (end, height - 1), (0, height - 1)),
+                 fill=_INSTRUMENT, outline=_EDGE, width=2)
+    banner_bottom = _PANEL_PAD + len(title) * 40 - 8
+    draw.polygon(((2, 2), (end - 16, 2), (end - 2, 16), (end - 2, banner_bottom),
+                  (2, banner_bottom)), fill=COBALT)
+    draw.line((2, banner_bottom, end - 2, banner_bottom), fill=_EDGE, width=2)
     x, y = _PANEL_PAD, _PANEL_PAD
     for line in title:
-        draw.text((x, y), line, font=title_font, fill=_INK, anchor="lt")
+        draw.text((x, y), line, font=title_font, fill=_ON_DARK, anchor="lt")
         y += 40
+    draw.rectangle((2, y - 5, end - 2, y + legend_rows * 34 + 2), fill=_LAVENDER)
     for index, ((left, row), series) in enumerate(zip(legend, chart.series, strict=True)):
         _draw_marker(draw, x + left + 10, y + row * 34 + 13, index)
-        draw.text((x + left + 27, y + row * 34), series.label, font=legend_font, fill=_MUTED, anchor="lt")
+        draw.text((x + left + 27, y + row * 34), series.label, font=legend_font, fill=INK, anchor="lt")
     y += legend_rows * 34 + 8
     for line in y_label:
-        draw.text((x, y), line, font=axis_font, fill=_MUTED, anchor="lt")
+        draw.text((x, y), line, font=axis_font, fill=_ON_DARK, anchor="lt")
         y += 30
     image.paste(_chart_plot(chart, x_limits, y_limits), (x, y))
     y += _PLOT_HEIGHT
     for x_pos, lines in categories:
         for index, line in enumerate(lines):
-            draw.text((x + x_pos, y + index * 28), line, font=note_font, fill=_MUTED, anchor="mt")
+            draw.text((x + x_pos, y + index * 28), line, font=note_font, fill=_ON_DARK, anchor="mt")
     y += category_height
     for line in x_label:
-        draw.text((_CONTENT / 2, y), line, font=axis_font, fill=_MUTED, anchor="mt")
+        draw.text((_CONTENT / 2, y), line, font=axis_font, fill=_ON_DARK, anchor="mt")
         y += 32
     y += 8
     for line in note:
-        draw.text((x, y), line, font=note_font, fill=_MUTED, anchor="lt")
+        draw.text((x, y), line, font=note_font, fill=_LAVENDER, anchor="lt")
         y += 30
     return image
 
 
 def _footer_block(footer: str) -> Image.Image:
-    font = _font(23)
-    lines = [line for paragraph in footer.splitlines() for line in _wrap(paragraph, font, _CONTENT)]
-    height = 21 + 32 * len(lines)
+    lines = []
+    for index, paragraph in enumerate(footer.splitlines()):
+        font = _font(20, bold=index == 0, monospace=True)
+        color = "#b8e9fa" if index == 0 else _LAVENDER
+        lines.extend((line, font, color) for line in _wrap(paragraph, font, _PLOT_WIDTH))
+    height = 32 + 28 * len(lines)
     if height > _MAX_HEIGHT:
         raise ReportImageError("处理信息超出图片版面")
-    image = Image.new("RGB", (_CONTENT, height), "white")
+    image = Image.new("RGB", (_CONTENT, height), _INSTRUMENT)
     draw = ImageDraw.Draw(image)
-    draw.line((0, 1, _CONTENT - 1, 1), fill=_RULE, width=2)
-    for index, line in enumerate(lines):
-        draw.text((0, 21 + index * 32), line, font=font, fill=_MUTED, anchor="lt")
+    draw.rectangle((0, 0, _CONTENT - 1, height - 1), outline=_EDGE, width=2)
+    draw.line((2, 2, _CONTENT - 3, 2), fill=_LAVENDER, width=4)
+    draw.rectangle((_CONTENT - 127, 3, _CONTENT - 92, 7), fill=CYAN)
+    draw.rectangle((_CONTENT - 88, 3, _CONTENT - 65, 7), fill=_PINK)
+    for index, (line, font, color) in enumerate(lines):
+        draw.text((_PANEL_PAD, 16 + index * 28), line, font=font, fill=color, anchor="lt")
     return image
 
 
@@ -390,15 +468,20 @@ def render_report(text: str, charts: Sequence[Chart], footer: str) -> bytes:
                 raise ReportImageError("长图超出可读尺寸")
             blocks.append(block)
 
+        append(_window_bar())
         for index, paragraph in enumerate(paragraphs, 1):
-            append(_text_block(paragraph))
+            append(_text_block(paragraph, lead=index == 1))
             for chart in pending.get(index, ()):
                 append(_chart_block(chart))
-        append(_footer_block(footer))
+        if footer.strip():
+            append(_footer_block(footer))
 
-        image = Image.new("RGB", (_WIDTH, height), "white")
+        image = Image.new("RGB", (_WIDTH, height), _SHELL)
         draw = ImageDraw.Draw(image)
-        draw.rounded_rectangle((_MARGIN, 27, _MARGIN + 60, 33), radius=3, fill=_PALETTE[0])
+        draw.rectangle((0, 0, _WIDTH - 1, height - 1), outline=CHASSIS, width=11)
+        draw.rectangle((14, 14, _WIDTH - 15, height - 15), outline=_EDGE, width=2)
+        draw.line(((20, 98), (20, 41), (37, 24), (116, 24)), fill=COBALT, width=5)
+        draw.line((118, 24, 166, 24), fill=CYAN, width=3)
         y = _MARGIN
         for block in blocks:
             image.paste(block, (_MARGIN, y))

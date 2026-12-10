@@ -8,6 +8,21 @@ from stronghold.round15_bosses import compare_round15_clementia_bosses
 
 
 class ComponentTests(unittest.TestCase):
+    def test_named_tables_distinguish_fixed_layers_in_separate_batches(self):
+        point = {"x": None, "fights": [{"target": key, "warnings": []} for key in ("a", "b")],
+                 "target_values": {key: {"value": 400} for key in ("a", "b")}}
+        result = {"model": "L1", "targets": {"a": {"name": "胄"}, "b": {"name": "铳"}},
+                  "layer_names": {"siracusaShip": "叙拉古"}, "window_s": 90, "seeds": [1], "sweep": None,
+                  "plans": [{"label": "基准", "points": [point], "effective_output_s": 90,
+                             "layers": {"siracusaShip": 300}}]}
+        [table1] = build_components("run_battle_experiment", result)
+        self.assertIn("300 层叙拉古", table1["title"])
+        self.assertEqual(table1, build_components("run_battle_experiment", result)[0])
+        result["plans"][0]["layers"]["siracusaShip"] = 500
+        [table2] = build_components("run_battle_experiment", result)
+        self.assertNotEqual(table1["id"], table2["id"])
+        self.assertIn("500 层叙拉古", table2["title"])
+
     @classmethod
     def setUpClass(cls):
         cls.examples, cls.swallow_scans = prepare_clementia_tradeoff((300, 500), trials=12)
@@ -72,11 +87,11 @@ class ComponentTests(unittest.TestCase):
         self.assertEqual(build_components("unsupported", {"result": 123}), [])
         self.assertEqual(build_components("simulate_clementia_s3", {"error": "无资料"}), [])
 
-    def test_round15_report_uses_equal_average_and_all_bosses(self):
+    def test_round15_report_keeps_all_bosses_in_main_body(self):
         result = compare_round15_clementia_bosses(
             plan_a={"base_attack": 840, "elite": False, "agility_layers": 40, "aegir_layers": 300},
             plan_b={"base_attack": 954, "elite": True, "agility_layers": 20, "aegir_layers": 300},
-            battle_checkpoints_s=[0, 60, 120], trials=2,
+            battle_checkpoints_s=[0, 60, 120], trials=2, aggregate=True,
         )
         components = {section["id"]: section for section in build_components("compare_round15_clementia_bosses", result)}
         main, appendix = components["round15-mean"], components["round15-bosses-pair"]
@@ -86,7 +101,7 @@ class ComponentTests(unittest.TestCase):
         self.assertEqual(main["rows"][0][:4],
                          ["方案 A", f"{at_60 / 10_000:,.2f} 万", f"{boss['mean_damage'] / 10_000:,.2f} 万",
                           f"{boss['mean_dps']:,.0f}"])
-        self.assertTrue(appendix["appendix"])
+        self.assertFalse(appendix.get("appendix", False))
         self.assertEqual([row[0] for row in appendix["rows"]], [entry["boss"]["name"] for entry in result["bosses"]])
 
         cases = [{"aegir_layers": 300, "elite_agility_layers": layers, "comparison": result} for layers in (None, 20)]

@@ -3,12 +3,50 @@ import unittest
 
 from stronghold.calculator import clementia_agility_examples, simulate_clementia_s3
 from stronghold.clementia_analysis import prepare_clementia_tradeoff
+from stronghold.conversion_analysis import compare_secondary_conversion
 from stronghold.probability import calculate_draw_probability
 from stronghold.report_data import capture_charts, record_calculation
+from stronghold.report_layout import capture_report
 from stronghold.round15_bosses import compare_round15_clementia_bosses
 
 
 class ReportDataTest(unittest.IsolatedAsyncioTestCase):
+    def test_peer_sweep_charts_keep_broad_measured_curves_and_state_specific_appendices(self):
+        def experiment(xs, seeds, label):
+            points = []
+            for x in xs:
+                fights = [{"target": "open", "units": {"a": {"team_share": .1 + .002 * x},
+                                                        "b": {"team_share": .2}}},
+                          {"target": "shield", "units": {"a": {"team_share": None},
+                                                         "b": {"team_share": None}}}]
+                points.append({"x": x, "fights": fights, "bonds": {"magic": {"count": 2}}})
+            return {"targets": {"open": {"name": "领袖", "label": "领袖 · 常态"},
+                                "shield": {"name": "领袖", "label": "领袖 · 护盾"}},
+                    "model": "L1", "metric": "leader_damage", "target_kind": "round15_profile", "window_s": 60,
+                    "seeds": seeds, "sweep": {"id": "magic", "name": "奥术", "points": xs},
+                    "layer_names": {"home": "叙拉古"}, "plans": [
+                        {"label": label, "layers": {"home": 400}, "points": points, "focus": ["a", "b"],
+                         "roster": [{"name": "甲", "uid": "a", "skillIndex": 1},
+                                    {"name": "乙", "uid": "b", "skillIndex": 0}]}]}
+
+        with capture_charts() as charts, capture_report(True) as report:
+            for result in [experiment([0, 100], [42], "粗测"), experiment([0, 50, 75, 100], [42, 43], "完整"),
+                           experiment([50, 65, 75], [42, 43, 44], "近点复算")]:
+                record_calculation("run_battle_experiment", result)
+        [chart] = charts
+        self.assertTrue(chart.connect_points)
+        self.assertIn("领袖 · 常态", chart.note)
+        self.assertIn("400 层叙拉古", chart.title)
+        self.assertIn("2 个种子", chart.note)
+        self.assertEqual([s.label for s in chart.series], ["甲 S2", "乙 S1"])
+        self.assertEqual([x for x, _ in chart.series[0].points], [0, 50, 75, 100])
+        self.assertAlmostEqual(chart.series[0].points[-1][1], 30)
+        self.assertAlmostEqual(chart.series[1].points[-1][1], 20)
+        tables = list(report.components.values())
+        self.assertEqual(len(tables), 3)
+        self.assertTrue(all(t["appendix"] for t in tables))
+        self.assertEqual(tables[1]["rows"], [["领袖 · 常态", "50 → 75"], ["领袖 · 护盾", "数据不全"]])
+
     def test_prepared_damage_panels_share_the_scale_and_avoid_duplicate_scenarios(self):
         result = clementia_agility_examples((300, 500), trials=500)
 
@@ -75,9 +113,45 @@ class ReportDataTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(charts[0].series[0].points, ((300, 12_300), (500, None), (700, 25_700)))
         self.assertIn("500", charts[0].note)
 
+    def test_conversion_draws_named_damage_curves_and_marks_the_calculated_crossing(self):
+        result = compare_secondary_conversion(kjerag_layers=150, victoria_layers=60, cold_damage_share=0.5)
+        with capture_charts() as charts:
+            record_calculation("compare_secondary_conversion", result)
+            record_calculation("compare_secondary_conversion", result)
+
+        rows = result["worked_examples"]["rows"]
+        self.assertEqual(len(charts), len(rows))
+        for chart, row in zip(charts, rows, strict=True):
+            self.assertTrue(chart.connect_points)
+            self.assertEqual(chart.title, row["label"])
+            self.assertEqual(chart.y_label, "单次伤害")
+            kjerag, victoria, crossing = chart.series
+            self.assertEqual([x for x, _ in kjerag.points], [x for x, _ in victoria.points])
+            self.assertEqual(dict(kjerag.points)[50], row["damage"]["kjerag"])
+            ((crossing_x, crossing_y),) = crossing.points
+            self.assertAlmostEqual(crossing_x, 100 * row["crossover"]["cold_damage_share"])
+            self.assertEqual(dict(kjerag.points)[crossing_x], crossing_y)
+            self.assertEqual(crossing_y, row["damage"]["victoria"])
+
+    def test_conversion_without_an_attainable_crossing_draws_only_the_two_multiplier_curves(self):
+        result = compare_secondary_conversion(kjerag_member=False, baseline_damage=100)
+        with capture_charts() as charts:
+            record_calculation("compare_secondary_conversion", result)
+
+        (chart,) = charts
+        self.assertTrue(chart.connect_points)
+        self.assertEqual(chart.y_label, "伤害倍率")
+        self.assertIn("不会相同", chart.note)
+        kjerag, victoria = chart.series
+        self.assertEqual(kjerag.points,
+                         tuple((row["cold_damage_share"] * 100, row["kjerag_multiplier"])
+                               for row in result["sensitivity"]["coverage"]))
+        self.assertTrue(all(k_damage < v_damage
+                            for (_, k_damage), (_, v_damage) in zip(kjerag.points, victoria.points, strict=True)))
+
     def test_round15_chart_uses_measured_equal_means_by_layer(self):
         result = compare_round15_clementia_bosses(plan_a={"base_attack": 840}, plan_b={"base_attack": 954},
-                                                  battle_checkpoints_s=[0, 60, 120], trials=2)
+                                                  battle_checkpoints_s=[0, 60, 120], trials=2, aggregate=True)
         cases = [{"aegir_layers": layers, "elite_agility_layers": 20, "comparison": result} for layers in (300, 500)]
         with capture_charts() as charts:
             record_calculation("prepared_round15_tradeoff", {"cases": cases})

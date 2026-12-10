@@ -18,9 +18,10 @@ _LAYER = re.compile(r"^(\d+)\s*层阿戈尔")
 _LAYER_ID = re.compile(r"^(comparison|chart)-(\d+)$")
 _PATCH = re.compile(r"\d{1,4}(?:\.\d{1,4}){1,3}")
 _FENCED_JSON = re.compile(r"\A```(?:json)?\s*\n(.*)\n```\s*\Z", re.I | re.S)
-_MAX_COMPONENTS = 18
-_MAX_BLOCKS = 18
+_MAX_COMPONENTS = 128
+_MAX_BLOCKS = 48
 _CITATION_KINDS = {"sources", "references"}
+_MODE_LINE = re.compile(r"卫戍协议\s*[·・]\s*规程[^\n。！？]*序列\s*[ⅠI][^\n。！？]*模拟")
 
 
 @dataclass
@@ -28,6 +29,7 @@ class Report:
     components: dict[str, dict] = field(default_factory=dict)
     title: str = ""
     conclusion: str = ""
+    conditions: list[str] = field(default_factory=list)
     layout: list[tuple[str, str]] = field(default_factory=list)
     metadata: str = ""
     show_citations: bool = True
@@ -80,7 +82,23 @@ def record_report_version(patch: object) -> None:
         report.metadata = "规程 " + patch
 
 
-def _chart_components(charts: Sequence[Chart], *, round15: bool = False) -> dict[str, dict]:
+def record_local_report(
+    title: str, conclusion: str, conditions: list[str], analysis: list[str], appendix: list[str],
+) -> None:
+    report = _ACTIVE_REPORT.get()
+    if report is None:
+        return
+    report.title = title
+    report.conclusion = conclusion
+    report.conditions = conditions
+    if analysis:
+        report.components["local-analysis"] = {"kind": "paragraph", "title": "", "text": "\n".join(analysis)}
+    if appendix:
+        report.components["local-appendix"] = {"kind": "paragraph", "title": "", "text": "\n".join(appendix),
+                                              "appendix": True}
+
+
+def _chart_components(charts: Sequence[Chart]) -> dict[str, dict]:
     components = {}
     for index, chart in enumerate(charts, 1):
         layer = _LAYER.match(chart.title)
@@ -90,7 +108,7 @@ def _chart_components(charts: Sequence[Chart], *, round15: bool = False) -> dict
         if component_id in components:
             component_id = f"chart-extra-{index}"
         section = {"id": component_id, "kind": "chart", "title": chart.title, "chart": chart}
-        if round15 and not chart.title.startswith("六头领袖等权均值"):
+        if chart.title.startswith("附录｜"):
             section["appendix"] = True
         components[component_id] = section
     return components
@@ -100,17 +118,17 @@ def layout_instructions(charts: Sequence[Chart]) -> str:
     report = _ACTIVE_REPORT.get()
     if report is None:
         return ""
-    round15 = "round15-mean" in report.components
-    catalog = {**_visible_components(report), **_chart_components(charts, round15=round15)}
+    catalog = {**_visible_components(report), **_chart_components(charts)}
     choices = {key: value["title"] for key, value in catalog.items()}
-    appendix_rule = "报告末尾会统一附上逐头领袖明细和辅助图。" if round15 else ""
     return (
-        '\n\n最终答复使用紧凑 JSON：{"title":"短标题","conclusion":"结论及适用条件",'
+        '\n\n最终答复使用紧凑 JSON：{"title":"问题的简要概括","conditions":["本题采用的条件"],'
+        '"conclusion":"直接回答问题，给出核心结果",'
         '"blocks":[{"id":"已有组件标识","note":"可选解释"},{"note":"其余必要解释"}]}。'
         "按阅读顺序选择和排列组件。前后必要解释写在 note 中。表格和图表里的数值由程序填充，"
-        "正文重点写含义、适用条件和局限，需要接续计算的关键输入或数值可以写进正文。"
-        "标题须简短。给出足以独立阅读的文字结论。不要输出 HTML 或自造组件。"
-        f"{appendix_rule}本轮已计算的组件标识：" + json.dumps(choices, ensure_ascii=False)
+        "把版本、模式、仿真输入及假设放在 conditions，已有仿真条件组件时只补充遗漏的条件。"
+        "在 conclusion 写实际结果或取舍，正文说明原因和适用范围。"
+        "标题概括问题，不逐字复述提问。不要输出 HTML 或自造组件。"
+        "本轮已计算的组件标识：" + json.dumps(choices, ensure_ascii=False)
     )
 
 
@@ -142,8 +160,17 @@ def accept_report_answer(text: str, charts: Sequence[Chart]) -> str:
             placements.append((key, prose))
     report.title = clean(title)[:80]
     report.conclusion = clean(conclusion)[:1200]
+    if isinstance(conditions := data.get("conditions"), list):
+        report.conditions = [value for line in conditions[:8]
+                             if isinstance(line, str) and (value := clean(line)[:250])]
+    if isinstance(review := data.get("condition_review"), str):
+        review = clean(review)[:400]
+        if review and all(review not in part for part in (report.conclusion, *report.conditions, *(n for _, n in placements))):
+            placements.append(("", "复核说明：" + review))
     report.layout = placements
-    return "\n\n".join(part for part in (report.conclusion, *(note for _, note in placements)) if part)
+    return "\n\n".join(part for part in (
+        report.conclusion, "\n".join(report.conditions), *(note for _, note in placements),
+    ) if part)
 
 
 def _component_order(component_id: str, component: dict) -> tuple[int, int, int]:
@@ -156,12 +183,14 @@ def _component_order(component_id: str, component: dict) -> tuple[int, int, int]
 
 
 def compose_report(report: Report, question: str, answer: str, charts: Sequence[Chart]) -> tuple[str, str, list[dict]]:
-    catalog = {**_visible_components(report), **_chart_components(charts, round15="round15-mean" in report.components)}
-    appendix = {key: component for key, component in catalog.items() if component.get("appendix")}
+    catalog = {**_visible_components(report), **_chart_components(charts)}
+    appendix = {key: component for key, component in catalog.items()
+                if component.get("appendix") or component["kind"] in _CITATION_KINDS}
     appendix_notes = {}
     clean = str.strip if report.show_citations else without_citations
     title = clean(report.title) or clean(question).replace("\n", " ")[:64] or "数值回复"
     conclusion = clean(report.conclusion)
+    conditions = list(report.conditions)
     sections = []
     used = set()
     seen_notes = {conclusion}
@@ -180,16 +209,22 @@ def compose_report(report: Report, question: str, answer: str, charts: Sequence[
             seen_notes.add(note)
 
     if not conclusion:
-        paragraphs = re.split(r"\n\s*\n", clean(answer), maxsplit=1)
-        conclusion = paragraphs[0]
-        if len(paragraphs) > 1:
-            sections.append({"kind": "paragraph", "text": paragraphs[1]})
+        first, _, rest = clean(answer).partition("\n")
+        if _MODE_LINE.fullmatch(first):
+            conditions.append(first)
+            answer = rest.strip()
+        conclusion, *body = re.split(r"\n\s*\n", clean(answer), maxsplit=1)
+        if body:
+            sections.append({"kind": "paragraph", "text": body[0]})
 
     sections.extend(catalog[key] for key in sorted(catalog, key=lambda key: _component_order(key, catalog[key]))
                     if key not in used and key not in appendix)
     for key, component in appendix.items():
         sections.append(component)
-        sections.extend({"kind": "paragraph", "text": note} for note in appendix_notes.get(key, ()))
+        sections.extend({"kind": "paragraph", "text": note, "appendix": True}
+                        for note in appendix_notes.get(key, ()))
+    if conditions:
+        sections.insert(0, {"kind": "conditions", "title": "", "lines": conditions})
     return title, conclusion, sections
 
 

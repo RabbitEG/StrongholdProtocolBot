@@ -1,6 +1,7 @@
 """Compare two Clementia plans against the six fixed round-15 hidden-core profiles."""
 
 from dataclasses import dataclass
+from math import ceil
 from statistics import fmean
 
 from .calculator import (
@@ -86,7 +87,7 @@ ROUND15_BOSS_TOOL = {
     "name": "compare_round15_clementia_bosses",
     "description": (
         "对终极模拟第15回合隐秘核心胄、铳、管、械、茧、鳍分别仿真两套克莱门莎配置。"
-        "给出六场等权均值和逐头结果。按隐秘核心基本防御和所选固定状态模拟单体，第一轮 S3 加技能前后普攻。"
+        "提供逐头结果。按隐秘核心基础防御和所选固定状态模拟单体，第一轮 S3 加技能前后普攻。"
         f"每方案每头默认 {DEFAULT_CLEMENTIA_TRIALS:,} 次。"
     ),
     "strict": False,
@@ -102,6 +103,7 @@ ROUND15_BOSS_TOOL = {
             },
             "trials": {"type": "integer", "minimum": 1, "maximum": MAX_ROUND15_TRIALS_PER_PLAN_PER_BOSS},
             "seed": _SIMULATION_PROPERTIES["seed"],
+            "aggregate": {"type": "boolean", "description": "仅在用户要求跨领袖平均时开启，六领袖各占 1/6。"},
             "scope_coverage_by_boss": _SCOPE_BY_BOSS_SCHEMA,
             **{name: {"type": "boolean", "description": text} for name, text in _STATE_FLAGS.items()},
         },
@@ -133,8 +135,8 @@ def _validate_plan(plan: dict, *, scope_applies: bool) -> None:
     crit = 1.5 if plan.get("upgraded_talent", False) else 1.35
     scope = plan.get("scope_damage_multiplier", 1) if scope_applies else 1
     peak = maximum_attack * scope * max(multipliers["shell_physical_multiplier"] * crit, multipliers["shell_elemental_multiplier"])
-    if peak > _HIT_DAMAGE_CAP:
-        raise ValueError("单段伤害上界超过领袖30万限制，需另算伤害上限结算。")
+    if ceil(peak) >= _HIT_DAMAGE_CAP:
+        raise ValueError("单段伤害上界可能触发领袖30万限制，请用保留限伤结算的通用工具。")
 
 
 def _scope_coverage(values: dict[str, dict[str, bool]] | None) -> dict[str, dict[str, bool]]:
@@ -193,6 +195,7 @@ def lookup_round15_bosses() -> dict:
         "mode": "终极模拟",
         "round": 15,
         "enemy_set": "隐秘核心",
+        "boss_status_immunities": {"freeze_immune": True, "cold_immunity_listed": False},
         "bosses": profiles,
         "scope": "血量取第15回合资料表。防抗和判定框取每头领袖的隐秘核心基础表，所列固定状态为比较工具的默认设置。",
         "sources": [_ENEMY_REPORT, *(profile["source"] for profile in profiles)],
@@ -254,9 +257,9 @@ def compare_round15_clementia_bosses(
     *, plan_a: dict, plan_b: dict, battle_duration_s: float = _DEFAULT_DURATION_S,
     trials: int = DEFAULT_CLEMENTIA_TRIALS, seed: int = 1, battle_checkpoints_s: list[float] | None = None,
     gun_adds_present: bool = True, machine_outer_armor: bool = False, fin_shield_active: bool = False,
-    scope_coverage_by_boss: dict[str, dict[str, bool]] | None = None,
+    scope_coverage_by_boss: dict[str, dict[str, bool]] | None = None, aggregate: bool = False,
 ) -> dict:
-    """Run six paired fixed-window profiles, with equal weight for every boss."""
+    """Run six paired fixed-window profiles with opt-in averaging."""
     coverage = _scope_coverage(scope_coverage_by_boss)
     _validate_plan(plan_a, scope_applies=any(boss["A"] for boss in coverage.values()))
     _validate_plan(plan_b, scope_applies=any(boss["B"] for boss in coverage.values()))
@@ -264,6 +267,7 @@ def compare_round15_clementia_bosses(
     _validate_argument("battle_duration_s", battle_duration_s, schema["battle_duration_s"])
     _validate_argument("trials", trials, schema["trials"])
     _validate_argument("seed", seed, schema["seed"])
+    _validate_argument("aggregate", aggregate, schema["aggregate"])
     checkpoints = (
         sorted({0, battle_duration_s} | ({60} if battle_duration_s >= 60 else set()))
         if battle_checkpoints_s is None else battle_checkpoints_s
@@ -296,15 +300,19 @@ def compare_round15_clementia_bosses(
     ]
     results = [_compact(result) for result in run_simulation_batches(_simulate_scenario, pairs)]
     left, right = results[::2], results[1::2]
-    average_a, average_b = _equal_mean(left, battle_duration_s), _equal_mean(right, battle_duration_s)
-    # Bosses and both plans reuse their seeds. Summing standard errors gives a
-    # conservative bound without assuming independence between their estimates.
-    average_diff_se_bound = None
-    if trials > 1:
-        average_diff_se_bound = round(fmean(
+    aggregation = {}
+    if aggregate:
+        average_a, average_b = _equal_mean(left, battle_duration_s), _equal_mean(right, battle_duration_s)
+        # Shared seeds correlate results; the sum of standard errors is conservative.
+        se_bound = round(fmean(
             a["battle_window"]["dps_standard_error"] + b["battle_window"]["dps_standard_error"]
             for a, b in zip(left, right, strict=True)
-        ), 2)
+        ), 2) if trials > 1 else None
+        aggregation = {"equal_mean": {
+            "plan_a": average_a, "plan_b": average_b, **_differences(average_a, average_b),
+            "battle_dps_difference_se_upper_bound": se_bound,
+            "weights": {boss.alias: 1 / len(_BOSSES) for boss in _BOSSES},
+        }}
     return {
         "mode": "终极模拟",
         "round": 15,
@@ -320,10 +328,7 @@ def compare_round15_clementia_bosses(
              "scope_applied_multipliers": scope_multipliers[profile["alias"]], **_differences(a, b)}
             for profile, a, b in zip(profiles, left, right, strict=True)
         ],
-        "equal_mean": {
-            "plan_a": average_a, "plan_b": average_b, **_differences(average_a, average_b),
-            "battle_dps_difference_se_upper_bound": average_diff_se_bound,
-        },
+        **aggregation,
         "scope": [
             "血量为终极模拟第15回合隐秘核心表值。防御与抗性来自对应隐秘核心基础表，未证实的额外防御修正不写入模拟。",
             "固定单体全程在范围内，零秒部署，只开一次 S3。技能外按普通攻击模型，目标生命不下降到切换阶段。"
@@ -331,7 +336,8 @@ def compare_round15_clementia_bosses(
             "未建模走位、地块状态、附属敌人、受击区域与登场、减伤或闪避随血量变化。"
             "精准狙击镜只在指定领袖的方案覆盖明确为真时乘入，依据双方中点距离全程大于3格。"
             "可能触及单段30万限制的高面板需另行模拟。",
-            "六头各占1/6权重。作战窗有未完成试次时，伤害是已知下界，差值留空。",
+            "作战窗有未完成试次时，伤害是已知下界，差值留空。",
+            *(["六头各占1/6权重。"] if aggregate else []),
         ],
         "sources": [_ENEMY_REPORT, MODE, CLEMENTIA, EROSION, _EQUIPMENT, *(profile["source"] for profile in profiles)],
     }

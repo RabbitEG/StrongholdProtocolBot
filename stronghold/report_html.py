@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Sequence
 from dataclasses import dataclass
 from html import escape
@@ -9,21 +10,21 @@ from math import ceil, floor, isfinite, log10
 import re
 from unicodedata import east_asian_width
 
-from .report_image import Chart, _axis_limits, _validate_chart
+from .report_image import Chart, _axis_limits, _validate_chart, render_chart_plot
+from .report_browser import REPORT_MAX_PAGES
+from .report_theme import SERIES_COLORS, TERMINAL_STYLE, choose_closure_avatar
 from .source_display import source_link
 
 
 PAGE_WIDTH = 650
 _PAGE_HEIGHT = 1650
-_MAX_PAGES = 5
-_MAX_SECTIONS = 64
+_MAX_SECTIONS = 256
 _MAX_TEXT = 2800
 _PLOT_WIDTH = 540
 _PLOT_LEFT = 68
 _PLOT_RIGHT = 520
 _PLOT_TOP = 16
 _PLOT_BOTTOM = 204
-_SERIES_COLORS = ("#1462a2", "#aa4f04", "#007c66", "#7543a3", "#a64168", "#446335")
 _INLINE = re.compile(
     r"\*\*(?P<strong>[^*\n]+)\*\*|`(?P<code>[^`\n]+)`|"
     r"\[(?P<label>[^\[\]\n]+)\]\((?P<target>https?://[^\s<>()]+(?:\([^\s<>()]*\)[^\s<>()]*)*)\)|"
@@ -36,84 +37,51 @@ _NUMBER = re.compile(r"[+−-]?\d[\d,.]*\s*(?:%|万|亿|秒|次|层)?")
 _STYLE = """
 :root { color-scheme: light; }
 *, *::before, *::after { box-sizing: border-box; }
-html, body { margin: 0; background: #eef2f6; }
-body { color: #152333; font-family: 'Noto Sans CJK SC', 'Source Han Sans SC', sans-serif;
-  font-size: 17px; line-height: 1.64; overflow-wrap: anywhere; }
-main { width: min(650px, 100%); padding: 29px 30px 26px; background: #fff; margin: 0 auto; }
-header { padding: 14px 0 0; border-top: 5px solid #174d79; margin: 0 0 21px; }
-h1, h2, h3, p, dl, ul, figure { margin: 0; }
-.report-brand { margin: 0 0 18px; color: #173c60; }
-.report-brand-name { font-size: 19px; font-weight: 760; line-height: 1.35; }
-.report-brand-credit { color: #47617a; font-size: 12px; line-height: 1.5; margin-top: 3px; }
-h1 { font-size: 32px; font-weight: 760; line-height: 1.3; letter-spacing: -.025em; }
-.metadata { margin-top: 6px; color: #435b70; font-size: 13px; line-height: 1.45; }
-.continued h1 { font-size: 21px; letter-spacing: 0; }
-.continued header { padding-top: 10px; margin-bottom: 17px; border-top-width: 3px; }
-.continued .report-brand { margin-bottom: 12px; }
-.conclusion { border-left: 4px solid #27669c; background: #edf5fc; color: #183650;
-  padding: 13px 16px; margin: 0 0 19px; font-weight: 570; border-radius: 0 8px 8px 0; }
-.content { display: grid; gap: 15px; }
-.component-title { color: #163453; font-size: 19px; line-height: 1.45; font-weight: 710;
-  margin: 0 0 9px; }
-.heading { font-size: 23px; font-weight: 735; line-height: 1.38; color: #153452; }
-.heading + * { margin-top: -8px; }
+html, body, h1, h2, h3, p, dl, ul, figure { margin: 0; }
+body {
+  font-family: 'Noto Sans CJK SC', 'Source Han Sans SC', sans-serif;
+  overflow-wrap: anywhere;
+}
+main { width: min(650px, 100%); }
+.content { display: grid; }
 .body { white-space: pre-wrap; }
-.body strong, .conclusion strong { font-weight: 750; color: #142f4a; }
-a { color: #245c8e; }
-code { font-family: inherit; font-variant-numeric: tabular-nums;
-  background: #edf2f7; padding: 1px 4px; border-radius: 3px; }
-.metrics { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(213px,100%),1fr)); gap: 10px; }
-.metrics.three { grid-template-columns: repeat(3,minmax(0,1fr)); }
-.metric { margin: 0; padding: 11px 13px 12px; border: 1px solid #cddde9;
-  border-radius: 9px; background: #f5f9fd; }
-.metric dt { color: #405970; font-size: 14px; font-weight: 620; line-height: 1.45; }
-.metric dd { margin: 3px 0 0; color: #164d7c; font-weight: 740; font-size: 25px;
-  line-height: 1.22; font-variant-numeric: tabular-nums; }
-.metric .detail { margin-top: 4px; color: #42596e; font-size: 13px; font-weight: 430; line-height: 1.48; }
-.table-shell { border: 1px solid #cfdae5; border-radius: 8px; overflow: hidden; }
-table { border-collapse: collapse; width: 100%; table-layout: auto; font-size: 14px;
-  line-height: 1.5; font-variant-numeric: tabular-nums; }
-thead { color: #173c60; background: #e9f1f9; }
-th, td { text-align: left; vertical-align: top; padding: 8px 8px; border-bottom: 1px solid #e0e8f0; }
+.body strong { font-weight: 750; color: var(--cobalt); }
+a { color: var(--cobalt); }
+code {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--cobalt);
+  background: var(--selected);
+  padding: 1px 4px;
+}
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(213px, 100%), 1fr));
+}
+.table-shell { background: var(--surface); overflow: hidden; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: left; vertical-align: top; border-bottom: 1px solid var(--rule); }
 thead th { font-weight: 700; }
-tbody th { color: #16344e; font-weight: 625; }
-tbody tr:nth-child(even) { background: #f6f8fb; }
+tbody th { font-weight: 625; }
 tbody tr:last-child > * { border-bottom: 0; }
 th.number, td.number { text-align: right; }
-.chart { border: 1px solid #cfdae5; border-radius: 10px; background: #f9fbfd; padding: 13px 14px 12px; }
-.chart figcaption { font-weight: 720; font-size: 19px; color: #183b5c; line-height: 1.4; }
-.legend { list-style: none; display: flex; flex-wrap: wrap; gap: 4px 17px; padding: 0;
-  margin: 7px 0 8px; color: #344e65; line-height: 1.4; font-size: 14px; }
+td.number { overflow-wrap: break-word; }
+.legend { list-style: none; display: flex; flex-wrap: wrap; line-height: 1.4; }
 .legend li { display: inline-flex; align-items: baseline; gap: 5px; }
 .legend svg { width: 16px; height: 16px; flex: 0 0 16px; align-self: center; }
-.axis-label { color: #2e4b64; font-size: 14px; font-weight: 650; line-height: 1.4; }
+.axis-label { line-height: 1.4; }
 .axis-x { text-align: center; }
 .plot { display: block; width: 100%; height: auto; font-variant-numeric: tabular-nums; }
-.plot text { fill: #34536c; font-size: 14px; }
-.plot .category { font-size: 13px; }
-.category-key { margin: 4px 0; padding-left: 20px; font-size: 13px; }
-.caption { font-size: 13px; color: #435b70; margin-top: 7px; line-height: 1.48; }
-.conditions, .formula, .notice { border: 1px solid #d6e1ea; border-radius: 8px;
-  padding: 11px 14px; background: #f7f9fc; }
-.notice { background: #fdf7ea; border-color: #e9d9af; color: #4d360d; }
-.notice .component-title { color: #785009; }
-.formula { border-left: 4px solid #3b709c; }
+.category-key { margin: 4px 0; padding-left: 20px; font-size: 14px; }
+.caption { margin-top: 7px; line-height: 1.48; }
 .formula p { font-variant-numeric: tabular-nums; white-space: pre-wrap; line-height: 1.52; }
 .conditions li + li, .formula p + p, .notice p + p { margin-top: 4px; }
 .conditions ul { padding-left: 22px; }
-.sources { padding-top: 9px; border-top: 1px solid #e1e9f0; }
-.sources ul { list-style: none; padding: 0; font-size: 14px; line-height: 1.48; }
+.sources ul { list-style: none; padding: 0; line-height: 1.48; }
 .sources li + li { margin-top: 6px; }
-.source-label { color: #1c4161; font-weight: 630; }
-.source-url { display: block; font-size: 12px; color: #476683; }
-footer { margin-top: 21px; padding-top: 10px; border-top: 1px solid #d5e0e9;
-  font-size: 13px; color: #465c70; line-height: 1.5; white-space: pre-wrap; }
-@media (max-width: 520px) {
-  main { padding-inline: 17px; }
-  h1 { font-size: 26px; }
-  .metrics.three { grid-template-columns: repeat(2,minmax(0,1fr)); }
-  td, th { padding-inline: 5px; }
-}
+.source-label { font-weight: 630; }
+.source-url { display: block; }
+footer { white-space: pre-wrap; }
 """
 
 
@@ -129,14 +97,18 @@ class _Block:
 
 
 def _text(value: object, limit: int = _MAX_TEXT) -> str:
-    if not isinstance(value, str) or len(value) > limit:
-        raise ReportHTMLError("报告文字超出组件限制或格式无效")
+    if not isinstance(value, str):
+        raise ReportHTMLError(f"报告文字需要字符串，实际为 {type(value).__name__}")
+    if len(value) > limit:
+        raise ReportHTMLError(f"报告文字为 {len(value)} 字，组件上限 {limit} 字")
     return value.strip()
 
 
 def _items(value: object, limit: int) -> Sequence:
-    if isinstance(value, (str, bytes)) or not isinstance(value, Sequence) or len(value) > limit:
-        raise ReportHTMLError("报告列表超出组件限制或格式无效")
+    if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
+        raise ReportHTMLError(f"报告组件需要列表，实际为 {type(value).__name__}")
+    if len(value) > limit:
+        raise ReportHTMLError(f"报告列表有 {len(value)} 项，组件上限 {limit} 项")
     return value
 
 
@@ -177,6 +149,18 @@ def _lines(text: str, width: int = 63) -> int:
     return sum(max(1, ceil(_columns(line) / width)) for line in text.split("\n"))
 
 
+def _text_segments(text: str):
+    """Keep ordinary paragraphs intact and break long blocks at natural boundaries."""
+    chunk = ""
+    for part in re.findall(r"[^。！？!?\n]{1,420}[。！？!?\n]?|[。！？!?\n]", text):
+        if chunk and _lines(chunk + part, 52) > 22:
+            yield chunk
+            chunk = ""
+        chunk += part
+    if chunk:
+        yield chunk
+
+
 def _title(title: str) -> str:
     return f'<h2 class="component-title">{_inline(title)}</h2>' if title else ""
 
@@ -199,7 +183,7 @@ def _metrics(items: Sequence, title: str) -> _Block:
     columns = 3 if thirds else 2
     height = sum(max(heights[i:i + columns]) + 10 for i in range(0, len(heights), columns)) + (38 if title else 0)
     grid_class = "metrics three" if thirds else "metrics"
-    return _Block(f'<section>{_title(title)}<div class="{grid_class}">{"".join(cards)}</div></section>', height)
+    return _Block(f'<section class="metric-panel">{_title(title)}<div class="{grid_class}">{"".join(cards)}</div></section>', height)
 
 
 def _table(title: str, headers: Sequence[str], rows: Sequence[Sequence[str]], heights: Sequence[int], note: str = "") -> _Block:
@@ -220,22 +204,30 @@ def _table(title: str, headers: Sequence[str], rows: Sequence[Sequence[str]], he
             values.append(f'<td{number_class}>{_inline(value)}</td>')
         body.append(f'<tr>{first}{"".join(values)}</tr>')
     caption = f'<p class="caption">{_inline(note)}</p>' if note else ""
-    markup = (f'<section>{_title(title)}<div class="table-shell"><table><thead><tr>{"".join(cells)}</tr></thead>'
+    markup = (f'<section class="table-panel">{_title(title)}<div class="table-shell"><table><thead><tr>{"".join(cells)}</tr></thead>'
               f'<tbody>{"".join(body)}</tbody></table></div>{caption}</section>')
     return _Block(markup, 66 + (30 if title else 0) + sum(heights) + (9 + 21 * _lines(note, 75) if note else 0))
 
 
 def _table_blocks(section: dict, title: str) -> list[_Block]:
-    headers = [_text(value, 100) for value in _items(section.get("headers"), 9)]
+    headers = [_text(value, 100) for value in _items(section.get("headers"), 128)]
     note = _text(section.get("note") or "", 800)
     if not headers:
         return []
+    all_rows = [[_text(value, 240) for value in _items(row, 128)] for row in _items(section.get("rows"), 500)]
+    if any(len(row) != len(headers) for row in all_rows):
+        raise ReportHTMLError("报告表格的列数不一致")
+    if len(headers) > 5:
+        blocks = []
+        for start in range(1, len(headers), 4):
+            sub_headers = [headers[0], *headers[start:start + 4]]
+            sub_rows = [[row[0], *row[start:start + 4]] for row in all_rows]
+            blocks.extend(_table_blocks({"headers": sub_headers, "rows": sub_rows,
+                                         "note": note if start + 4 >= len(headers) else ""}, title))
+        return blocks
     width = max(9, 70 // len(headers))
     blocks, rows, heights = [], [], []
-    for item in _items(section.get("rows"), 100):
-        row = [_text(value, 240) for value in _items(item, 9)]
-        if len(headers) != len(row):
-            raise ReportHTMLError("报告表格的列数不一致")
+    for row in all_rows:
         height = 19 + 22 * max(_lines(value, width) for value in row)
         if rows and (len(rows) >= 12 or sum(heights) + height > 750):
             blocks.append(_table(title, headers, rows, heights))
@@ -289,7 +281,7 @@ def _axis_ticks(low: float, high: float, target: int) -> list[float]:
 
 
 def _marker(index: int, x: float, y: float, size: float) -> str:
-    common = f'fill="none" stroke="{_SERIES_COLORS[index]}" stroke-width="1.8"'
+    common = f'fill="none" stroke="{SERIES_COLORS[index]}" stroke-width="1.8"'
     if index == 0:
         return f'<circle cx="{x:.2f}" cy="{y:.2f}" r="{size:.2f}" {common}/>'
     if index == 1:
@@ -365,7 +357,7 @@ def _chart_svg(chart: Chart) -> tuple[str, str, int]:
                            for (x, y), (other_x, other_y) in zip(series.points, series.points[1:])
                            if y is not None and other_y is not None and x < other_x)
             if path:
-                marks.append(f'<path d="{path}" fill="none" stroke="{_SERIES_COLORS[index]}" '
+                marks.append(f'<path d="{path}" fill="none" stroke="{SERIES_COLORS[index]}" '
                              'stroke-dasharray="3 3" stroke-opacity=".8" stroke-width="1.4"/>')
         marks.extend(_marker(index, px(x), py(y), 4.2) for x, y in series.points if y is not None)
     label = escape(f"{chart.title}。横轴 {chart.x_label}，纵轴 {chart.y_label}", quote=True)
@@ -377,7 +369,14 @@ def _chart_svg(chart: Chart) -> tuple[str, str, int]:
 def _chart(chart: Chart) -> _Block:
     title = _text(chart.title, 180)
     x_label, y_label = _text(chart.x_label, 100), _text(chart.y_label, 100)
-    svg, category_key, plot_height = _chart_svg(chart)
+    if chart.connect_points:
+        png, width, height = render_chart_plot(chart)
+        encoded = base64.b64encode(png).decode("ascii")
+        label = escape(f"{title}。横轴 {x_label}，纵轴 {y_label}", quote=True)
+        plot = f'<img class="plot" src="data:image/png;base64,{encoded}" alt="{label}">'
+        category_key, plot_height = "", ceil(height * _PLOT_WIDTH / width)
+    else:
+        plot, category_key, plot_height = _chart_svg(chart)
     legend = []
     legend_width = sum(_columns(series.label) + 8 for series in chart.series)
     for index, series in enumerate(chart.series):
@@ -389,7 +388,7 @@ def _chart(chart: Chart) -> _Block:
     caption = f'<p class="caption">{_inline(note)}</p>' if note else ""
     markup = (f'<figure class="chart"><figcaption>{escape(title)}</figcaption>'
               f'<ul class="legend">{"".join(legend)}</ul><p class="axis-label">{escape(y_label)}</p>'
-              f'{svg}{category_key}<p class="axis-label axis-x">{escape(x_label)}</p>{caption}</figure>')
+              f'{plot}{category_key}<p class="axis-label axis-x">{escape(x_label)}</p>{caption}</figure>')
     height = 126 + plot_height + 26 * ceil(legend_width / 63) + (21 * _lines(note, 75) if note else 0)
     return _Block(markup, height)
 
@@ -402,12 +401,13 @@ def _blocks(sections: Sequence[dict]) -> list[_Block]:
         kind = section.get("kind") or section.get("type")
         title = _text(section.get("title") or "", 180)
         if kind in ("heading", "paragraph"):
-            text = _text(section.get("text") or title)
+            text = _text(section.get("text") or title, 30_000)
             if text:
                 if kind == "heading":
                     blocks.append(_Block(f'<h2 class="heading">{_inline(text)}</h2>', 31 * _lines(text, 49), lead=True))
                 else:
-                    blocks.append(_Block(f'<p class="body">{_inline(text)}</p>', 29 * _lines(text)))
+                    for part in _text_segments(text):
+                        blocks.append(_Block(f'<p class="body">{_inline(part)}</p>', 29 * _lines(part)))
         elif kind == "metrics":
             blocks.append(_metrics(_items(section.get("items"), 12), title))
         elif kind == "table":
@@ -419,40 +419,98 @@ def _blocks(sections: Sequence[dict]) -> list[_Block]:
             content = section.get("items") if kind == "sources" else section.get("lines", section.get("items"))
             if content is None and "text" in section:
                 content = [_text(section["text"])]
-            blocks.append(_list_block(kind, title, _items(content, 32)))
+            items = _items(content, 128)
+            if kind != "sources":
+                items = [part for item in items for part in _text_segments(_text(item, 30_000))]
+            chunk = []
+            for item in items:
+                if chunk and _list_block(kind, title, [*chunk, item]).height > 850:
+                    blocks.append(_list_block(kind, title, chunk))
+                    chunk = []
+                chunk.append(item)
+            if chunk:
+                blocks.append(_list_block(kind, title, chunk))
         else:
             raise ReportHTMLError("报告组件类型无效")
     return [block for block in blocks if block.markup]
 
 
-def _document(title: str, conclusion: str, blocks: Sequence[_Block], footer: str, *, continued: bool, metadata: str) -> str:
-    intro = f'<div class="conclusion body">{_inline(conclusion)}</div>' if conclusion else ""
-    header_note = f'<p class="metadata">{_inline(metadata)}</p>' if metadata else ""
-    footer_note = f'<footer>{_inline(footer)}</footer>' if footer else ""
-    role = ' class="continued"' if continued else ""
+def _header_markup(title: str, metadata: str = "", *, avatar: bytes = b"") -> str:
+    note = f'<p class="metadata">{_inline(metadata)}</p>' if metadata else ""
+    portrait = ""
+    if avatar:
+        encoded = base64.b64encode(avatar).decode("ascii")
+        portrait = f'<img class="closure-avatar" src="data:image/png;base64,{encoded}" alt="">'
+    return (
+        '<header><div class="window-bar"><div class="window-brand">'
+        '<p class="report-brand-name">卫戍协议数值计算</p></div>'
+        '<div class="window-identity"><p class="report-brand-credit">made by 光绫</p>'
+        '<span class="window-pixels" aria-hidden="true"></span></div></div>'
+        f'<div class="window-deck"><div class="window-title"><h1>{_inline(title)}</h1>{note}</div>{portrait}</div></header>'
+    )
+
+
+def _report_blocks(conclusion: str, sections: Sequence[dict]) -> list[_Block]:
+    conditions, analysis, appendix = [], [], []
+    for section in _items(sections, _MAX_SECTIONS):
+        if not isinstance(section, dict):
+            raise ReportHTMLError("报告组件格式无效")
+        kind = section.get("kind") or section.get("type")
+        if kind in ("conditions", "assumptions"):
+            if section.get("title") in ("模拟条件", "仿真条件"):
+                section = {**section, "title": ""}
+            conditions.append(section)
+        elif section.get("appendix") or kind in ("sources", "references"):
+            appendix.append(section)
+        else:
+            analysis.append(section)
+
+    ordered = []
+    if conditions:
+        ordered.extend(_blocks([{"kind": "heading", "text": "模拟条件"}]) + _blocks(conditions))
+    for index, part in enumerate(_text_segments(conclusion)):
+        label = "结论" if index == 0 else "结论（续）"
+        ordered.append(_Block(
+            f'<div class="conclusion"><h2 class="conclusion-label">{label}</h2>'
+            f'<p class="body">{_inline(part)}</p></div>',
+            52 + 35 * _lines(part, 52),
+        ))
+    for label, items in (("完整分析", analysis), ("附录", appendix)):
+        if items:
+            ordered.extend(_blocks([{"kind": "heading", "text": label}]) + _blocks(items))
+    return ordered
+
+
+def _document(
+    title: str, blocks: Sequence[_Block], footer: str, *,
+    continued: bool, metadata: str,
+) -> str:
+    footer_lines = "".join(f'<p>{_inline(line)}</p>' for line in footer.splitlines() if line)
+    footer_note = f'<footer>{footer_lines}</footer>' if footer_lines else ""
+    role = ' class="numeric-report continued"' if continued else ' class="numeric-report"'
     content = "".join(block.markup for block in blocks)
     return ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
-            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'">'
-            f'<title>{escape(title)}</title><style>{_STYLE}</style></head><body><main{role}>'
-            '<header><div class="report-brand"><p class="report-brand-name">卫戍协议数值计算bot</p>'
-            '<p class="report-brand-credit">made by 光绫</p></div>'
-            f'<h1>{_inline(title)}</h1>{header_note}</header>{intro}<div class="content">{content}</div>'
+            '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
+            'style-src \'unsafe-inline\'; img-src data:\">'
+            f'<title>{escape(title)}</title><style>{_STYLE}{TERMINAL_STYLE}</style></head><body><main{role}>'
+            f'{_header_markup(title, metadata, avatar=b"" if continued else choose_closure_avatar())}'
+            f'<div class="content">{content}</div>'
             f'{footer_note}</main></body></html>')
 
 
 def build_report_html(title: str, conclusion: str, sections: Sequence[dict], footer: str, *, metadata: str = "") -> str:
     """Build one offline HTML document from strictly typed, escaped components."""
-    return _document(_text(title, 180), _text(conclusion), _blocks(sections), _text(footer, 1000),
+    return _document(_text(title, 180), _report_blocks(_text(conclusion, 30_000), sections), _text(footer, 1000),
                      continued=False, metadata=_text(metadata, 180))
 
 
 def report_html_pages(title: str, conclusion: str, sections: Sequence[dict], footer: str, *, metadata: str = "") -> list[str]:
-    """Paginate complete elements. The conclusion opens the report and the usage closes it."""
-    title, conclusion, footer = _text(title, 180), _text(conclusion), _text(footer, 1000)
+    """Keep section headings with their first block and put usage on the final page."""
+    title, conclusion, footer = _text(title, 180), _text(conclusion, 30_000), _text(footer, 1000)
     metadata = _text(metadata, 180)
     groups, leading = [], []
-    for block in _blocks(sections):
+    for block in _report_blocks(conclusion, sections):
         if block.lead:
             leading.append(block)
         else:
@@ -462,10 +520,11 @@ def report_html_pages(title: str, conclusion: str, sections: Sequence[dict], foo
         groups.append(leading)
 
     pages: list[list[_Block]] = [[]]
-    overhead = (166 + _lines(title, 34) * 43 + (48 + _lines(conclusion, 60) * 28 if conclusion else 0)
-                + (10 + 16 * _lines(metadata, 73) if metadata else 0))
-    continued_overhead = 157 + _lines(title, 50) * 30
-    footer_height = 35 + _lines(footer, 78) * 21 if footer else 0
+    page_label = "第 1 / 1 页"
+    header_metadata = f"{metadata} · {page_label}" if metadata else page_label
+    overhead = 166 + _lines(title, 34) * 43 + 10 + 16 * _lines(header_metadata, 73)
+    continued_overhead = 183 + _lines(title, 50) * 30
+    footer_height = 45 + _lines(footer, 70) * 21 if footer else 0
     height = overhead
     for group in groups:
         group_height = sum(block.height + 15 for block in group)
@@ -474,15 +533,17 @@ def report_html_pages(title: str, conclusion: str, sections: Sequence[dict], foo
         if height + group_height + footer_height > _PAGE_HEIGHT:
             pages.append([])
             height = continued_overhead
-        if len(pages) > _MAX_PAGES:
-            raise ReportHTMLError("报告页数超出图片上限")
+        if len(pages) > REPORT_MAX_PAGES:
+            raise ReportHTMLError(f"报告超过 {REPORT_MAX_PAGES} 页")
         pages[-1].extend(group)
         height += group_height
 
     if height + footer_height > _PAGE_HEIGHT:
         raise ReportHTMLError("报告开头或页脚超出图片高度")
-    return [
-        _document(title, conclusion if index == 0 else "", page, footer if index == len(pages) - 1 else "",
-                  continued=index > 0, metadata=metadata if index == 0 else "")
-        for index, page in enumerate(pages)
-    ]
+    documents = []
+    for index, page in enumerate(pages):
+        label = f"第 {index + 1} / {len(pages)} 页"
+        subtitle = f"{metadata} · {label}" if index == 0 and metadata else label
+        documents.append(_document(title, page, footer if index == len(pages) - 1 else "",
+                                   continued=index > 0, metadata=subtitle if len(pages) > 1 else metadata))
+    return documents

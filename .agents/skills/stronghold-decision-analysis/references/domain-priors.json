@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "patch": "1.0.1",
+  "sequence": "I",
+  "priors": [
+    {
+      "id": "secondary-conversion-setup",
+      "evidence_kind": "experiment_default",
+      "match_any": [
+        "叙转",
+        "转谢",
+        "转维",
+        "叙拉古",
+        "转职",
+        "变形同构体",
+        "副盟约"
+      ],
+      "statement": "终局转职先比较保留原装备和符合人数、装备限制的副盟约方案。副盟约可先选一个共同测试点，再扫描可能改变结论的层数。需要分别核对原盟约保留与转换件占槽。",
+      "experiment": {
+        "secondary_layer_sweep": [
+          80,
+          120,
+          160
+        ]
+      }
+    },
+    {
+      "id": "single-vs-group-damage-window",
+      "evidence_kind": "experiment_default",
+      "match_any": [
+        "输出位",
+        "主输出",
+        "主c",
+        "进阶克",
+        "克莱门莎",
+        "隐秘核心",
+        "boss",
+        "领袖",
+        "技能轴",
+        "攻速"
+      ],
+      "statement": "先对齐同一场的输出窗口和站位，再将单干员收益同整队收益分开。用户没有给敌人时按本地技能的领袖口径，注明固定状态、攻击范围、后续技能和连锁触发的覆盖边界。"
+    },
+    {
+      "id": "flexible-resource-budget",
+      "evidence_kind": "experiment_default",
+      "match_any": [
+        "叠层",
+        "抽卡",
+        "ban位",
+        "刷新商",
+        "经济",
+        "升本",
+        "凑六",
+        "凑三",
+        "装备分配",
+        "换装"
+      ],
+      "statement": "记录目前已具备的人口、装备或可用商店次数。等层数只隔离机制差异，等资源比较需要用真实可行的备选方案和剩余资源。未知的刷新权重或掉落条件维持为变量。"
+    }
+  ]
+}
