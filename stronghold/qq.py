@@ -333,6 +333,18 @@ def create_app(
     async def send_group_images(
         pages: list[bytes], *, exchange_id: int | None = None, unconfirmed: list[str] | None = None,
     ) -> bool | None:
+        if _IMAGE_BATCH_SIZE < len(pages) <= _FORWARD_AFTER_PAGES:
+            delivered = await send_group_message([_image_segment(page) for page in pages], exchange_id=exchange_id,
+                                                 timeout=_IMAGE_BATCH_TIMEOUT_SECONDS)
+            if delivered is True:
+                return True
+            if delivered is None:
+                _LOG.warning("QQ image delivery was not confirmed for exchange %s, pages 1–%s of %s",
+                             exchange_id, len(pages), len(pages))
+                if unconfirmed is not None:
+                    unconfirmed.append(f"第 1–{len(pages)} 页")
+                return None
+            _LOG.info("QQ rejected the %s-image message for exchange %s; retrying in smaller batches", len(pages), exchange_id)
         all_rejected = True
         for start in range(0, len(pages), _IMAGE_BATCH_SIZE):
             stop = min(start + _IMAGE_BATCH_SIZE, len(pages))

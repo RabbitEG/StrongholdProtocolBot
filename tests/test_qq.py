@@ -616,15 +616,33 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Response#11", render.call_args.args[0][0])
 
     async def test_report_pages_are_delivered_in_one_ordered_group_message(self):
-        with patch("stronghold.qq.render_report_pages", return_value=[b"page-one", b"page-two"]):
+        pages = [f"page-{i}".encode() for i in range(1, 7)]
+        with patch("stronghold.qq.render_report_pages", return_value=pages):
             async with self.service(render_images=True) as client:
                 self.assertEqual((await post_event(client, group_event())).status_code, 204)
 
         [(_, _, body)] = self.sends
         self.assertEqual(body["group_id"], GROUP)
-        self.assertEqual([segment["type"] for segment in body["message"]], ["image", "image"])
+        self.assertEqual([segment["type"] for segment in body["message"]], ["image"] * 6)
         self.assertEqual([base64.b64decode(segment["data"]["file"][9:]) for segment in body["message"]],
-                         [b"page-one", b"page-two"])
+                         pages)
+
+    async def test_multi_image_message_splits_on_rejection_but_does_not_resend_on_timeout(self):
+        pages = [f"page-{i}".encode() for i in range(1, 7)]
+        for options in ({"first_send_status": 413}, {"timeout_on_send": 1}):
+            with self.subTest(options=options):
+                self.sends.clear()
+                with patch("stronghold.qq.render_report_pages", return_value=pages):
+                    async with self.service(render_images=True, **options) as client:
+                        await post_event(client, group_event())
+                messages = [body["message"] for _, _, body in self.sends]
+                batches = [[base64.b64decode(s["data"]["file"][9:]) for s in message if s["type"] == "image"]
+                           for message in messages]
+                if "first_send_status" in options:
+                    self.assertEqual(batches, [pages, pages[:2], pages[2:4], pages[4:]])
+                else:
+                    self.assertEqual(batches, [pages, []])
+                    self.assertIn("第 1–6 页未确认送达", messages[-1][0]["data"]["text"])
 
     async def test_timeout_reply_still_shows_processing_details(self):
         calls = 0
