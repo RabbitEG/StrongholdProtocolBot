@@ -52,7 +52,8 @@ from .operator_aliases import STRATEGY_PREFIX, OperatorAliases, alias_key, norma
 from .probability import DRAW_TOOL, calculate_draw_probability
 from .progress import notify_progress
 from .providers import (
-    MODEL_WAIT_SECONDS, PUBLIC_SEARCH_DOMAINS, IncompleteModelResponse, ModelProvider, proxy_session, with_reasoning_effort,
+    MODEL_WAIT_SECONDS, PUBLIC_SEARCH_DOMAINS, IncompleteModelResponse, ModelInputLimitExceeded, ModelProvider,
+    proxy_session, with_reasoning_effort,
 )
 from .report_data import current_charts, record_calculation
 from .report_layout import (
@@ -1541,8 +1542,16 @@ class Assistant:
             except IncompleteModelResponse as error:
                 if exact := exact_pool_reply():
                     return exact
-                detail = "已用完 API 的输出 Token 额度" if error.reason == "max_output_tokens" else "API 返回的正文不完整"
-                failure = record_answer_failure(f"第 {round_number} 轮模型没有生成完整答复，{detail}。")
+                if isinstance(error, ModelInputLimitExceeded):
+                    detail = (f"输入有 {error.input_tokens:,} 个 Token，超过 {error.limit:,} 的上限，"
+                              "已在调用生成接口前停止")
+                elif error.reason == "input_token_count_unavailable":
+                    detail = "计数接口未返回有效的输入 Token 数，已在调用生成接口前停止"
+                elif error.reason == "max_output_tokens":
+                    detail = "已用完 API 的输出 Token 额度"
+                else:
+                    detail = "API 返回的正文不完整"
+                failure = record_answer_failure(f"第 {round_number} 轮{detail}。")
                 if numeric_workflow and tool_results:
                     return incomplete_comparison(failure)
                 return failure

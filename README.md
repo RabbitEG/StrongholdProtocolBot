@@ -256,6 +256,8 @@ python -m stronghold ask '普通和精锐的红蒂 S3 对克莱门莎 S3 怎么�
 
 整题所有主模型请求累计等待上限为三十分钟。查库、仿真、排队和排版在模型计时范围外。群回复末尾汇总本条耗时、模型 API 请求次数和已返回的 token 用量。`gpt-6.2-sol` 和 `gpt-6.1-terra` 标准档按公开费率估算美元模型费用，缓存命中、缓存写入按返回的用量计价，推理 token 已包含在输出内。发生超时、API 错误或缺少用量时，页脚标明原因与已计入费用的小计。项目实扣金额以 OpenAI 平台的 Spend 为准。 [Sol 模型价格](https://developers.openai.com/api/docs/models/gpt-6.2-sol) · [Terra 模型价格](https://developers.openai.com/api/docs/models/gpt-6.1-terra) · [API 账单](https://help.openai.com/en/articles/10478918-reviewing-api-usage-and-costs)
 
+OpenAI 每轮生成前用官方接口统计完整输入，包括提示词、上下文、工具定义和已有工具结果，最多允许 271,999 个输入 Token。超过上限时报告这一轮的实际输入量，并保留已完成的计算。Sol 的单轮主回答输出最多 64,000 Token。DeepSeek 单轮先允许 98,304 Token，因输出额度截断时可重试至 196,608 Token。输出额度包含推理 Token。 [OpenAI 输入计数](https://developers.openai.com/api/docs/guides/token-counting) · [Sol 模型规格](https://developers.openai.com/api/docs/models/gpt-6.2-sol) · [DeepSeek 模型规格](https://api-docs.deepseek.com/api/list-models/)
+
 OpenAI 和 DeepSeek 遇到连接异常、限流或服务端临时错误时，每次主模型调用最多重试五次。重试也使用整题的模型等待预算，记入 API 尝试次数。费用按已返回的用量估算。DeepSeek 按账号结算币种、北京时间峰谷时段，以及缓存命中、未命中和输出 Token 分别计价。`DEEPSEEK_BILLING_CURRENCY` 可设为 `CNY` 或 `USD`，默认为 `USD`。 [DeepSeek 官方定价](https://api-docs.deepseek.com/zh-cn/quick_start/pricing/)
 
 页脚的本群累计以 `$… + ￥…` 显示 OpenAI 和 DeepSeek 的费用，两者分别入账。Jev 费用计入本次费用，本地账本也单独记录。账本保存在群记忆 SQLite 中，Bot 重启或切换讨论后继续累计。Jev 优先使用 OpenRouter 随响应返回的扣费金额，也可以用已知模型的公开费率和计费用量估算。Jev 1.13 和 1.14 的公开费率为每百万输入 Token US$0.042，输出免费。缺少用量明细的调用仍计入调用次数。 [TypeSafe 模型费率](https://docs.typesafe.ai/models) · [OpenRouter 用量说明](https://openrouter.ai/docs/guides/features/decisions)

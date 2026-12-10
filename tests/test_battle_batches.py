@@ -83,8 +83,8 @@ class EngineBatchTests(unittest.TestCase):
         self.assertNotIn("error", result)
         self.assertEqual(result["simulations"], 225)
         self.assertEqual(result["batch_progress"]["completed_simulations"], 225)
-        self.assertEqual(result["batch_progress"]["completed"], 2)
-        # The 192-scene boundary splits a five-seed fight in this last plan.
+        self.assertEqual(result["batch_progress"]["completed"], 3)
+        # The 192nd scene splits a five-seed fight in the last plan.
         reference = engine.run(BATTLE_NAME, dict(args, plans=plans[2:]))
         self.assertEqual(result["plans"][2], reference["plans"][0])
         self.assertEqual(result["seeds"], reference["seeds"])

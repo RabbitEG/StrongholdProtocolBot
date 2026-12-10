@@ -4,6 +4,7 @@ import logging
 from contextlib import AsyncExitStack, asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from time import monotonic
 from typing import Any, Protocol
 from urllib.parse import urlsplit
 
@@ -13,11 +14,17 @@ from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpe
 from .answer_receipt import record_answer_event
 from .battle_engine import BATTLE_NAME
 from .progress import notify_progress
-from .usage import track_api_call
+from .usage import OPENAI_LONG_CONTEXT_TOKENS, track_api_call
 
 
 PUBLIC_SEARCH_DOMAINS = ("prts.wiki", "ak.hypergryph.com", "arknights.hypergryph.com")
 MODEL_WAIT_SECONDS = 30 * 60.0
+OPENAI_INPUT_LIMIT = OPENAI_LONG_CONTEXT_TOKENS - 1
+OPENAI_OUTPUT_LIMIT = 128_000 // 2
+DEEPSEEK_OUTPUT_LIMIT = 393_216 // 2
+_INPUT_COUNT_ARGUMENTS = (
+    "model", "instructions", "input", "tools", "reasoning", "text", "tool_choice", "parallel_tool_calls", "truncation",
+)
 LOGGER = logging.getLogger(__name__)
 
 
@@ -45,6 +52,13 @@ class IncompleteModelResponse(ValueError):
     def __init__(self, reason: str | None):
         super().__init__(f"Model response incomplete: {reason}")
         self.reason = reason
+
+
+class ModelInputLimitExceeded(IncompleteModelResponse):
+    def __init__(self, input_tokens: int, limit: int):
+        super().__init__("max_input_tokens")
+        self.input_tokens = input_tokens
+        self.limit = limit
 
 
 @dataclass(frozen=True)
@@ -87,6 +101,7 @@ class OpenAIProvider:
     reasoning_effort: str
     response_format: dict[str, Any] | None = None
     backup_proxy: httpx.Proxy | None = field(default=None, repr=False)
+    input_token_limit: int | None = None
     requires_tool_reasoning_replay = False
     supports_web_search = True
     supports_public_search = False
@@ -94,11 +109,8 @@ class OpenAIProvider:
     async def request(self, instructions: str, history: list[dict], tools: list[dict], *, compact: bool = False) -> ModelTurn:
         native_search_only = len(tools) == 1 and tools[0]["type"] == "web_search"
         battle_only = len(tools) == 1 and tools[0].get("name") == BATTLE_NAME
-        output_limit = 1500 if compact else 7500
+        output_limit = 1500 if compact else OPENAI_OUTPUT_LIMIT
         has_tool_results = any(item.get("type") == "function_call_output" for item in history)
-        if not compact and self.reasoning_effort == "max" and has_tool_results:
-            # The API counts reasoning against this limit as well as the report.
-            output_limit = 12_000
         response, report = await self._responses(
             output_limit,
             model=self.model,
@@ -150,7 +162,30 @@ class OpenAIProvider:
         return {**report, "reply": response.output_text}
 
     async def _responses(self, output_limit: int, **arguments):
+        async def check_input(client):
+            if self.input_token_limit is None:
+                return
+            started = monotonic()
+            count = await client.post(
+                "/responses/input_tokens", cast_to=object,
+                body={key: arguments[key] for key in _INPUT_COUNT_ARGUMENTS if key in arguments},
+            )
+            input_tokens = count.get("input_tokens") if isinstance(count, dict) else None
+            if type(input_tokens) is not int or input_tokens < 0:
+                raise IncompleteModelResponse("input_token_count_unavailable")
+            allowed = input_tokens <= self.input_token_limit
+            record_answer_event("model_input_count", input_tokens=input_tokens, limit=self.input_token_limit,
+                                allowed=allowed, duration_s=round(monotonic() - started, 2))
+            if not allowed:
+                raise ModelInputLimitExceeded(input_tokens, self.input_token_limit)
+
+        checked = False
+
         async def send(client):
+            nonlocal checked
+            if not checked:
+                await check_input(client)
+                checked = True
             with track_api_call() as meter:
                 response = await client.responses.create(**arguments)
             report = self._report(response, output_limit)
@@ -256,10 +291,13 @@ class DeepSeekProvider:
     async def request(self, instructions: str, history: list[dict], tools: list[dict], *, compact: bool = False) -> ModelTurn:
         messages = [{"role": "system", "content": instructions}, *history]
         thinking = self.thinking and (not compact or self.think_in_compact_replies)
-        output_limit = 8192 if thinking else (800 if compact and not self.think_in_compact_replies else 4500)
+        if compact:
+            output_limit = 8192 if thinking else (4500 if self.think_in_compact_replies else 800)
+        else:
+            output_limit = DEEPSEEK_OUTPUT_LIMIT // 2
         completion = await self._create(messages, tools, output_limit, thinking=thinking)
         if completion.choices and completion.choices[0].finish_reason == "length":
-            retry_limit = output_limit * 2
+            retry_limit = min(output_limit * 2, DEEPSEEK_OUTPUT_LIMIT)
             LOGGER.info("DeepSeek output truncated at %d tokens, retrying the turn with %d", output_limit, retry_limit)
             record_answer_event("model_fallback", reason="max_output_tokens", max_output_tokens=retry_limit)
             completion = await self._create(messages, tools, retry_limit, thinking=thinking)

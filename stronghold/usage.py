@@ -22,6 +22,7 @@ _NANOS_PER_UNIT = 1_000_000_000
 _CNY_PER_USD = Decimal("6.7053")
 _CENT = Decimal("0.01")
 _BEIJING = ZoneInfo("Asia/Shanghai")
+OPENAI_LONG_CONTEXT_TOKENS = 272_000
 _MODEL_LABELS = {
     "gpt-6.2-sol": "GPT-6.2 Sol",
     "gpt-6.1-terra": "GPT-6.1 Terra",
@@ -151,7 +152,7 @@ class _UsageMeter:
         input_rate, cache_rate, write_rate, output_rate = rates
         input_cost = ordinary_input * input_rate + (cached or 0) * cache_rate + (written or 0) * write_rate
         output_cost = output_tokens * output_rate
-        if input_tokens > 272_000:
+        if input_tokens > OPENAI_LONG_CONTEXT_TOKENS:
             input_cost *= 2
             output_cost *= Decimal("1.5")
         self.cost_usd += (input_cost + output_cost) / 1_000_000
@@ -312,6 +313,8 @@ def track_api_call() -> Iterator[_UsageMeter | None]:
 
 async def record_model_retry(request: Request) -> None:
     """Account for the previous SDK attempt when it starts a retry."""
+    if request.url.path.endswith("/responses/input_tokens"):
+        return
     usage = _CURRENT_USAGE.get()
     if usage is not None and request.headers.get("x-stainless-retry-count", "0") != "0":
         usage.calls += 1

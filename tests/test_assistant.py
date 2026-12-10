@@ -241,7 +241,7 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(payload["model"], "gpt-6.2-sol")
             self.assertEqual(payload["service_tier"], "ultrafast")
             self.assertEqual(payload["reasoning"]["effort"], "max")
-            self.assertEqual(payload["max_output_tokens"], 7500 if len(requests) == 1 else 12_000)
+            self.assertEqual(payload["max_output_tokens"], 64_000)
             self.assertFalse(payload["store"])
             serialized = json.dumps(payload["input"], ensure_ascii=False)
             for private_value in ("778899", "223344", "556677", "/local/private"):
@@ -362,7 +362,7 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(provider.reasoning_effort, "max")
         self.assertEqual([request["reasoning"]["effort"] for request in requests], ["max"] * 4 + ["high"])
         capped, retried = requests[-2:]
-        self.assertEqual(capped["max_output_tokens"], 12_000)
+        self.assertEqual(capped["max_output_tokens"], 64_000)
         self.assertEqual(capped["tools"], [])
         self.assertEqual(retried["tools"], [])
         capped_results = [item for item in capped["input"] if item.get("type") == "function_call_output"]

@@ -959,13 +959,16 @@ function aggregationFor(input, target) {
   };
 }
 
+const BATCH_MAX_SCENES = 96;
+const BATCH_MAX_SECONDS = 9000;
+
 // Each position is one (plan, sweep point, target, seed) in stable row-major order.
 function splitScenes(cells, trials) {
   const ranges = [];
   let start = 0, scenes = 0, seconds = 0;
   for (const { plan } of cells) {
     for (let i = 0; i < trials; i++) {
-      if (scenes === 192 || seconds + plan.effective > 18000) {
+      if (scenes === BATCH_MAX_SCENES || seconds + plan.effective > BATCH_MAX_SECONDS) {
         ranges.push([start, start + scenes]);
         start += scenes;
         scenes = 0;

@@ -16,7 +16,7 @@ from dotenv import load_dotenv
 from dotenv.parser import parse_stream
 from openai import AsyncOpenAI, DefaultAsyncHttpxClient
 
-from .providers import MODEL_WAIT_SECONDS, DeepSeekProvider, OpenAIProvider
+from .providers import MODEL_WAIT_SECONDS, OPENAI_INPUT_LIMIT, DeepSeekProvider, OpenAIProvider
 from .routing import ROUTING_RESPONSE_FORMAT, RoutingMode, TopicRouter, jev_backend
 from .usage import record_model_retry
 
@@ -315,6 +315,7 @@ def make_provider(*, values: Mapping[str, str] | None = None) -> OpenAIProvider 
             service_tier=settings.get("OPENAI_SERVICE_TIER", DEFAULT_MODEL_SETTINGS["OPENAI_SERVICE_TIER"]),
             reasoning_effort=settings.get("OPENAI_REASONING_EFFORT", DEFAULT_MODEL_SETTINGS["OPENAI_REASONING_EFFORT"]),
             backup_proxy=backup,
+            input_token_limit=OPENAI_INPUT_LIMIT,
         )
 
     return DeepSeekProvider(
