@@ -8,6 +8,26 @@ from stronghold.round15_bosses import compare_round15_clementia_bosses
 
 
 class ComponentTests(unittest.TestCase):
+    def test_battle_table_names_the_same_focus_in_the_title_and_mixed_focus_in_columns(self):
+        targets = {"a": {"name": "胄"}, "b": {"name": "铳"}}
+        point = {"x": None, "fights": [{"target": key, "warnings": []} for key in targets],
+                 "target_values": {key: {"value": 400} for key in targets}}
+        roster = [{"uid": "one", "name": "奥尔佳", "skillIndex": 0},
+                  {"uid": "two", "name": "塔露拉", "skillIndex": 2}]
+        plans = [{"label": f"奥术{layers}", "points": [point], "roster": roster, "focus": ["one"]}
+                 for layers in (0, 100, 200)]
+        result = {"model": "L1", "metric": "leader_damage", "targets": targets, "window_s": 90,
+                  "seeds": [1], "sweep": None, "plans": plans}
+        [table] = build_components("run_battle_experiment", result)
+        self.assertEqual(table["title"], "奥尔佳 S1｜各领袖累计伤害")
+        self.assertEqual(table["headers"], ["领袖／状态", "奥术0", "奥术100", "奥术200"])
+
+        plans[1]["focus"] = ["two"]
+        plans[2]["focus"] = ["one", "two"]
+        [table] = build_components("run_battle_experiment", result)
+        self.assertEqual(table["headers"], ["领袖／状态", "奥术0｜奥尔佳 S1", "奥术100｜塔露拉 S3", "奥术200｜全队"])
+        self.assertEqual(table["rows"][0], ["胄", "0.04 万", "0.04 万", "0.04 万"])
+
     def test_named_tables_distinguish_fixed_layers_in_separate_batches(self):
         point = {"x": None, "fights": [{"target": key, "warnings": []} for key in ("a", "b")],
                  "target_values": {key: {"value": 400} for key in ("a", "b")}}

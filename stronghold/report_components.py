@@ -264,6 +264,30 @@ def _round15(result: dict) -> list[dict]:
     ]
 
 
+def _battle_unit_label(unit: dict) -> str:
+    name = unit.get("name") or unit["uid"]
+    skill = unit.get("skillIndex")
+    return f"{name} S{skill + 1}" if isinstance(skill, int) and skill >= 0 else name
+
+
+def battle_damage_labels(plans: list[dict]) -> tuple[str, list[str]]:
+    subjects = []
+    for plan in plans:
+        roster = {unit["uid"]: unit for unit in plan.get("roster", [])}
+        focus = plan.get("focus", [])
+        if not focus or not all(slot in roster for slot in focus):
+            subjects.append("")
+        elif len(focus) > 1 and set(focus) == roster.keys():
+            subjects.append("全队")
+        else:
+            names = "＋".join(_battle_unit_label(roster[slot]) for slot in focus)
+            subjects.append(f"{names} 合计" if len(focus) > 1 else names)
+    labels = [plan["label"] for plan in plans]
+    if subjects and len(set(subjects)) == 1:
+        return subjects[0], labels
+    return "", [f"{label}｜{subject or '统计对象未记录'}" for label, subject in zip(labels, subjects, strict=True)]
+
+
 def battle_peer_sweeps(result: dict):
     """Measured same-party shares, grouped by target state. Each column is one focus slot."""
     axis = result.get("sweep")
@@ -293,12 +317,7 @@ def battle_peer_sweeps(result: dict):
                 fight = fights.get(target_id, {})
                 units = fight.get("units", {}) if not fight.get("warnings") else {}
                 samples.append((point["x"], {slot: units.get(slot, {}).get("team_share") for slot in slots}))
-        labels = {}
-        for slot in slots:
-            unit = roster[slot]
-            skill = unit.get("skillIndex")
-            name = unit.get("name") or slot
-            labels[slot] = f"{name} S{skill + 1}" if isinstance(skill, int) and skill >= 0 else name
+        labels = {slot: _battle_unit_label(roster[slot]) for slot in slots}
         # Per-panel legend and appendix width: retain the first operator as the reference in each group.
         for i in range(1, len(slots), 3):
             group = [slots[0], *slots[i:i + 3]]
@@ -346,14 +365,14 @@ def _battle_targets(result: dict) -> list[dict]:
                           if key != (result.get("sweep") or {}).get("id"))) for plan in plans]
     common = set(fixed[0]).intersection(*fixed[1:])
     fixed_label = "、".join(f"{layers} 层{name}" for name, layers in sorted(common))
+    subject, plan_labels = battle_damage_labels(plans)
+    measure = "各领袖累计伤害" if result.get("metric") == "leader_damage" else "各目标累计伤害"
+    qualifier = "L2 条件对照" if result["model"] == "L2" else ""
     selected = (0, -1) if result["sweep"] else (0,)
     for index in selected:
         layer = plans[0]["points"][index]["x"]
-        heading = f"{layer} 层{result['sweep']['name']}｜各目标累计伤害" if layer is not None else "各目标累计伤害"
-        if fixed_label:
-            heading = f"{fixed_label}｜{heading}"
-        if result["model"] == "L2":
-            heading = f"L2 条件对照｜{heading}"
+        sweep_label = f"{layer} 层{result['sweep']['name']}" if layer is not None else ""
+        heading = "｜".join(filter(None, (subject, measure, fixed_label, sweep_label, qualifier)))
         rows = []
         for target_id, target in targets.items():
             values = []
@@ -371,7 +390,7 @@ def _battle_targets(result: dict) -> list[dict]:
             note += " 各方案的有效输出截止时点为 " + "、".join(times) + "。"
         identity = _digest([scenario, layer])
         summary.append(_table("battle-targets-" + identity, heading,
-                              ["领袖／状态", *(plan["label"] for plan in plans)], rows, note))
+                              ["领袖／状态", *plan_labels], rows, note))
     return summary if len(targets) > 1 else []
 
 

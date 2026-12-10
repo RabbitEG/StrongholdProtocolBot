@@ -5,7 +5,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from math import isfinite
 
-from .report_components import battle_peer_sweeps, battle_scenario_id, round15_report_groups
+from .report_components import battle_damage_labels, battle_peer_sweeps, battle_scenario_id, round15_report_groups
 from .report_image import Chart, Series
 from .report_layout import record_components
 
@@ -358,16 +358,19 @@ def _battle_experiment(figures: _ReplyFigures, result: dict) -> None:
     heading = f"{axis['name']}层数与累计伤害" if axis else f"{scope}累计伤害"
     if counts and counts[0] and len(set(counts)) == 1:
         heading = f"{counts[0]} 人{axis['name']}｜累计伤害"
+    subject, labels = battle_damage_labels(result["plans"])
+    if subject:
+        heading = f"{subject}｜{heading}"
     if result["model"] == "L2":
         heading = f"L2 条件对照｜{heading}"
     lines = []
-    for plan in result["plans"][:_MAX_SERIES]:
+    for plan, label in zip(result["plans"][:_MAX_SERIES], labels[:_MAX_SERIES], strict=True):
         if axis:
             points = plan["points"]
-            line = _series(plan["label"], (point["x"] for point in points), (point["value"] for point in points),
+            line = _series(label, (point["x"] for point in points), (point["value"] for point in points),
                            scale=1 / _DAMAGE_SCALE)
         else:
-            line = _series(plan["label"], result["times"], plan["points"][0]["timeline"], scale=1 / _DAMAGE_SCALE)
+            line = _series(label, result["times"], plan["points"][0]["timeline"], scale=1 / _DAMAGE_SCALE)
         lines.append(line)
     note = f"{result['simulations']:g} 场逐帧仿真，{result['window_s']:g} 秒战斗窗口。"
     if aggregation := result.get("aggregation"):
