@@ -24,6 +24,10 @@ class ReportBrowserError(ValueError):
     """A complete local image could not be captured."""
 
 
+class ReportPageTooTall(ReportBrowserError):
+    """A report page needs more page breaks before it can be captured."""
+
+
 def _offline_html(html: str) -> str:
     head = _HEAD.search(html)
     if head is None:
@@ -65,7 +69,10 @@ def render_report_pages(html: list[str]) -> list[bytes]:
                         document.documentElement.scrollHeight
                     ]""")
                     if width > REPORT_WIDTH or height > REPORT_MAX_HEIGHT:
-                        raise ReportBrowserError(f"第 {index} 页尺寸 {width}×{height}，截图上限 {REPORT_WIDTH}×{REPORT_MAX_HEIGHT}")
+                        reason = f"第 {index} 页尺寸 {width}×{height}，截图上限 {REPORT_WIDTH}×{REPORT_MAX_HEIGHT}"
+                        if width <= REPORT_WIDTH:
+                            raise ReportPageTooTall(reason)
+                        raise ReportBrowserError(reason)
                     png = page.screenshot(type="png", full_page=True, animations="disabled", timeout=8000)
                     if len(png) > _MAX_PNG_BYTES:
                         raise ReportBrowserError(f"第 {index} 页 PNG 为 {len(png)} 字节，超过上限 {_MAX_PNG_BYTES}")

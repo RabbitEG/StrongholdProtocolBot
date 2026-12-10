@@ -4,6 +4,7 @@ import unittest
 from stronghold.calculator import clementia_agility_examples, simulate_clementia_s3
 from stronghold.clementia_analysis import prepare_clementia_tradeoff
 from stronghold.report_components import build_components
+from stronghold.report_layout import Report, compose_report, text_report
 from stronghold.round15_bosses import compare_round15_clementia_bosses
 
 
@@ -27,6 +28,12 @@ class ComponentTests(unittest.TestCase):
         [table] = build_components("run_battle_experiment", result)
         self.assertEqual(table["headers"], ["领袖／状态", "奥术0｜奥尔佳 S1", "奥术100｜塔露拉 S3", "奥术200｜全队"])
         self.assertEqual(table["rows"][0], ["胄", "0.04 万", "0.04 万", "0.04 万"])
+        report = Report(conclusion="个人伤害对照", components={table["id"]: table})
+        self.assertEqual(compose_report(report, "", report.conclusion, ())[2], [])
+        self.assertEqual(text_report(report, report.conclusion), report.conclusion)
+        report.layout.append((table["id"], ""))
+        self.assertEqual(compose_report(report, "", report.conclusion, ())[2], [table])
+        self.assertIn("奥术200｜全队", text_report(report, report.conclusion))
 
     def test_named_tables_distinguish_fixed_layers_in_separate_batches(self):
         point = {"x": None, "fights": [{"target": key, "warnings": []} for key in ("a", "b")],

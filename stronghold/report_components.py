@@ -366,6 +366,13 @@ def _battle_targets(result: dict) -> list[dict]:
     common = set(fixed[0]).intersection(*fixed[1:])
     fixed_label = "、".join(f"{layers} 层{name}" for name, layers in sorted(common))
     subject, plan_labels = battle_damage_labels(plans)
+    focus_sizes = {len(plan["focus"]) for plan in plans if plan.get("focus")}
+    scope_notes = []
+    for i, plan in enumerate(plans):
+        label = plan_labels[i]
+        if label.endswith(" 合计") and len(plan.get("focus", ())) >= 3:
+            plan_labels[i] = f"{plan['label']}｜{len(plan['focus'])} 人合计"
+            scope_notes.append(f"{plan['label']}统计{label.removeprefix(plan['label'] + '｜')}。")
     measure = "各领袖累计伤害" if result.get("metric") == "leader_damage" else "各目标累计伤害"
     qualifier = "L2 条件对照" if result["model"] == "L2" else ""
     selected = (0, -1) if result["sweep"] else (0,)
@@ -388,9 +395,13 @@ def _battle_targets(result: dict) -> list[dict]:
         if result["model"] == "L2":
             times = [f"{plan['label']} {plan['effective_output_s']:g} 秒" for plan in plans]
             note += " 各方案的有效输出截止时点为 " + "、".join(times) + "。"
+        if scope_notes:
+            note += " " + " ".join(scope_notes)
         identity = _digest([scenario, layer])
-        summary.append(_table("battle-targets-" + identity, heading,
-                              ["领袖／状态", *plan_labels], rows, note))
+        table = _table("battle-targets-" + identity, heading, ["领袖／状态", *plan_labels], rows, note)
+        if len(focus_sizes) > 1:
+            table["selection_required"] = True
+        summary.append(table)
     return summary if len(targets) > 1 else []
 
 

@@ -26,7 +26,7 @@ from .group_help import help_card, help_text
 from .help_html import help_html_pages
 from .progress import capture_progress
 from .reply_citations import without_citations
-from .report_browser import render_report_pages
+from .report_browser import ReportPageTooTall, render_report_pages
 from .report_data import capture_charts
 from .report_html import build_report_html, report_html_pages
 from .report_image import Chart, render_report
@@ -104,13 +104,19 @@ def _render_reply(report: Report, question: str, answer: str, charts: list[Chart
     title, conclusion, sections = compose_report(report, question, answer, charts)
     try:
         pages = report_html_pages(title, conclusion, sections, footer, metadata=report.metadata)
+        try:
+            images = render_report_pages(pages)
+        except ReportPageTooTall as exc:
+            _LOG.info("Report page exceeded the screenshot height, repaginating (%s)", exc)
+            pages = report_html_pages(title, conclusion, sections, footer, metadata=report.metadata, compact=True)
+            images = render_report_pages(pages)
         overview = None
         if len(pages) > _FORWARD_AFTER_PAGES and conclusion:
             long_report_title = title[:34].rstrip("，。？！ ") + "…" if not report.title and len(title) > 34 else title
             short = conclusion[:480].rstrip()
             overview = build_report_html(long_report_title, short + ("……" if len(conclusion) > 480 else ""),
                                          [], "", metadata=report.metadata)
-        return _ReplyImages(render_report_pages(pages), overview_html=overview)
+        return _ReplyImages(images, overview_html=overview)
     except Exception as exc:
         _LOG.warning("Structured report rendering failed (%s: %s); components=%d charts=%d",
                      type(exc).__name__, exc, len(report.components), len(charts))

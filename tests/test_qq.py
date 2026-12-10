@@ -22,6 +22,7 @@ from stronghold.group_memory import GroupMemory
 from stronghold.progress import notify_progress
 from stronghold.providers import ModelTurn, OpenAIProvider
 from stronghold.qq import EVENT_PATH, _ReplyImages, _render_reply, create_app
+from stronghold.report_browser import ReportPageTooTall
 from stronghold.report_data import record_calculation
 from stronghold.report_layout import Report, record_components
 from stronghold.store import KnowledgeStore
@@ -557,6 +558,20 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("先看结论。", images.overview_html)
         self.assertNotIn("本次费用", images.overview_html)
         self.assertNotIn("<table>", images.overview_html)
+
+    def test_structure_survives_a_chromium_page_height_overflow(self):
+        with (
+            patch("stronghold.qq.report_html_pages", side_effect=[["原分页"], ["新分页1", "新分页2"]]) as paginate,
+            patch("stronghold.qq.render_report_pages",
+                  side_effect=[ReportPageTooTall("第 1 页太高"), [b"page-1", b"page-2"]]),
+            patch("stronghold.qq.render_report") as fallback,
+        ):
+            images = _render_reply(Report(), "问题", "回答", [], "本次费用")
+        self.assertEqual(images.pages, [b"page-1", b"page-2"])
+        self.assertIsNone(images.overview_html)
+        self.assertTrue(paginate.call_args.kwargs["compact"])
+        self.assertEqual(paginate.call_args.args[3], "本次费用")
+        fallback.assert_not_called()
 
     async def test_long_report_falls_back_to_group_images_if_forwarding_is_incomplete(self):
         images = _ReplyImages([b"first-detail", b"second-detail"], overview_html="结论页")

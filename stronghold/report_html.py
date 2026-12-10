@@ -18,6 +18,7 @@ from .source_display import source_link
 
 PAGE_WIDTH = 650
 _PAGE_HEIGHT = 1650
+_COMPACT_PAGE_HEIGHT = 1300
 _MAX_SECTIONS = 256
 _MAX_TEXT = 2800
 _PLOT_WIDTH = 540
@@ -207,7 +208,11 @@ def _table(title: str, headers: Sequence[str], rows: Sequence[Sequence[str]], he
     caption = f'<p class="caption">{_inline(note)}</p>' if note else ""
     markup = (f'<section class="table-panel">{_title(title)}<div class="table-shell"><table><thead><tr>{"".join(cells)}</tr></thead>'
               f'<tbody>{"".join(body)}</tbody></table></div>{caption}</section>')
-    return _Block(markup, 66 + (30 if title else 0) + sum(heights) + (9 + 21 * _lines(note, 75) if note else 0))
+    width = max(8, 58 // len(headers))
+    header_wrap_height = 25 * (max(_lines(value, width) for value in headers) - 1)
+    title_height = 29 * _lines(title, 53) if title else 0
+    caption_height = 9 + 23 * _lines(note, 69) if note else 0
+    return _Block(markup, 66 + header_wrap_height + title_height + sum(heights) + caption_height)
 
 
 def _table_blocks(section: dict, title: str) -> list[_Block]:
@@ -226,10 +231,10 @@ def _table_blocks(section: dict, title: str) -> list[_Block]:
             blocks.extend(_table_blocks({"headers": sub_headers, "rows": sub_rows,
                                          "note": note if start + 4 >= len(headers) else ""}, title))
         return blocks
-    width = max(9, 70 // len(headers))
+    width = max(8, 58 // len(headers))
     blocks, rows, heights = [], [], []
     for row in all_rows:
-        height = 19 + 22 * max(_lines(value, width) for value in row)
+        height = 16 + 25 * max(_lines(value, width) for value in row)
         if rows and (len(rows) >= 12 or sum(heights) + height > 750):
             blocks.append(_table(title, headers, rows, heights))
             rows, heights = [], []
@@ -507,10 +512,12 @@ def build_report_html(title: str, conclusion: str, sections: Sequence[dict], foo
                      continued=False, metadata=_text(metadata, 180))
 
 
-def report_html_pages(title: str, conclusion: str, sections: Sequence[dict], footer: str, *, metadata: str = "") -> list[str]:
+def report_html_pages(title: str, conclusion: str, sections: Sequence[dict], footer: str, *,
+                      metadata: str = "", compact: bool = False) -> list[str]:
     """Keep section headings with their first block and put usage on the final page."""
     title, conclusion, footer = _text(title, 180), _text(conclusion, 30_000), _text(footer, 1000)
     metadata = _text(metadata, 180)
+    page_height_limit = _COMPACT_PAGE_HEIGHT if compact else _PAGE_HEIGHT
     groups, leading = [], []
     for block in _report_blocks(conclusion, sections):
         if block.lead:
@@ -530,13 +537,13 @@ def report_html_pages(title: str, conclusion: str, sections: Sequence[dict], foo
     measured = [(group, sum(block.height + 15 for block in group)) for group in groups]
     first_conclusion = next((i for i, group in enumerate(groups) if any(block.is_conclusion for block in group)), None)
     # Short conditions can precede the conclusion when both fit on the first page.
-    if first_conclusion and overhead + sum(size for _, size in measured[:first_conclusion + 1]) + footer_height > _PAGE_HEIGHT:
+    if first_conclusion and overhead + sum(size for _, size in measured[:first_conclusion + 1]) + footer_height > page_height_limit:
         measured.sort(key=lambda item: not any(block.is_conclusion for block in item[0]))
     height = overhead
     for group, group_height in measured:
-        if continued_overhead + group_height + footer_height > _PAGE_HEIGHT:
+        if continued_overhead + group_height + footer_height > page_height_limit:
             raise ReportHTMLError("单个报告区块超出图片高度")
-        if height + group_height + footer_height > _PAGE_HEIGHT:
+        if height + group_height + footer_height > page_height_limit:
             pages.append([])
             height = continued_overhead
         if len(pages) > REPORT_MAX_PAGES:
@@ -544,7 +551,7 @@ def report_html_pages(title: str, conclusion: str, sections: Sequence[dict], foo
         pages[-1].extend(group)
         height += group_height
 
-    if height + footer_height > _PAGE_HEIGHT:
+    if height + footer_height > page_height_limit:
         raise ReportHTMLError("报告开头或页脚超出图片高度")
     documents = []
     for index, page in enumerate(pages):

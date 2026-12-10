@@ -218,7 +218,7 @@ def compose_report(report: Report, question: str, answer: str, charts: Sequence[
             sections.append({"kind": "paragraph", "text": body[0]})
 
     sections.extend(catalog[key] for key in sorted(catalog, key=lambda key: _component_order(key, catalog[key]))
-                    if key not in used and key not in appendix)
+                    if key not in used and key not in appendix and not catalog[key].get("selection_required"))
     for key, component in appendix.items():
         sections.append(component)
         sections.extend({"kind": "paragraph", "text": note, "appendix": True}
@@ -236,7 +236,10 @@ def text_report(report: Report | None, answer: str) -> str:
     if report is None or not report.conclusion:
         return answer
     lines = []
-    for component in _visible_components(report).values():
+    selected = {component_id for component_id, _ in report.layout}
+    for component_id, component in _visible_components(report).items():
+        if component.get("selection_required") and component_id not in selected:
+            continue
         if component["kind"] == "metrics":
             lines.append(" · ".join(f"{item['label']} {item['value']}" for item in component["items"]))
         elif component["kind"] == "table":
