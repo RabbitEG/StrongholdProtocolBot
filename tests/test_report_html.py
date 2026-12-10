@@ -124,6 +124,16 @@ class ReportHTMLTest(unittest.TestCase):
         self.assertIn("正文结束", pages[-1])
         self.assertIn("费用统计", pages[-1])
 
+    def test_conclusion_appears_on_first_page_even_when_conditions_span_multiple_pages(self):
+        sections = [{"kind": "conditions", "lines": ["很长的仿真条件。" * 25 for _ in range(22)]}]
+        pages = report_html_pages("伤害比较", "先看结论", sections, "本次处理记录")
+        self.assertGreater(len(pages), 1)
+        self.assertIn("先看结论", pages[0])
+        report = "".join(pages)
+        self.assertLess(report.index("先看结论"), report.index("模拟条件"))
+        self.assertTrue(all("本次处理记录" not in page for page in pages[:-1]))
+        self.assertIn("本次处理记录", pages[-1])
+
 
 if __name__ == "__main__":
     unittest.main()

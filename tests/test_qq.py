@@ -21,9 +21,9 @@ from stronghold.group_commands import command_scheme
 from stronghold.group_memory import GroupMemory
 from stronghold.progress import notify_progress
 from stronghold.providers import ModelTurn, OpenAIProvider
-from stronghold.qq import EVENT_PATH, _ReplyImages, create_app
+from stronghold.qq import EVENT_PATH, _ReplyImages, _render_reply, create_app
 from stronghold.report_data import record_calculation
-from stronghold.report_layout import record_components
+from stronghold.report_layout import Report, record_components
 from stronghold.store import KnowledgeStore
 from stronghold.usage import UsageTotals, mark_jev_call, record_jev_usage, track_api_call
 
@@ -525,31 +525,58 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("$0.00（约 ¥0.00）", messages[-1][0]["data"]["text"])
 
     async def test_long_report_sends_a_conclusion_then_forwards_only_self_message_ids(self):
-        images = _ReplyImages([b"first-detail", b"second-detail"], overview=b"conclusion-page")
+        images = _ReplyImages([b"first-detail", b"second-detail"], overview_html="结论页")
         with patch("stronghold.qq._render_reply", return_value=images):
-            async with self.service(render_images=True, forwarded_images=2) as client:
-                await post_event(client, group_event())
+            with patch("stronghold.qq.render_report_pages", return_value=[b"conclusion-page"]):
+                async with self.service(render_images=True, forwarded_images=2) as client:
+                    await post_event(client, group_event())
         self.assertEqual([path for path, _, _ in self.sends], [
-            "/send_group_msg", "/send_private_msg", "/send_private_msg", "/send_group_forward_msg", "/get_forward_msg",
+            "/send_private_msg", "/send_private_msg", "/send_group_msg", "/send_group_forward_msg", "/get_forward_msg",
         ])
-        summary, first, second, bundle, read = [body for _, _, body in self.sends]
+        first, second, summary, bundle, read = [body for _, _, body in self.sends]
         self.assertEqual([summary["group_id"], first["user_id"], second["user_id"], bundle["group_id"]],
                          [GROUP, BOT, BOT, GROUP])
         self.assertEqual([base64.b64decode(row["message"][0]["data"]["file"][9:]) for row in (summary, first, second)],
-                         [images.overview, *images.pages])
-        self.assertEqual(bundle["messages"], [{"type": "node", "data": {"id": str(n)}} for n in (-46, -47)])
+                         [b"conclusion-page", *images.pages])
+        self.assertEqual(bundle["messages"], [{"type": "node", "data": {"id": str(n)}} for n in (-45, -46)])
         self.assertEqual(read, {"message_id": "forward-report"})
 
+    def test_long_report_overview_contains_only_the_conclusion_and_full_pages_keep_the_footer(self):
+        sections = [{"kind": "table", "title": f"场景 {i}", "headers": ["目标", "数值"],
+                     "rows": [[f"领袖 {j}", "200 万"] for j in range(30)]} for i in range(9)]
+        with (
+            patch("stronghold.qq.compose_report", return_value=("验证报告", "先看结论。", sections)),
+            patch("stronghold.qq.render_report_pages", side_effect=lambda pages: [p.encode() for p in pages]) as render,
+        ):
+            images = _render_reply(Report(), "问题", "回答", [], "本次费用")
+        render.assert_called_once()
+        self.assertGreater(len(images.pages), 6)
+        self.assertIn("先看结论。".encode(), images.pages[0])
+        self.assertTrue(all("本次费用".encode() not in page for page in images.pages[:-1]))
+        self.assertIn("<footer><p>本次费用</p></footer>".encode(), images.pages[-1])
+        self.assertIn("先看结论。", images.overview_html)
+        self.assertNotIn("本次费用", images.overview_html)
+        self.assertNotIn("<table>", images.overview_html)
+
     async def test_long_report_falls_back_to_group_images_if_forwarding_is_incomplete(self):
-        images = _ReplyImages([b"first-detail", b"second-detail"], overview=b"conclusion-page")
+        images = _ReplyImages([b"first-detail", b"second-detail"], overview_html="结论页")
         for probe_options in ({"timeout_on_send": 2}, {"forwarded_images": 1}):
             with self.subTest(probe_options=probe_options):
                 self.sends.clear()
                 with patch("stronghold.qq._render_reply", return_value=images):
-                    async with self.service(render_images=True, **probe_options) as client:
-                        await post_event(client, group_event())
-                self.assertEqual(self.sends[-2][0], "/send_group_msg")
-                self.assertIn("正在分批发送详页", self.sends[-2][2]["message"][0]["data"]["text"])
+                    with patch("stronghold.qq.render_report_pages", return_value=[b"conclusion-page"]) as overview:
+                        async with self.service(render_images=True, **probe_options) as client:
+                            await post_event(client, group_event())
+                paths = [path for path, _, _ in self.sends]
+                if "timeout_on_send" in probe_options:
+                    self.assertEqual(paths, ["/send_private_msg", "/send_private_msg", "/send_group_msg"])
+                    overview.assert_not_called()
+                else:
+                    self.assertEqual(paths, ["/send_private_msg", "/send_private_msg", "/send_group_msg",
+                                             "/send_group_forward_msg", "/get_forward_msg",
+                                             "/delete_msg", "/delete_msg", "/send_group_msg"])
+                    recalled = {str(body["message_id"]) for path, _, body in self.sends if path == "/delete_msg"}
+                    self.assertEqual(recalled, {"-47", "-48"})
                 self.assertEqual([base64.b64decode(s["data"]["file"][9:]) for s in self.sends[-1][2]["message"]],
                                  images.pages)
 

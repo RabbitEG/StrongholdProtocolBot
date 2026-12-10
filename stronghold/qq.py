@@ -26,7 +26,7 @@ from .group_help import help_card, help_text
 from .help_html import help_html_pages
 from .progress import capture_progress
 from .reply_citations import without_citations
-from .report_browser import REPORT_MAX_PAGES, render_report_pages
+from .report_browser import render_report_pages
 from .report_data import capture_charts
 from .report_html import build_report_html, report_html_pages
 from .report_image import Chart, render_report
@@ -93,7 +93,7 @@ def _plain_reply(text: str) -> str:
 @dataclass
 class _ReplyImages:
     pages: list[bytes]
-    overview: bytes | None = None
+    overview_html: str | None = None
 
 
 def _image_segment(page: bytes) -> dict:
@@ -104,19 +104,13 @@ def _render_reply(report: Report, question: str, answer: str, charts: list[Chart
     title, conclusion, sections = compose_report(report, question, answer, charts)
     try:
         pages = report_html_pages(title, conclusion, sections, footer, metadata=report.metadata)
-        if len(pages) > _FORWARD_AFTER_PAGES:
+        overview = None
+        if len(pages) > _FORWARD_AFTER_PAGES and conclusion:
             long_report_title = title[:34].rstrip("，。？！ ") + "…" if not report.title and len(title) > 34 else title
             short = conclusion[:480].rstrip()
-            remainder = conclusion[len(short):].strip()
-            detail = report_html_pages(long_report_title, remainder, sections, "", metadata=report.metadata)
-            if len(detail) < REPORT_MAX_PAGES:
-                detail_note = f"详页 {len(detail)} 张见合并转发"
-                subtitle = f"{report.metadata} · {detail_note}" if report.metadata else detail_note
-                overview = build_report_html(long_report_title, short + ("……" if remainder else ""), [],
-                                             footer, metadata=subtitle)
-                first, *images = render_report_pages([overview, *detail])
-                return _ReplyImages(images, overview=first)
-        return _ReplyImages(render_report_pages(pages))
+            overview = build_report_html(long_report_title, short + ("……" if len(conclusion) > 480 else ""),
+                                         [], "", metadata=report.metadata)
+        return _ReplyImages(render_report_pages(pages), overview_html=overview)
     except Exception as exc:
         _LOG.warning("Structured report rendering failed (%s: %s); components=%d charts=%d",
                      type(exc).__name__, exc, len(report.components), len(charts))
@@ -347,9 +341,11 @@ def create_app(
                 unconfirmed.append(f"第 {start + 1}–{stop} 页" if stop > start + 1 else f"第 {stop} 页")
         return (False if all_rejected else None) if unconfirmed else True
 
-    async def forward_report_pages(pages: list[bytes], *, exchange_id: int | None) -> bool | None:
+    async def forward_report_pages(images: _ReplyImages, *, exchange_id: int | None) -> bool:
+        if images.overview_html is None:
+            return False
         nodes = []
-        for page in pages:
+        for page in images.pages:
             delivered, data = await bridge_request(
                 "send_private_msg", {"user_id": int(account), "message": [_image_segment(page)]},
                 timeout=_IMAGE_BATCH_TIMEOUT_SECONDS,
@@ -358,12 +354,23 @@ def create_app(
             if delivered is not True or message_id in (None, "0") or any(n["data"]["id"] == message_id for n in nodes):
                 return False
             nodes.append({"type": "node", "data": {"id": message_id}})
+
+        try:
+            [overview] = await asyncio.to_thread(render_report_pages, [images.overview_html])
+        except Exception as exc:
+            _LOG.warning("Report overview rendering failed (%s)", type(exc).__name__)
+            return False
+        overview_sent, overview_data = await group_action(
+            "send_group_msg", {"message": [_image_segment(overview)]},
+            timeout=_IMAGE_BATCH_TIMEOUT_SECONDS, exchange_id=exchange_id,
+        )
+        if overview_sent is False:
+            return False
         delivered, data = await group_action("send_group_forward_msg", {
             "messages": nodes, "source": "卫戍协议详细报告", "summary": f"共 {len(nodes)} 页",
         }, timeout=_FORWARD_TIMEOUT_SECONDS, exchange_id=exchange_id)
-        if delivered is not True:
-            return delivered
-        if forward_id := data.get("forward_id"):
+        incomplete = False
+        if delivered and (forward_id := data.get("forward_id")):
             read, archived = await bridge_request("get_forward_msg", {"message_id": str(forward_id)}, timeout=30)
             if read is True:
                 messages = archived.get("messages")
@@ -374,11 +381,17 @@ def create_app(
                         count += isinstance(content, list) and any(
                             isinstance(segment, dict) and segment.get("type") == "image" for segment in content
                         )
-                if count != len(pages):
+                if count != len(nodes):
                     _LOG.warning("Merged report for exchange %s returned %s of %s image pages",
-                                 exchange_id, count, len(pages))
-                    return False
-        return True
+                                 exchange_id, count, len(nodes))
+                    incomplete = True
+        if delivered is True and not incomplete:
+            return True
+        # Remove only the messages we just sent, then send the original pages in order.
+        for sent in (data, overview_data):
+            if (message_id := _message_id(sent.get("message_id"))) not in (None, "0"):
+                await bridge_request("delete_msg", {"message_id": message_id}, timeout=_NOTICE_TIMEOUT_SECONDS)
+        return False
 
     async def send_stage(job: _Job, text: str) -> None:
         delivered = await send_group_message([
@@ -684,15 +697,8 @@ def create_app(
                 _LOG.warning("Report image rendering failed for exchange %s (%s: %s)", exchange_id, type(exc).__name__, exc)
             else:
                 pages = images.pages
-                if images.overview is not None:
-                    overview = await send_group_message([_image_segment(images.overview)], exchange_id=exchange_id,
-                                                        timeout=_IMAGE_BATCH_TIMEOUT_SECONDS)
-                    if overview is not True:
-                        summary = report.conclusion or output.split("\n\n", 1)[0]
-                        await send_group_text(f"{_plain_reply(summary)}\n\n{footer}", exchange_id=exchange_id)
-                    if await forward_report_pages(pages, exchange_id=exchange_id) is True:
-                        return
-                    await send_group_text("合并转发未确认完整送达，正在分批发送详页。")
+                if await forward_report_pages(images, exchange_id=exchange_id):
+                    return
                 unconfirmed = []
                 delivered = await send_group_images(pages, exchange_id=exchange_id, unconfirmed=unconfirmed)
                 if delivered is True:

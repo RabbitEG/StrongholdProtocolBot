@@ -94,6 +94,7 @@ class _Block:
     markup: str
     height: int
     lead: bool = False
+    is_conclusion: bool = False
 
 
 def _text(value: object, limit: int = _MAX_TEXT) -> str:
@@ -474,6 +475,7 @@ def _report_blocks(conclusion: str, sections: Sequence[dict]) -> list[_Block]:
             f'<div class="conclusion"><h2 class="conclusion-label">{label}</h2>'
             f'<p class="body">{_inline(part)}</p></div>',
             52 + 35 * _lines(part, 52),
+            is_conclusion=True,
         ))
     for label, items in (("完整分析", analysis), ("附录", appendix)):
         if items:
@@ -525,9 +527,13 @@ def report_html_pages(title: str, conclusion: str, sections: Sequence[dict], foo
     overhead = 166 + _lines(title, 34) * 43 + 10 + 16 * _lines(header_metadata, 73)
     continued_overhead = 183 + _lines(title, 50) * 30
     footer_height = 45 + _lines(footer, 70) * 21 if footer else 0
+    measured = [(group, sum(block.height + 15 for block in group)) for group in groups]
+    first_conclusion = next((i for i, group in enumerate(groups) if any(block.is_conclusion for block in group)), None)
+    # Short conditions can precede the conclusion when both fit on the first page.
+    if first_conclusion and overhead + sum(size for _, size in measured[:first_conclusion + 1]) + footer_height > _PAGE_HEIGHT:
+        measured.sort(key=lambda item: not any(block.is_conclusion for block in item[0]))
     height = overhead
-    for group in groups:
-        group_height = sum(block.height + 15 for block in group)
+    for group, group_height in measured:
         if continued_overhead + group_height + footer_height > _PAGE_HEIGHT:
             raise ReportHTMLError("单个报告区块超出图片高度")
         if height + group_height + footer_height > _PAGE_HEIGHT:
