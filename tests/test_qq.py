@@ -77,7 +77,7 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
 
     @asynccontextmanager
     async def service(self, answer=None, *, first_send_status=200, timeout_on_send=None,
-                      forwarded_images=None, **config):
+                      forwarded_images=None, readback_images=None, recall_status=200, **config):
         async def record_send(request):
             self.sends.append((request.url.path, request.headers["authorization"], json.loads(request.content)))
             self.sent.set()
@@ -90,6 +90,11 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
                 data["forward_id"] = "forward-report"
             elif request.url.path == "/get_forward_msg" and forwarded_images is not None:
                 data["messages"] = [{"content": [{"type": "image"}]} for _ in range(forwarded_images)]
+            elif request.url.path == "/get_msg" and readback_images is not None:
+                data.update(message_id=self.sends[-1][2]["message_id"], group_id=GROUP, sender={"user_id": BOT},
+                            message=[{"type": "image"} for _ in range(readback_images)])
+            elif request.url.path == "/delete_msg":
+                status = recall_status
             return httpx.Response(status, json={"status": "ok", "retcode": 0, "data": data})
 
         app = create_app(
@@ -618,14 +623,36 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
     async def test_report_pages_are_delivered_in_one_ordered_group_message(self):
         pages = [f"page-{i}".encode() for i in range(1, 7)]
         with patch("stronghold.qq.render_report_pages", return_value=pages):
-            async with self.service(render_images=True) as client:
+            async with self.service(render_images=True, readback_images=6) as client:
                 self.assertEqual((await post_event(client, group_event())).status_code, 204)
 
-        [(_, _, body)] = self.sends
+        [(sent, _, body), (read, _, lookup)] = self.sends
+        self.assertEqual((sent, read, lookup["message_id"]), ("/send_group_msg", "/get_msg", -45))
         self.assertEqual(body["group_id"], GROUP)
         self.assertEqual([segment["type"] for segment in body["message"]], ["image"] * 6)
         self.assertEqual([base64.b64decode(segment["data"]["file"][9:]) for segment in body["message"]],
                          pages)
+
+    async def test_incomplete_multi_image_message_is_detected_even_when_bridge_reports_success(self):
+        pages = [f"page-{i}".encode() for i in range(1, 6)] + [b"page-6 with footer"]
+        for status in (200, 503):
+            with self.subTest(recall_status=status):
+                self.sends.clear()
+                with patch("stronghold.qq.render_report_pages", return_value=pages):
+                    async with self.service(render_images=True, readback_images=5, recall_status=status) as client:
+                        await post_event(client, group_event())
+                sent, read, recall, *remaining = self.sends
+                self.assertEqual([sent[0], read[0], recall[0]], ["/send_group_msg", "/get_msg", "/delete_msg"])
+                self.assertEqual(recall[2], {"message_id": -45})
+                if status == 200:
+                    self.assertEqual([len(body["message"]) for _, _, body in remaining], [2, 2, 2])
+                    self.assertEqual([base64.b64decode(s["data"]["file"][9:]) for _, _, body in remaining
+                                      for s in body["message"]], pages)
+                else:
+                    [(_, _, notice)] = remaining
+                    self.assertEqual(notice["message"][0]["type"], "text")
+                    self.assertIn("第 1–6 页", notice["message"][0]["data"]["text"])
+                    self.assertIn("$0.00（约 ¥0.00）", notice["message"][0]["data"]["text"])
 
     async def test_multi_image_message_splits_on_rejection_but_does_not_resend_on_timeout(self):
         pages = [f"page-{i}".encode() for i in range(1, 7)]

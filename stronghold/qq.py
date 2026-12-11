@@ -48,6 +48,7 @@ _LONG_STAGE_SECONDS = 30
 _RENDER_NOTICE_SECONDS = 8
 _IMAGE_BATCH_SIZE = 2
 _IMAGE_BATCH_TIMEOUT_SECONDS = 45
+_IMAGE_READBACK_TIMEOUT_SECONDS = 5
 _FORWARD_AFTER_PAGES = 6
 _FORWARD_TIMEOUT_SECONDS = 120
 _CALCULATING_NOTICE = "计算中……"
@@ -330,12 +331,41 @@ def create_app(
             [{"type": "text", "data": {"text": text}}], timeout=timeout, exchange_id=exchange_id,
         )
 
+    async def send_multi_image_message(pages: list[bytes], exchange_id: int | None) -> bool | None:
+        delivered, data = await group_action(
+            "send_group_msg", {"message": [_image_segment(page) for page in pages]}, exchange_id=exchange_id,
+            timeout=_IMAGE_BATCH_TIMEOUT_SECONDS,
+        )
+        if delivered is not True:
+            if delivered is False:
+                _LOG.info("QQ rejected a %s-page message for exchange %s", len(pages), exchange_id)
+            return delivered
+
+        message_id = _message_id(data.get("message_id"))
+        if message_id in (None, "0"):
+            _LOG.info("QQ accepted %s pages for exchange %s without a message ID for readback", len(pages), exchange_id)
+            return True
+        read, archived = await bridge_request("get_msg", {"message_id": int(message_id)},
+                                              timeout=_IMAGE_READBACK_TIMEOUT_SECONDS)
+        sender, segments = archived.get("sender"), archived.get("message")
+        if (read is not True or _message_id(archived.get("message_id")) != message_id
+                or _qq_id(archived.get("group_id")) != allowed_group or not isinstance(sender, dict)
+                or _qq_id(sender.get("user_id")) != account or not isinstance(segments, list)):
+            _LOG.info("QQ accepted %s pages for exchange %s; readback unavailable", len(pages), exchange_id)
+            return True
+
+        received = sum(isinstance(segment, dict) and segment.get("type") == "image" for segment in segments)
+        if received == len(pages):
+            return True
+        _LOG.warning("QQ stored %s of %s images for exchange %s", received, len(pages), exchange_id)
+        recalled, _ = await bridge_request("delete_msg", {"message_id": int(message_id)}, timeout=_NOTICE_TIMEOUT_SECONDS)
+        return False if recalled is True else None
+
     async def send_group_images(
         pages: list[bytes], *, exchange_id: int | None = None, unconfirmed: list[str] | None = None,
     ) -> bool | None:
         if _IMAGE_BATCH_SIZE < len(pages) <= _FORWARD_AFTER_PAGES:
-            delivered = await send_group_message([_image_segment(page) for page in pages], exchange_id=exchange_id,
-                                                 timeout=_IMAGE_BATCH_TIMEOUT_SECONDS)
+            delivered = await send_multi_image_message(pages, exchange_id)
             if delivered is True:
                 return True
             if delivered is None:
@@ -344,7 +374,7 @@ def create_app(
                 if unconfirmed is not None:
                     unconfirmed.append(f"第 1–{len(pages)} 页")
                 return None
-            _LOG.info("QQ rejected the %s-image message for exchange %s; retrying in smaller batches", len(pages), exchange_id)
+            _LOG.info("Sending exchange %s in smaller batches after the %s-page attempt", exchange_id, len(pages))
         all_rejected = True
         for start in range(0, len(pages), _IMAGE_BATCH_SIZE):
             stop = min(start + _IMAGE_BATCH_SIZE, len(pages))
@@ -715,6 +745,7 @@ def create_app(
                 _LOG.warning("Report image rendering failed for exchange %s (%s: %s)", exchange_id, type(exc).__name__, exc)
             else:
                 pages = images.pages
+                _LOG.info("Rendered %s report pages for exchange %s", len(pages), exchange_id)
                 if await forward_report_pages(images, exchange_id=exchange_id):
                     return
                 unconfirmed = []
