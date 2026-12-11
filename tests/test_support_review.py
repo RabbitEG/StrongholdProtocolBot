@@ -133,7 +133,7 @@ class SupportCoverageTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(b["hits_s"] for b in detail["bombardments_first_seed"]))
         self.assertIn("杂兵", compact_tool_result(BATTLE_NAME, mapped)["bombardment_model"])
 
-    async def test_only_new_conditions_or_an_actual_map_count_as_supplemental_evidence(self):
+    async def test_fixed_target_review_requires_new_conditions_and_rejects_unspecified_maps(self):
         class Provider:
             supports_web_search = False
             requires_tool_reasoning_replay = False
@@ -145,17 +145,18 @@ class SupportCoverageTests(unittest.IsolatedAsyncioTestCase):
             async def request(provider, instructions, history, tools, **kwargs):
                 provider.turn += 1
                 on_map = provider.turn in (1, 4)
-                if provider.turn == 2:
+                if provider.turn in (2, 5):
                     self.assertIn("主要输出模型为 L1", json.loads(history[-1]["output"])["error"])
                 if provider.turn == 3:
                     self.assertTrue(json.loads(history[-1]["output"])["complete"])
                 if provider.turn == 4:
                     self.assertIn("condition_review_pending", json.loads(history[-1]["output"]))
-                if provider.turn == 5:
+                if provider.turn == 6:
                     measured = json.loads(history[-1]["output"])
-                    self.assertEqual(measured["target_kind"], "round15")
+                    self.assertEqual(measured["target_kind"], "round15_profile")
+                    self.assertEqual(measured["model"], "L2")
                     self.assertTrue(measured["complete"])
-                    return ModelTurn("03 图两个部署方向都已算，炮击锁定与领袖实扣分别统计。", [], [])
+                    return ModelTurn("40 秒输出窗的两种吞噬方向都已复算。", [], [])
                 plans = []
                 for i in (0, 1):
                     r, c = (3, 6) if on_map else (10, 5)
@@ -164,7 +165,9 @@ class SupportCoverageTests(unittest.IsolatedAsyncioTestCase):
                              {"name": "归溟幽灵鲨", "skill": 2, "row": r + 1, "col": c + 1, "dir": "RIGHT"}]
                     plans.append({"label": f"第{provider.turn}轮方案{i}", "units": units,
                                   "focus": ["克莱门莎"], "layers": {"阿戈尔": 300}})
-                args = {"model": "L3" if on_map else ("L2" if provider.turn == 3 else "L1"),
+                    if provider.turn == 5:
+                        plans[-1]["effective_output_s"] = 40
+                args = {"model": "L3" if on_map else ("L2" if provider.turn in (3, 5) else "L1"),
                         "time_s": 60, "trials": 1, "seed": 1 if provider.turn == 3 else 42, "plans": plans,
                         "target": {"kind": "round15", "stage": "act3autochess_m03", "boss_ids": ["boss_9"]}
                         if on_map else {"kind": "round15_profile"}}
@@ -174,8 +177,8 @@ class SupportCoverageTests(unittest.IsolatedAsyncioTestCase):
                         public_search=False, require_numeric_workflow=True)
         with capture_answer_receipt() as receipt:
             reply = await app.answer("阿戈尔boss战，鱼头是红蒂吃克莱门莎，比起克莱门莎吃红蒂好在哪", "test", "tester")
-        self.assertIn("03 图", reply)
+        self.assertIn("40 秒输出窗", reply)
         verified = next(e for e in receipt.trace if e["stage"] == "verified_answer")
-        self.assertEqual(verified["review_models"], ["L3"])
-        self.assertFalse(verified["l2_measured"])
+        self.assertEqual(verified["review_models"], ["L2"])
+        self.assertTrue(verified["l2_measured"])
         self.assertTrue(verified["condition_review_measured"])
