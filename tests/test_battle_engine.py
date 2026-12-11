@@ -223,6 +223,69 @@ class UpstreamEngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("靶场实测", answer)
         self.assertEqual(provider.turn, 5)
 
+    async def test_repeated_detail_only_rounds_finish_with_existing_battle_results(self):
+        class Router:
+            async def route(self, *args, **kwargs):
+                return RouteResult(Topic.STRONGHOLD, AnalysisProfile.DECISION)
+
+        class Provider:
+            supports_web_search = False
+            requires_tool_reasoning_replay = False
+            turn = 0
+
+            def tool_result(self, call_id, output):
+                return {"call_id": call_id, "output": output}
+
+            async def request(provider, instructions, history, tools, **kwargs):
+                provider.turn += 1
+                if provider.turn == 1:
+                    return ModelTurn("", [ToolCall(BATTLE_NAME, json.dumps(fixed_scope_input(7)), "run")], [])
+                if provider.turn <= 5:
+                    args = {"battle_result_id": 1, "plan_label": "普通镜", "target": "fixed"}
+                    return ModelTurn("", [ToolCall("read_battle_result", json.dumps(args), str(provider.turn))], [])
+                self.assertEqual(provider.turn, 6)
+                self.assertEqual(tools, [])
+                self.assertIn("使用已有实测", instructions)
+                return ModelTurn("按实测，正常打到三格外时，带镜的 60 秒固定靶伤害更高。", [], [])
+
+        provider = Provider()
+        assistant = Assistant(provider, self.store, router=Router(), battle_engine=self.engine, require_numeric_workflow=True)
+        answer = await assistant.answer("蕾缪安能稳定打三格外，带精准狙击镜还是空装备，打固定靶哪个60秒累计伤害高？只看理想输出。",
+                                        "irrelevant", "tester")
+        self.assertIn("固定靶伤害更高", answer)
+        self.assertEqual(provider.turn, 6)
+
+    async def test_unmet_distance_cannot_count_as_a_completed_battle(self):
+        class Router:
+            async def route(self, *args, **kwargs):
+                return RouteResult(Topic.STRONGHOLD, AnalysisProfile.DECISION)
+
+        class Provider:
+            supports_web_search = False
+            requires_tool_reasoning_replay = False
+            turn = 0
+
+            def tool_result(self, call_id, output):
+                return {"call_id": call_id, "output": output}
+
+            async def request(provider, instructions, history, tools, **kwargs):
+                provider.turn += 1
+                if provider.turn > 1:
+                    previous = json.loads(history[-1]["output"])
+                    self.assertEqual(previous["failure_stage"], "condition_validation")
+                    self.assertEqual(previous["distance_mismatches"][0]["distance"], 3.0)
+                    self.assertNotIn("battle_result_id", previous)
+                if tools:
+                    return ModelTurn("", [ToolCall(BATTLE_NAME, json.dumps(fixed_scope_input(6)), str(provider.turn))], [])
+                return ModelTurn("我无法在现有站位提供有效的三格外对照。", [], [])
+
+        provider = Provider()
+        assistant = Assistant(provider, self.store, router=Router(), battle_engine=self.engine, require_numeric_workflow=True)
+        answer = await assistant.answer("蕾缪安能稳定打三格外，带精准狙击镜还是空装备，打固定靶哪个60秒累计伤害高？只看理想输出。",
+                                        "irrelevant", "tester")
+        self.assertIn("尚无 3 格外的有效对照", answer)
+        self.assertEqual(provider.turn, 4)
+
     def test_input_enforces_gear_and_actual_activation(self):
         args = fixed_scope_input(6)
         args["plans"][1]["units"][0]["items"] *= 2

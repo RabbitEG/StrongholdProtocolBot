@@ -179,6 +179,7 @@ def partial_analysis_text(gap: str, tool_results: Sequence[tuple[str, dict]]) ->
     facts: dict[str, None] = {}
     references: dict[str, None] = {}
     damage: dict[str, None] = {}
+    damage_limit = 9
     for tool, result in tool_results:
         if result.get("error"):
             continue
@@ -202,7 +203,10 @@ def partial_analysis_text(gap: str, tool_results: Sequence[tuple[str, dict]]) ->
         elif tool == "simulate_clementia_s3":
             damage[_first_s3_damage(result)] = None
         elif tool == "run_battle_experiment":
-            damage.update(dict.fromkeys(_event_damage(result)))
+            lines = _event_damage(result)
+            if not damage and result.get("complete") and not result.get("sweep") and len(result["plans"]) <= 4:
+                damage_limit = max(damage_limit, min(len(lines), 18))
+            damage.update(dict.fromkeys(lines))
         elif tool == "calculate_python":
             damage.update(dict.fromkeys(_isolated_results(result)))
 
@@ -213,7 +217,7 @@ def partial_analysis_text(gap: str, tool_results: Sequence[tuple[str, dict]]) ->
     if calculations:
         sections.append("已算出的盟约效果\n" + "\n".join(list(calculations)[:4]))
     if damage:
-        sections.append("已完成的伤害计算\n" + "\n".join(list(damage)[:9]))
+        sections.append("已完成的伤害计算\n" + "\n".join(list(damage)[:damage_limit]))
     if facts or references:
         local_findings = list(facts)[:4]
         if len(local_findings) < 2:

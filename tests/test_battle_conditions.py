@@ -8,6 +8,25 @@ from stronghold.battle_scope import requested_battle_scope
 from stronghold.settings import load_config
 
 
+class FixedDistanceConditionsTest(unittest.TestCase):
+    def test_explicit_distance_checks_every_selected_operator_in_every_state(self):
+        condition = requested_battle_conditions("两个人都能稳定打3格以外，各带一个金精准镜", {"贝洛内", "斥罪"}, None)
+        self.assertIn("严格大于 3 格", condition.description)
+        battle = {"targets": {"a": {"position": [10, 8]}, "b": {"position": [10, 8]}},
+                  "plans": [{"label": "对照", "focus": ["D", "P"], "placements": {
+                      "a": {"D": [11, 5, "RIGHT"], "P": [9, 8, "UP"]},
+                      "b": {"D": [11, 5, "RIGHT"], "P": [10, 5, "RIGHT"]},
+                  }}]}
+        self.assertEqual(condition.distance_mismatches(battle), [
+            {"plan": "对照", "target": "a", "slot": "P", "distance": 1.0},
+            {"plan": "对照", "target": "b", "slot": "P", "distance": 3.0},
+        ])
+        for positions in battle["plans"][0]["placements"].values():
+            positions["P"] = [11, 5, "RIGHT"]
+        self.assertEqual(condition.distance_mismatches(battle), [])
+        self.assertFalse(requested_battle_conditions("三格外能不能触发精准镜？", set(), None).description)
+
+
 class BattleConditionsTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

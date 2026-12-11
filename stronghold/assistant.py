@@ -1399,6 +1399,8 @@ class Assistant:
         reminded_to_calculate = False
         reviewed_conditions = False
         missing_budgeted_calculation = False
+        consecutive_detail_rounds = 0
+        distance_failures = 0
         if battle_comparison:
             gap = (
                 "这次的输出实验还缺有效结果，请以已核实的目标、窗口和伤害分项为准。"
@@ -1430,6 +1432,8 @@ class Assistant:
             return answer.text()
 
         def incomplete_comparison(reason: str = gap) -> str:
+            if distance_failures and not verified_battle:
+                reason += f" 已试站位没有达到指定的距离，尚无 {scope.conditions.outside_distance} 格外的有效对照。"
             record_answer_event("partial_answer", pending=scope.pending(), reason=reason[:300])
             if pending := scope.pending():
                 reason += " 同条件实测待完成的项目有" + "、".join(pending) + "。"
@@ -1441,8 +1445,10 @@ class Assistant:
 
         for step in range(rounds):
             gather_inputs = focused_evidence and step == 0
+            stalled_on_distance = distance_failures >= 3 and not verified_battle
+            summarize_existing = consecutive_detail_rounds >= 4 or stalled_on_distance
             tools = []
-            if step < rounds - 1 and (remaining_calls or lookup_budget or extra_reviews):
+            if not summarize_existing and step < rounds - 1 and (remaining_calls or lookup_budget or extra_reviews):
                 exhausted = {name for name, remaining in (
                     (SCAN_TOOL_NAME, scans), (SWALLOW_TOOL_NAME, swallow_scans), (ROUND15_TOOL_NAME, round15_scans),
                     (BATTLE_NAME, engine_runs + extra_reviews),
@@ -1485,6 +1491,15 @@ class Assistant:
                             "能一起运行的阵容、目标、扫描点和种子放在一批，规模超过单次输入上限时并列提交独立批次。"
                             "先拿到这一批结果，再对会影响答案的缺项追加查证或补算。"
                         )
+                if summarize_existing:
+                    turn_instructions += ("\n已有三批仿真未满足题设距离。" if stalled_on_distance else
+                                          "\n连续多轮只在查读之前的仿真。")
+                    turn_instructions += ("现在使用已有实测作答。"
+                                          "给出已测条件下的结果，写清未验证的场景和未覆盖范围。"
+                                          "没有有效对照就指出具体原因，不要当作已回答全部问题。")
+                    record_answer_event("battle_finalize", round=round_number,
+                                        reason="distance" if stalled_on_distance else "detail_reads",
+                                        failed_distance_batches=distance_failures, consecutive_detail_rounds=consecutive_detail_rounds)
                 if battle_models and tools:
                     turn_instructions += (
                         f"\n剩余计算调用 {remaining_calls} 次。可继续查证、建模、运行或整理结果。"
@@ -1627,6 +1642,9 @@ class Assistant:
                 raise ValueError("The response requested unavailable tools")
 
             enabled_names = {tool["name"] for tool in tools}
+            consecutive_detail_rounds = (consecutive_detail_rounds + 1 if all(
+                call.name == BATTLE_DETAIL["name"] for call in turn.calls
+            ) else 0)
             history.extend(turn.replay)
             for call in turn.calls:
                 cached_lookup = call.name in _LOCAL_LOOKUP_TOOLS or call.name == CATALOG_NAME
@@ -1712,6 +1730,14 @@ class Assistant:
                             allow_sensitivity=review_conditions and verified_battle, require_six_leaders=require_six_leaders,
                             allow_state_selection=bool(_REQUESTED_LEADER_STATE.search(analysis_question)),
                         )
+                    if call.name == BATTLE_NAME and not result.get("error") and scope.conditions.outside_distance:
+                        if mismatches := scope.conditions.distance_mismatches(result):
+                            distance_failures += 1
+                            result = {
+                                "error": "有受测输出位未达到题设距离。请核对站位和目标中心后再提交。",
+                                "failure_stage": "condition_validation", "distance_mismatches": mismatches[:8],
+                                "unmatched_count": len(mismatches), "simulations": result.get("simulations"),
+                            }
                     if not result.get("error"):
                         if lookup_key:
                             past_lookups[lookup_key] = call.call_id

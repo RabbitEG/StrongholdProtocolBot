@@ -3,6 +3,7 @@
 import json
 import re
 from dataclasses import dataclass
+from math import dist
 from pathlib import Path
 
 
@@ -14,6 +15,7 @@ class BattleConditions:
     holder: str = ""
     bond: str = ""
     bond_name: str = ""
+    outside_distance: int = 0
 
     @property
     def description(self) -> str:
@@ -22,7 +24,25 @@ class BattleConditions:
             conditions.append(f"有灵巧层数时，核对{self.agility}在每个目标的实测开场面板均有灵巧覆盖。")
         if self.item:
             conditions.append(f"有{self.bond_name}层数时给{self.holder}装备{self.item}，零层时全队移除此装备。")
+        if self.outside_distance:
+            conditions.append(f"各方案的受测输出位都须离固定目标中心严格大于 {self.outside_distance} 格。")
         return "".join(conditions)
+
+    def distance_mismatches(self, result: dict) -> list[dict]:
+        if not self.outside_distance:
+            return []
+        failures = []
+        for plan in result["plans"]:
+            for target, profile in result["targets"].items():
+                position = profile.get("position")
+                placements = plan.get("placements", {}).get(target, {})
+                for slot in plan["focus"]:
+                    coords = placements.get(slot)
+                    distance = dist(position, coords[:2]) if position is not None and coords is not None else None
+                    if distance is None or distance <= self.outside_distance:
+                        failures.append({"plan": plan["label"], "target": target, "slot": slot,
+                                         "distance": round(distance, 3) if distance is not None else None})
+        return failures
 
     def prepare(self, arguments: dict) -> dict:
         if not self.agility or not isinstance(arguments.get("plans"), list):
@@ -65,10 +85,15 @@ _CONDITIONAL_ITEM = re.compile(
     r"(?:不叠|不开|不选)\s*(?P<bond>[\u3400-\u9fff]{1,7}?)\s*就?(?:没有|不带|不给)\s*"
     r"(?P<item>[\u3400-\u9fff]{2,12})[，,、。；;]\s*(?:叠|开|选)(?:了|到)?.{0,16}?(?:给到|给)\s*(?P<holder>[^，,。；;！？?!\s]+)"
 )
+_OUTSIDE_DISTANCE = re.compile(r"(?<!不)(?<!不能)(?<!无法)(?:都(?:能|可以)?(?:稳定)?打|(?:能|可以)?稳定(?:打|输出)|只算)\s*"
+                               r"(?P<distance>[1-9一二两三四五六七八九])\s*格(?:以)?外")
 
 
 def requested_battle_conditions(question, names, engine_root) -> BattleConditions:
     names = tuple(names)
+    outside = _OUTSIDE_DISTANCE.search(question)
+    distance = outside["distance"].replace("两", "二") if outside else "0"
+    outside_distance = int(distance) if distance.isascii() else "零一二三四五六七八九".index(distance)
     aura = _AURA.search(question)
     recipient = ""
     if aura and not re.search(r"不(?:吃|考虑)|吃不到", aura[0]):
@@ -78,10 +103,10 @@ def requested_battle_conditions(question, names, engine_root) -> BattleCondition
             recipient = max(matches)[1] if matches else names[0] if len(names) == 1 else ""
     item = _CONDITIONAL_ITEM.search(question)
     if not item or not engine_root:
-        return BattleConditions(agility=recipient)
+        return BattleConditions(agility=recipient, outside_distance=outside_distance)
     holder = next((name for name in sorted(names, key=len, reverse=True) if item["holder"].startswith(name)), "")
     if not holder:
-        return BattleConditions(agility=recipient)
+        return BattleConditions(agility=recipient, outside_distance=outside_distance)
     path = Path(engine_root) / "data/versions/act3autochess-v3_1_1"
     bonds = json.loads((path / "bonds.json").read_text())
     matching_bonds = [(k, b["name"]) for k, b in bonds.items() if b["name"].startswith(item["bond"])]
@@ -98,7 +123,7 @@ def requested_battle_conditions(question, names, engine_root) -> BattleCondition
         if query in {title, title.replace("维式重锤", "锤子")}:
             by_name.setdefault(title, []).append(key)
     if len(matching_bonds) != 1 or len(by_name) != 1:
-        return BattleConditions(agility=recipient)
+        return BattleConditions(agility=recipient, outside_distance=outside_distance)
     (bond_id, bond_name), = matching_bonds
     (title, ids), = by_name.items()
-    return BattleConditions(recipient, title, tuple(ids), holder, bond_id, bond_name)
+    return BattleConditions(recipient, title, tuple(ids), holder, bond_id, bond_name, outside_distance)
