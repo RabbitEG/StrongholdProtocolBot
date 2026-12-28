@@ -423,7 +423,7 @@ direct 表示模型自行推导或解释。它可与工具路径并列，也可�
 问经济道具怎么用、定期存折何时兑现、储蓄罐分开或合金、见钱眼开和精打细算玩偶能否补足资金，走 calculation 的 plan_cash_items，无需查卡池，objectives 留空。问本轮买出某装备的概率另走 shop。
 问基础收入、期望经济、刷店实际省几块、奇迹和奥斯塔免费刷新次数，走 calculation 的 plan_refresh_income，objectives 留空。手刷节省与现金分开。
 问终极模拟各轮资金和结算、悬赏与奖励敌人、机变轮选、机密商店与发装备，走 shop 的 lookup_round_rewards。此类问题不需要禁用码。
-问多轮现金和免费手刷怎么留、先付后领、跨轮奖励分支、换收入条件，走 shop 的 plan_round_budget。跨轮追单人、买齐两人、两套任选、锁店或多轮补位算按时买到率，走 shop 的 plan_round_hunt。题设每排概率时无需Ban。
+问多轮现金和免费手刷怎么留、先付后领、跨轮奖励分支、换收入条件，走 shop 的 plan_round_budget。跨轮追单人、先买人又得保证后面升本或付款、买齐两人、两套任选、锁店或多轮补位算按时买到率，走 shop 的 plan_round_hunt。题设每排概率时无需Ban。
 问几轮能升本、要给以后升本和买牌留几块、现在还能刷几下，走 shop 的 plan_level_route。不涉及出货概率时无需卡池。
 本轮到下轮追同名牌、比较买和锁店、利滚利留钱对买齐概率的影响，走 shop 的 plan_shop_freeze。
 一轮买齐不同干员或多组任选一组，比较当前排买谁、先刷还是先升本、何时用免费刷对买齐率的影响，走 shop 的 plan_shop_finish。

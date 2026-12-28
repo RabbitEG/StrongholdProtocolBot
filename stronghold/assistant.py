@@ -706,6 +706,8 @@ def _computed_cases(
         return name, {condition_key([arguments, t.get("option", t.get("after"))]) for t in trials} or {arguments}
     if name == round_hunt.NAME:
         keys = {condition_key([arguments, t["action"]]) for t in result.get("first", ())}
+        keys.update(condition_key([arguments, t["buy_by"]]) for t in result.get("windows", ())
+                    if t["buy_by"] != result["buy_by"])
         if result.get("without_freeze"):
             keys.add(condition_key([arguments, "不锁"]))
         return name, keys or {arguments}
@@ -1883,7 +1885,7 @@ class Assistant:
             required_calculators = (required_calculators & _DECISION_EXECUTORS) or _DECISION_EXECUTORS
         prep_tools = [layer_deadline.TOOL] if layer_timing else []
         cross_round = (core and re.search(r"下[轮回]|下个回合|跨轮|逐轮|每轮|[一二三四五六七八九十0-9](?:轮|回合)", analysis_question)
-                       and re.search(r"刷|店|升本|块|利滚利|领钱|开局[一二三四五六1-6]本|[余金]额|到[账帐]|留钱|付钱", analysis_question))
+                       and re.search(r"刷|店|升本|块|利滚利|领钱|开局[一二三四五六1-6]本|[余金]额|到[账帐]|留钱|付钱|买[到下齐]|付清", analysis_question))
         reward_query = core and round_rewards.relevant(analysis_question)
         if reward_query:
             prep_tools.append(round_rewards.TOOL)
@@ -2860,6 +2862,12 @@ class Assistant:
         if reward_query:
             instructions += ("\n涉及联合终极各轮收入、奖励敌人、机变和装备轮选，先用 lookup_round_rewards 查轮次和卡面，"
                              "不用普通抽池概率。后续逐轮规划可原样带入 bounties，已计赏金不可再填 extra。")
+        if cross_round:
+            instructions += ("\n若买一张的期限早于后续必付、留钱或升本期限，plan_round_hunt 用 buy_by 指最晚付款轮，"
+                             "deadline 保留到最后一笔要求，不能截掉后面的支出。只锁住不算买到。")
+            if layer_timing:
+                instructions += ("追层兼问买到率，先用 plan_layer_deadline 核实上场时点。能提前买下留手时，"
+                                 "再以最晚上场轮作为 buy_by。买入即触发、早买会改变结果时分开说明，勿套用。")
         if layer_timing:
             instructions += ("\n问指定轮开战前的固定层、最迟换人或每战至少要开几次，可用 plan_layer_deadline。"
                              "先看原阵容是否达标。按时上与晚一轮分别报开战值和缺口，次数未知只报条件与上界。"
@@ -3537,6 +3545,9 @@ class Assistant:
                                               "注明购买上限和 gain_effects 的社区假设。if_third_allowed 是允许多买一张转路的对照，"
                                               "未限定且会翻转建议时分开报。ordinary_only 不计获得时效果。锁后只重抽空位。"
                                               "若是单人，miss_route是假如一直没出，actions按顺序执行。"
+                                              "若有buy_by，按该轮付款给结论。windows各自优化，放宽的只作对照。"
+                                              "按purchase_example演示命中后如何留钱，未命中按after_miss收尾。"
+                                              "feasible为假先说必付要求冲突，shortfall是完全不买时的资金缺口。"
                                               "每段手刷前buy_now_first排见到就买，其后命中按on_last_hit锁店并完成必需升级，"
                                               "没中才继续刷或等自然排。区分不锁对照，未计战力。")
                     if level_route.NAME in completed:

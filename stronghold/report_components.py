@@ -2663,36 +2663,96 @@ def _round_finish(result):
     return panels
 
 
+def _purchase_windows(result, key):
+    stop = result["buy_by"]
+    if not result["feasible"]:
+        short = result.get("shortfall")
+        reason = (f"不买人也差{short}块" if short is not None else "只增加本轮现金也不够")
+        return [_table("round-conflict-" + key, "先处理后续开销", ["现有", "买人期限", "核算到", "困难"],
+                       [[f"{result['budget']}块", f"第{stop}轮", f"第{result['deadline']}轮", reason]],
+                       "先核对各轮收入、必付金额、升本时点和留款要求。暂不计算买到率。")]
+
+    rows = []
+    for row in result["windows"]:
+        end = row["buy_by"]
+        when = "按期" if end == stop else "提前" if end < stop else "放宽"
+        first = row["first"] if row["probability"] else "赶不上"
+        rows.append([when, f"第{end}轮", display_probability(row["probability"]), first])
+    note = f"每种期限分别选最优操作，开销都算到第{result['deadline']}轮。锁住还得按时付清。"
+    if result.get("without_freeze"):
+        note += f"不能锁店时，按期买到的机会是{display_probability(result['without_freeze']['probability'])}。"
+    return [_table("round-deadline-" + key, f"第{stop}轮休整结束前要买下",
+                   ["条件", "最晚付款", "买到率", "第一步"], rows, note)]
+
+
+def _round_bills(s):
+    actions = []
+    if s["due"]:
+        actions.append(f"先付{s['due']}")
+    if s["late"]:
+        actions.append(f"领{s['late']}")
+    if s["spend"]:
+        actions.append(f"付{s['spend']}")
+    return actions
+
+
 def _round_hunt(result):
     if "routes" in result:
         return _round_finish(result)
-    if not result.get("miss_route"):
-        return []
     key = _digest(result)
+    tables = _purchase_windows(result, key) if "buy_by" in result else []
+    example = result.get("purchase_example")
+    if example:
+        rows = []
+        for s in example["moves"]:
+            actions = _round_bills(s)
+            actions.append(f"余{s['before_action']}块")
+            actions.append(f"买下花{result['buy_price']}块" if s["action"] == "买" else "锁店")
+            if s["upgraded"]:
+                actions.append(f"升{s['after']}本花{s['upgrade']}块")
+            rows.append([str(s["round_no"]), "、".join(actions), str(s["closing"])])
+        paid = example["moves"][-1]
+        for s in example["later"]:
+            actions = _round_bills(s)
+            if s["upgraded"]:
+                actions.append(f"升{s['after']}本花{s['upgrade']}块")
+            if s["reserve"]:
+                actions.append(f"至少留{s['reserve']}块")
+            rows.append([str(s["round_no"]), f"起手{s['opening']}块" + ("，" + "、".join(actions) if actions else ""),
+                         str(s["closing"])])
+        title = f"第{example['round_no']}轮{example['source']}见到目标后"
+        note = f"第{paid['round_no']}轮买下，当轮操作后至少留{paid['keep']}块。"
+        if example["source"].endswith("手刷"):
+            note += "见到目标时已扣去此前的刷牌费和升本费。"
+        tables.append(_table("round-purchase-" + key, title, ["轮次", "操作", "余钱"], rows, note))
+    if not result.get("miss_route"):
+        return tables
     rows = []
-    for s in result["miss_route"]:
-        actions = []
-        if s["due"]:
-            actions.append(f"先付{s['due']}")
-        if s["late"]:
-            actions.append(f"领{s['late']}")
-        if s["spend"]:
-            actions.append(f"付{s['spend']}")
+    for s in result["miss_route"] + result.get("after_miss", []):
+        actions = _round_bills(s)
         if s.get("natural_usable"):
             actions.append("看自然排")
-        for move in s["actions"]:
+        if "actions" not in s:
+            if s["upgraded"]:
+                actions.append(f"升{s['after']}本花{s['upgrade']}块")
+            if s["reserve"]:
+                actions.append(f"至少留{s['reserve']}块")
+        for move in s.get("actions", []):
             if "rolls" in move:
                 level = f"{move['level']}本" if move["level"] else ""
                 actions.append(level + _manual_rolls(move["rolls"], move["paid"]))
             else:
                 actions.append(f"升{move['to']}本花{move['cost']}块")
         rows.append([str(s["round_no"]), str(s["opening"]), "、".join(actions) or "不操作",
-                     str(s["closing"]), str(s["free_left"])])
+                     str(s["closing"]), str(s.get("free_left", "—"))])
     note = f"买价{result['buy_price']}块。按一直没买到计算，免费次数优先用。"
     if result["allow_freeze"]:
-        note += "锁到目标就停刷，不再算下轮新排。"
-    return [_table("round-search-" + key, "没来目标时，逐轮这样走",
-                   ["轮次", "起手", "操作", "余钱", "剩余免费刷"], rows, note)]
+        note += "需要锁店时就停刷，不再算下轮新排。"
+    if result.get("after_miss"):
+        note += f"第{result['buy_by']}轮后停止追牌。"
+    tables.append(_table("round-search-" + key, "未买到时，逐轮这样走",
+                         ["轮次", "起手", "操作", "余钱", "剩余免费刷"], rows, note))
+    return tables
 
 
 def _level_route(result):

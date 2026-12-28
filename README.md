@@ -499,7 +499,7 @@ QQ 提问默认发送开始确认和最终结果。需要排队时，排队提�
 | [这轮能刷几次](docs/calculation-methods.md#现在刷几次才不耽误下轮) | `plan_round_budget` | 比较升本、必付金额、免费刷新和奖励到账顺序。随机奖励揭晓前先算能稳住的花费。 |
 | [追层最晚哪轮上场](docs/calculation-methods.md#追层最晚哪轮上场) | `plan_layer_deadline` | 按开战时点比较现在上、晚一轮和不换。可反推每战或全程最少开技次数，按逐场上限分配次数，或比较单次附伤与增伤倍率。 |
 | [跨轮买齐和补位](docs/calculation-methods.md#跨轮买齐和补位) | `plan_round_hunt` | 两人都要、二选一或两套任选。可带入存队和本局，算先买、先刷、升本、留钱锁店的买齐率。 |
-| [跨轮追一张](docs/calculation-methods.md#跨轮追一张) | `plan_round_hunt` | 先刷还是先升，刷到却买不起时锁几轮，没来还能刷到哪一步。 |
+| [跨轮追一张](docs/calculation-methods.md#跨轮追一张) | `plan_round_hunt` | 先刷还是先升，刷到却买不起时锁几轮。要提前买下，后面还得升本或付钱，算最多刷几排和按时买到的机会。 |
 | [追精锐时买还是锁](docs/ban-pool.md#追精锐时买还是锁) | `plan_shop_freeze` | 同一人还缺一至三张，比较买下、锁店或再刷。也能算利滚利留五块的取舍。 |
 | [守线还能追到几层](docs/calculation-methods.md#守线还能追到几层) | `run_round_progress` | 让几套队伍轮流守同一路，比较漏怪和下一轮留下的固定层数，单独列出临时层。 |
 | [最后一只漏怪还差多少血](docs/calculation-methods.md#最后一只漏怪还差多少血) | `run_lane_defense` | 区分冲线和超时。查哪种怪总漏、出门剩血、谁打掉了最后一段血。 |

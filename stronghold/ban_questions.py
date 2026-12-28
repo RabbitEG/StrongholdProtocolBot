@@ -82,6 +82,13 @@ _BAN_LEADING = re.compile(
 )
 TAKEN_PASSIVE = re.compile(r"(\d{1,3}|[零〇一二三四五六七八九十两百]+)\s*(?:张|份)(?:已|已经)?被"
                            r"(?:队友|别人|其他人|我|他)?(?:拿走|买走|抓走|占用|拿掉)")
+# The fixed-shop shortcut cannot pay bills, hold offers or change levels.
+_PLANNED_SHOP = re.compile(
+    r"锁店|锁到|结转|利滚利|先付|付清|留钱|留款|买价|赠刷|免费刷|自然开店|自然排|下轮|下回合|跨轮"
+    r"|(?:\d+|[零一二三四五六七八九十两]+)\s*(?:块|金币|轮.{0,6}(?:结束|开战|开店|休整))"
+    r"|(?:每|一)(?:新)?排.{0,12}(?:%|％|成|独立)"
+)
+_SHOP_TURN = re.compile(r"(?:\d{1,2}|[一二三四五六七八九十]{1,2})\s*(?:轮|回合)")
 _CHANGED_STOCK = re.compile(
     r"卡牌|同行|扣除|已经持有|有人买|锁牌|自选|专属刷新|特殊刷新|奇迹(?:二阶|二阶段)|(?:开|凑|激活)奇迹|"
     r"(?:拿掉|拿走|拿了|买走|买了|持有|占用|抓走|已有|(?:已经|已|队友|别人|我|他)拿到)"
@@ -122,11 +129,17 @@ def shop_acquisition_request(question: str, aliases: OperatorAliases) -> ShopAcq
     if (item_draws.relevant(text) or equipment_shop.relevant(text) or not is_shop_acquisition_query(text) or OTHER_MODE.search(text) or _CHANGED_STOCK.search(text)
             or TAKEN_PASSIVE.search(text) or COUNTED_REWARD.search(text)):
         return None
+    if _PLANNED_SHOP.search(text) or len(set(_SHOP_TURN.findall(text))) > 1:
+        return None
     target = _TARGET.search(text)
     if target is None:
         return None
     try:
         operator = aliases.name_for_tool(target["target"].strip(), kind="operator")
+        # Unknown text may be returned verbatim, including a question about
+        # the rate itself. Only a resolved name belongs on the direct path.
+        if not aliases.exact(operator):
+            return None
         banned = ()
         if re.search(_BAN, text):
             banned = known_shop_bans(text)
