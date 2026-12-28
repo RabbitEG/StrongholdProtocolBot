@@ -86,7 +86,7 @@ def _study(market, anchor, budgets, economy, save_until, income, pursue, n, seed
         sim = Trials(market, size, rng)
         result = sim.run(schedules[path], economy, save_until, income, pursue, farm=active, observe=decision)
         return sim, dict(upgrades=list(path), farm=active, **_metrics(sim.finished, end, goal),
-                         promoted=result["promoted"], free_target=result["free_target"],
+                         mean_bonus_offers=result["mean_bonus_offers"], promoted=result["promoted"], free_target=result["free_target"],
                          ready=float(sim.ready.mean()), low_rolls=float(sim.low_rolls.mean()),
                          held_third=float(sim.held_third.mean()))
 

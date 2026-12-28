@@ -55,7 +55,7 @@ from .battle_shares import SHARE_QUERY, combined_requested, requested_bases, und
 from .answer_receipt import answer_incomplete, record_answer_event, record_answer_exchange, record_answer_failure, record_recovered_answer
 from .ban_codes import current_bans
 from .ban_pool import BAN_POOL_TOOL, describe_ban_pool, lookup_ban_pool
-from . import collection, layer_deadline, round_budget, round_hunt, round_rewards
+from . import collection, peer_tools, layer_deadline, round_budget, round_hunt, round_rewards
 from . import cash_items, coupon, gear_recovery, hammer_rewards, level_route, pair_promotion, refresh_income, sale_plan, smith_upgrades
 from . import beacon_gift, board_codes, board_contrast, board_transfer, coop_assault, facing_defense, gear_picks, hidden_swaps, joint_shops, lane_boards, lane_defense, lane_gear, lane_purchase, lane_summons, lane_waves, lineup_search, normal_defense, pair_lineups, reward_buys, reward_chain, roster_coverage, round_progress, shop_budget, shop_finish, shop_freeze
 from . import roster_identity
@@ -418,7 +418,7 @@ ROUND_TOOLS = {m.NAME: m for m in (normal_defense, lane_defense, round_progress,
 ENGINE_CALCULATORS = [m.TOOL for m in ROUND_TOOLS.values()]
 CALCULATOR_NAMES = {tool["name"] for tool in [*CALCULATORS, *ENGINE_CALCULATORS]}
 LOCAL_TOOLS = [*CALCULATORS, SCENARIO_SCAN_TOOL, ROUND15_REFERENCE_TOOL]
-CLI_TOOLS = [*LOCAL_TOOLS, *ENGINE_CALCULATORS, SHOP_TOOL, CATALOG_TOOL, BATTLE_TOOL, PYTHON_TOOL]
+CLI_TOOLS = [*peer_tools.TOOLS.values(), *LOCAL_TOOLS, *ENGINE_CALCULATORS, SHOP_TOOL, CATALOG_TOOL, BATTLE_TOOL, PYTHON_TOOL]
 LOOKUP_TOOLS = [SEARCH_TOOL, OPERATOR_TOOL, ROUND15_REFERENCE_TOOL, COVENANT_TOOL, EQUIPMENT_TOOL, BAN_POOL_TOOL]
 _PLAN_BUDGETS = {"lookup": (3, 4), "decision": (4, 7), "research": (6, 10), "mechanics": (6, 10), "numeric": (2, 2)}
 COMBAT_TOOL_NAMES = {tool["name"] for tool in COMBAT_TOOLS}
@@ -480,6 +480,10 @@ def run_local_tool(
     skill_preferences: dict[str, tuple[int, ...]] | None = None,
     player_skills: dict[str, tuple[int, ...]] | None = None,
 ) -> dict:
+    if name in peer_tools.TOOLS:
+        if store is not None and store.status().get("patch") != ENGINE_PATCH:
+            raise ValueError("外部计算器与本地规程版本不一致。")
+        return peer_tools.run(name, arguments)
     if name in {BATTLE_NAME, CATALOG_NAME} or name in ROUND_TOOLS:
         if battle_engine is None:
             raise ValueError("本机未配置卫戍协议战斗引擎")
@@ -2884,7 +2888,7 @@ class Assistant:
                                  '[{"when":"当前看什么","choices":[["条件甲","执行动作甲"],["条件乙","执行动作乙"]],"after":"两边接下来怎么做"}]。'
                                  '1至4个节点，when 最多26字，条件14字，动作38字，after 可省略最多42字。只写普通中文，结论保留关键选择。')
         if collecting:
-            instructions += ("\n从开局尽早拿齐干员，先核实全员留池。未给禁用可明确选代表局。用 plan_collection 首批传一个基准日程，开放问题默认 search=true，题设固定路线用 false。"
+            instructions += ("\n复奏策略的每一组 plan_collection 都填 strategy=复奏，已逐轮结算二重奏，勿二次加算。其他策略不能套用。从开局尽早拿齐干员，先核实全员留池。未给禁用可明确选代表局。用 plan_collection 首批传一个基准日程，开放问题默认 search=true，题设固定路线用 false。"
                              "尽快用 fastest，限期概率用 by_deadline。搜索会动首个和后续升本点，比较低本手刷对子和看牌再升，勿逐条重复调用。另对照"
                              "快升和留钱补战力再升，给可行的逐轮操作。比较第3、9、11轮补战力本人拿赏与未拿的净影响，"
                              "未知击倒率不平均，不保证第11轮有悬赏。按本数决定何时碰精，实付最后一张，免费三选一补缺后更新后续集齐率。"
@@ -2914,6 +2918,19 @@ class Assistant:
             available_tools = [*available_tools, *additions]
         if cn_book:
             available_tools = [operator_book.TOOL, *available_tools]
+        if core and not lookup_only:
+            if (shop_query or collecting or re.search(r"商店|锁店|升本|手牌|这排|碰精", analysis_question)) and peer_tools.available(peer_tools.SHOP):
+                available_tools.append(peer_tools.SHOP_TOOL)
+                instructions += ("\n给了当前手牌和来牌、余额、升本价，先调 project_shop_actions 从同一局面验证普通经济的可行操作。"
+                                 "再用概率或规划工具算后续，不编造商店内容。")
+            if (general_battle or battle_comparison or re.search(r"流形|黑蓑|DPS|伤害|输出", analysis_question, re.I)) and peer_tools.available(peer_tools.DPS):
+                from .terminal_dps import OPERATORS
+                available_tools.append(peer_tools.DPS_TOOL)
+                instructions += ("\n流形终端支持" + "、".join(OPERATORS) +
+                    "。上述干员的单体周期DPS、盟约附伤、装备比较，在输入能对齐时首批并列调 check_terminal_dps 核验代表点。"
+                    "明确指定流形时直接给其读数及口径。未指定技能遵循本群默认。不可强开不属于干员的盟约。"
+                    "真实阵容、逐帧、转职、生命阶段、概率、分支及六领袖任务以本地实算为主。独立预设不替代必算项。"
+                    "consistent_window 为假不作跨行排名。核对模组、时间轴、状态和击杀截断，存在分歧单列，禁止平均。")
         tool_names = {tool["name"] for tool in available_tools}
         use_methods = (core and self.allow_python and configured_battle and BATTLE_NAME in tool_names
                        and methods.compatible(version, self.battle_engine))
@@ -4411,7 +4428,7 @@ class Assistant:
                     elif call.name == SWALLOW_TOOL_NAME:
                         swallow_scans -= 1
                     calculating = not restoring and (
-                        call.name in CALCULATOR_NAMES or call.name in {static_hits.NAME, SHOP_NAME, BATTLE_NAME, SCAN_TOOL_NAME, PYTHON_NAME}
+                        call.name in peer_tools.TOOLS or call.name in CALCULATOR_NAMES or call.name in {static_hits.NAME, SHOP_NAME, BATTLE_NAME, SCAN_TOOL_NAME, PYTHON_NAME}
                     )
                     if not restoring:
                         phase = "calculating" if calculating else "retrieving"
@@ -4805,6 +4822,10 @@ class Assistant:
                         if accepted:
                             completed.setdefault(BATTLE_NAME, set()).add(result["model"])
                         LOGGER.info("Battle experiment accepted=%s simulations=%s", accepted, result.get("simulations", 0))
+                    elif call.name in peer_tools.TOOLS:
+                        # Independent estimates can inform prose, never certify a full simulation.
+                        if not result.get("error"):
+                            record_components(call.name, report_result)
                     elif call.name in CALCULATOR_NAMES or call.name in {static_hits.NAME, SHOP_NAME, SCAN_TOOL_NAME, PYTHON_NAME}:
                         if not result.get("error"):
                             if extra_trial:
@@ -5292,6 +5313,23 @@ class Assistant:
                     obj[field] = [aliases.name_for_tool(entry, kind=kind) if isinstance(entry, str) else entry
                                   for entry in obj[field]]
 
+            if name in peer_tools.TOOLS:
+                if not core:
+                    raise ValueError("独立工具仅供卫戍协议使用。")
+                if name == peer_tools.SHOP:
+                    for field in ("hand", "shop"):
+                        resolve_list(arguments, field, "operator")
+                elif isinstance(arguments.get("cases"),list):
+                    for case in arguments["cases"]:
+                        if not isinstance(case,dict):
+                            raise ValueError("请传入每一组独立预设。")
+                        resolve_field(case, "operator", "operator")
+                        chosen = (player_skills or {}).get(case.get("operator"))
+                        if chosen and case.get("skill") not in chosen:
+                            raise ValueError("技能与玩家指定不符，请按指定技能核验。")
+                        for bond in case.get("bonds",[]):
+                            if isinstance(bond,dict):
+                                resolve_field(bond, "name", "alliance")
             if name == cash_items.NAME and isinstance(arguments.get("items"), list):
                 arguments["items"] = [gear_picks.resolve_alias(v, aliases) if isinstance(v, str) else v
                                       for v in arguments["items"]]

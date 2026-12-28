@@ -2770,11 +2770,35 @@ def _round_bills(s):
     return actions
 
 
+def _peer_shop(result):
+    rows = []
+    for r in result["rows"]:
+        status = "触发晋升奖励" if r["reward"] else "下一排未知" if r["action"] == "刷新" else "、".join(r["hand"]) or "空"
+        rows.append([r["action"], _number(r["funds"]), str(r["level"]), status])
+    title = f"第{result['round_no']}轮 · {result['funds']}块 · 同局操作"
+    return [_table("rust-shop-" + _digest(result), title, ["操作","余额","本数","手牌或结果"], rows,
+                   result["source"] + "。" + result["scope"])]
+
+
+def _peer_dps(result):
+    rows = []
+    for r in result["rows"]:
+        c = r["case"]
+        name = c["operator"] + " S" + str(c["skill"]) + (" 精锐" if c.get("elite",True) else " 普通")
+        conditions = [f"{b['members']}{b['name']}{b['layers']}层" for b in c.get("bonds",[])]
+        conditions.extend(c.get("items",[]))
+        scene = "、".join([f"{c['boss']} · {c['seconds']}秒 · {c.get('players',1)}人 · 潜{c.get('potential',6)}",*conditions])
+        rows.append([name, scene, r["metric"], _number(r["dps"],2)])
+    return [_table("terminal-" + _digest(result), result["source"] + " · 独立验算",
+                   ["干员","预设","指标","DPS"],rows,result["scope"])]
+
+
 def _collection(result):
     schedule = result["schedule"]
     levels = "、".join(str(s["round_no"]) for s in schedule if s["level"] != s["opening"])
     fighters = "、".join(f"第{s['round_no']}轮{s['fighters']}块" for s in schedule if s["fighters"])
-    title = result["economy"] + (" · 第" + levels + "轮升本" if levels else " · 不升本")
+    strategy = "复奏" if result.get("strategy") == "复奏" else result["economy"]
+    title = strategy + (" · 第" + levels + "轮升本" if levels else " · 不升本")
     cases = result["cases"]
     rows = []
     for i, s in enumerate(schedule):
@@ -2786,6 +2810,8 @@ def _collection(result):
     note = ("、".join(result["targets"]) + f"各一张。过渡预算为{fighters or '零'}。"
             + (f"条件到账为{income}，不保证击倒。" if income else "")
             + f"每组{result['trials']}局。顺碰会另买最后一张，不追也可自然晋升。")
+    if result.get("strategy") == "复奏":
+        note += "复奏每轮首晋多一次三选一。各列局均额外奖励次数依次为" + "、".join(f"{c['mean_bonus_offers']:.2f}" for c in cases) + "。"
     if result.get("conditional_only"):
         note += "无赏金时此日程不可行。"
     tables = [_table("collection-" + _digest(result), title + " · 累计集齐率", ["轮次", *heads], rows, note)]
@@ -2813,11 +2839,11 @@ def _collection(result):
                 summary += (f"{seen}的{branch['n']}局里，早升和晚升的平均轮数分别为"
                             f"{early['mean_turn']:.2f}和{late['mean_turn']:.2f}。")
         tables.append(_table("collection-search-" + _digest([result["targets"], schedule, group]),
-                             f"升本对照 · {result['economy']} · {cash}",
+                             f"升本对照 · {strategy} · {cash}",
                              ["升本轮", "对子", "免费补人", "均轮", f"{limit}轮齐"], rows, summary))
     if policy := result.get("search", {}).get("policy"):
         tables.append(_component("collection-policy-" + _digest(result), "decision_tree",
-                                 policy["title"] + " · " + result["economy"] + "经济", nodes=policy["nodes"], spotlight=True))
+                                 policy["title"] + " · " + strategy, nodes=policy["nodes"], spotlight=True))
     return tables
 
 
@@ -3332,6 +3358,8 @@ _BUILDERS = {
     "lookup_round_rewards": _round_rewards,
     "plan_round_budget": _round_budget,
     "plan_collection": _collection,
+    "project_shop_actions": _peer_shop,
+    "check_terminal_dps": _peer_dps,
     "plan_round_hunt": _round_hunt,
     "plan_level_route": _level_route,
     "plan_cash_items": _cash_items,

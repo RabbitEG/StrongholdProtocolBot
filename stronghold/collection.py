@@ -23,6 +23,7 @@ TOOL = {
             "targets": dict(NAMES, minItems=1, maxItems=8, description="各拿到至少一张，含免费领取。"),
             "upgrades": {"type": "array", "items": TURN, "maxItems": 5, "uniqueItems": True,
                          "description": "依次升二至最高本的轮次。每轮最多升一次。"},
+            "strategy": {"type":"string","enum":["普通","复奏","二重奏"],"description":"复奏策略每轮首次晋升额外一次奖励，不能和利滚利同选。"},
             "economy": {"type": "string", "enum": ["普通", "利滚利"], "description": "默认普通。"},
             "deadline": dict(TURN, description="默认14。"),
             "save_until": {"type": "integer", "minimum": 0, "maximum": 14,
@@ -46,17 +47,22 @@ def relevant(text):
 
 def search_arguments(raw, question, previous):
     """Expand once per task, keeping fixed-route calculations reproducible."""
-    if any(name == NAME and data.get("search") for name, data in previous):
-        return raw
-    if re.search(r"(?:固定|只算|严格按|不要改|不改|不比较).{0,16}(?:升本|路线|节奏|日程)", question):
-        return raw
+    fixed = re.search(r"(?:固定|只算|严格按|不要改|不改|不比较).{0,16}(?:升本|路线|节奏|日程)", question)
+    searched = any(name == NAME and data.get("search") for name, data in previous)
     try:
         args = json.loads(raw)
     except (ValueError, TypeError):
         return raw
-    if not isinstance(args, dict) or not args.get("upgrades"):
+    if not isinstance(args, dict) or not isinstance(args.get("upgrades"), list):
         return raw
-    args.setdefault("search", True)
+    # A named strategy applies to every batch, including fixed-route checks.
+    if (re.search(r"二重奏|复奏(?:策略|开局|局)|(?:用|玩|选|带)复奏", question)
+            and not re.search(r"不用|不玩|不带|不选|排除|对比|比较|利滚利|换成|不考虑", question)):
+        args["strategy"] = "复奏"
+    if args["upgrades"] and not fixed and not searched:
+        args.setdefault("search", True)
+    elif "strategy" not in args:
+        return raw
     return json.dumps(args, ensure_ascii=False)
 
 
@@ -97,7 +103,8 @@ def _schedule(upgrades, fighters, economy, deadline, credits=None):
 
 
 class Market:
-    def __init__(self, pool, targets):
+    def __init__(self, pool, targets, duet=False):
+        self.duet = duet
         rows = sorted((r for r in pool.rows if not pool.blocked(r)), key=lambda r: r["tier"])
         names = [r["name"] for r in rows]
         if set(targets) - set(names):
@@ -134,6 +141,8 @@ class Trials:
         self.missing = np.full(n, len(market.ids))
         self.promotions = np.zeros(n, dtype=int)
         self.gifts = np.zeros(n, dtype=int)
+        self.duet_used = np.zeros(n, dtype=bool)
+        self.bonus = np.zeros(n, dtype=int)
         self.extra = np.zeros(n, dtype=int)
         self.low_rolls = np.zeros(n, dtype=int)
         self.held_third = np.zeros(n, dtype=bool)
@@ -181,6 +190,7 @@ class Trials:
         self.row[ids, columns] = 0
         self.cash[ids] -= m.price[cards]
         free = False
+        pending = None
         while len(ids):
             hit = m.wanted[cards] & (self.held[ids, cards] == 0)
             self.missing[ids] -= hit
@@ -188,11 +198,27 @@ class Trials:
                 self.gifts[ids] += hit
             self.held[ids, cards] += 1
             merge = self.held[ids, cards] == m.need[cards]
-            ids = ids[merge]
+            promoted = ids[merge]
+            self.held[promoted, cards[merge]] = 3
+            self.promotions[promoted] += 1
+            # Draw each reward only after the preceding choice has updated
+            # inventory. A chain can add normal offers but never a second bonus.
+            if m.duet and len(promoted):
+                first = promoted[~self.duet_used[promoted]]
+                if len(first):
+                    self.duet_used[first] = True
+                    self.bonus[first] += 1
+                    if pending is None:
+                        pending = np.zeros(self.n, dtype=int)
+                    pending[first] += 1
+            if pending is None:
+                ids = promoted
+            else:
+                pending[promoted] += 1
+                ids = np.flatnonzero(pending)
+                pending[ids] -= 1
             if not len(ids):
                 break
-            self.held[ids, cards[merge]] = 3
-            self.promotions[ids] += 1
             cards = self.gift(ids, level)
             ids, cards = ids[cards > 0], cards[cards > 0]
             free = True
@@ -246,6 +272,7 @@ class Trials:
         complete, spend, gifts = [], {}, {}
         for s in schedule:
             check_cancelled()
+            self.duet_used.fill(False)
             r, old, lv = s["round_no"], s["opening"], s["level"]
             keep = s["reserve"]
             ids = np.flatnonzero(self.missing)
@@ -309,14 +336,16 @@ class Trials:
             else:
                 self.cash.fill(0)
         self.finished[self.finished == 0] = len(schedule) + 1
-        return dict(pursue=pursue, credits=credits, complete=complete, mean_fighter_cost=spend,
+        return dict(pursue=pursue, credits=credits, complete=complete, mean_bonus_offers=float(self.bonus.mean()), mean_fighter_cost=spend,
                     promoted=float(np.mean(self.promotions > 0)), free_target=float(np.mean(self.gifts > 0)),
                     gift_cumulative_counts=gifts, mean_pair_spend=float(self.extra.mean()))
 
 
 def plan_collection(store=None, *, targets, upgrades, ban_code=None, banned_covenants=None, deadline=14,
                     economy="普通", save_until=9, fighters=None, bounties=None, pursue=True, trials=10000, seed=42,
-                    search=False, goal="fastest"):
+                    search=False, goal="fastest", strategy="普通"):
+    if strategy not in ("普通", "复奏", "二重奏") or strategy != "普通" and economy != "普通":
+        raise ValueError("集齐模拟的策略参数仅支持普通或复奏，复奏不能叠加利滚利。")
     if type(search) is not bool or goal not in ("fastest", "by_deadline"):
         raise ValueError("请核对路线搜索开关与集齐目标。")
     _integer(deadline, 1, 14, "截止轮")
@@ -336,7 +365,7 @@ def plan_collection(store=None, *, targets, upgrades, ban_code=None, banned_cove
     names = pool.names(targets)
     if not 1 <= len(names) <= 8:
         raise ValueError("请指定一至八名不同的目标。")
-    market = Market(pool, names)
+    market = Market(pool, names, duet=strategy != "普通")
     example = bounties is None
     if example:
         bounties = [dict(round_no=r, coin=c, outcomes=["自己"] * (2 if r == 3 else 1))
@@ -356,7 +385,7 @@ def plan_collection(store=None, *, targets, upgrades, ban_code=None, banned_cove
     cases = [Trials(market, trials, seed).run(schedule, economy, save_until, income, chase)
              for income in scenarios if not conditional or income
              for chase in ([False, True] if pursue else [False])]
-    result = dict(conditional_only=conditional, version=pool.data["version"], ban_code=pool.code, targets=list(names), economy=economy,
+    result = dict(strategy="复奏" if market.duet else "普通", conditional_only=conditional, version=pool.data["version"], ban_code=pool.code, targets=list(names), economy=economy,
                 save_until=save_until, seed=seed, trials=trials, schedule=schedule, settlements=events,
                 illustrative=example, cases=cases,
                 assumptions="模拟各目标至少一张。首轮升本价5，先留必需升级费，不预支赏金。complete从第1轮起为累计集齐率。按旧本自然排买过渡，"
@@ -364,6 +393,8 @@ def plan_collection(store=None, *, targets, upgrades, ban_code=None, banned_cove
                 "普通晋升按当时本数加一封顶六阶，按库存不重名三选一，优先免费补缺，能连合。"
                 "利滚利保息只限制手刷，不限制买牌。悬赏只作给定击倒条件，未核实战力。"
                 "社区库存模型，假定手牌与部署位足够，不计队友占池、卖牌、其他特质和额外刷新。")
+    if market.duet:
+        result["assumptions"] += "复奏每轮首次晋升额外一次三选一，连锁不重复触发。mean_bonus_offers 为局均额外奖励次数。"
     if search:
         from .collection_search import compare
         result["search"] = compare(market, upgrades, budgets, economy, save_until, scenarios,
