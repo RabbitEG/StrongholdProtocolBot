@@ -6,17 +6,20 @@ import re
 from .runtime_config import CONFIG_OPTIONS, MODEL_PRESETS, ConfigError, _setting_change, preset_model
 from .usage import model_display_name
 
+_ASTRA_HIGH = dict(model="gpt-6.3-astra", reasoning="high", tier="default")
+
 PROFILES = {
     "sol": ("Sol 模式", dict(provider="openai", model="gpt-6.2-sol", reasoning="high", tier="default")),
     "deepseek": ("全 DeepSeek", dict(provider="deepseek", model="deepseek-flash", reasoning="high", thinking="on")),
-    "astra": ("Astra 模式", dict(provider="openai", model="gpt-6.3-astra", reasoning="high", tier="default")),
+    "astra": ("Astra 模式", dict(provider="openai", **_ASTRA_HIGH)),
+    "personal": ("个人模型", dict(provider="personal", **_ASTRA_HIGH)),
 }
 _PROVIDER_ALIASES = {"ds": "deepseek", "dpsk": "deepseek", "gpt": "openai"}
 _PROFILE_ALIASES = {
     # Keep old settings and resumable task overrides readable.
     "luxury": "astra", "奢侈": "astra", "奢侈模式": "astra", "最奢侈": "astra",
     "高配": "astra", "高配模式": "astra",
-    "personal": "sol", "openai": "sol", "全openai": "sol", "gpt": "sol", "standard": "sol", "常规": "sol",
+    "openai": "sol", "全openai": "sol", "gpt": "sol", "standard": "sol", "常规": "sol",
     "ds": "deepseek", "dpsk": "deepseek", "deepseek全家桶": "deepseek",
 }
 _SWITCHES = {"citations", "thinking", "jev_skill_intent"}
@@ -67,7 +70,7 @@ def resolve_settings(options: dict, current: str, *, ask: bool = False) -> dict[
         if profile not in PROFILES:
             raise ConfigError("预设可选 " + "、".join(PROFILES) + "。")
         choices.update(PROFILES[profile][1], jev="model", jev_skill_intent="off")
-        if preset == "personal" or (
+        if (
             choices["provider"] == "openai" and requested == "personal"
             and preset not in ("openai", "全openai", "gpt")
         ):
@@ -142,7 +145,7 @@ def config_prompt() -> str:
         "也可不用预设，直接指定 provider、model、reasoning。以下是允许的字段与取值，开关用字符串 on 或 off。",
         *(f"{key}（{spec.title}） " + ("，".join(f"{vendor} 用 {' / '.join(models)}" for vendor, models in MODEL_PRESETS.items())
           if key == "model" else spec.value_hint) for key, spec in CONFIG_OPTIONS.items()),
-        "tier 适用于 OpenAI 和 personal，Sol 和 Astra 预设均使用 default。thinking 仅适用于 DeepSeek，off 时不使用推理档位。workers、image_limit 用整数。",
+        "tier 适用于 OpenAI 和 personal，sol、astra 和 personal 预设均使用 default。thinking 仅适用于 DeepSeek，off 时不使用推理档位。workers、image_limit 用整数。",
         "mode 的 local 为本地资料，online 使用部署允许的联网检索。jev 的 model 由主模型分流，local 为本地分流，shadow 为 Jev 对照，jev 为优先 Jev。默认优先 model。",
         '例子 {"preset":"deepseek","citations":"on","image_limit":2}',
     ]

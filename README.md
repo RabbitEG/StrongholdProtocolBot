@@ -203,7 +203,9 @@ python -m stronghold personal logout
 
 `personal ask` 和 `personal probe` 使用常规问答和检测流程，可用 `--model`、`--effort`、`--tier` 临时覆盖。服务器设 `MODEL_PROVIDER=personal` 后，普通 `ask`、`probe`、`route` 和群服务都能使用这份授权。模型、推理和服务档位缺省沿用 OpenAI 的配置，也可单独设置 `PERSONAL_MODEL`、`PERSONAL_REASONING_EFFORT` 和 `PERSONAL_SERVICE_TIER`。`PERSONAL_PROFILE` 指定服务器使用的登录配置，默认 `default`。联网由已有资料模式控制。
 
-群内用 `/config model` 选择个人模型，或用 `/ask -provider personal -model sol -reason high 问题` 只切换本题。使用个人模型时，选择 Sol、Astra 或同系列型号会保留当前授权。可用 `-provider openai` 明确选择 API。Python 调用可用 `async with open_personal(PersonalSession(), model) as provider` 获取与现有 `ModelProvider` 兼容的实例，两个名称均可从 `stronghold.personal` 导入。
+完成授权后，用 `/config preset personal` 预览并回复「保存」，即可使用 GPT-6.3 Astra High 标准档。只改本题可用 `/ask -preset personal 你的问题`。
+
+也可以用 `/config model` 选择个人模型，或用 `/ask -provider personal -model sol -reason high 问题` 只切换本题。使用个人模型时，选择 Sol、Astra 或同系列型号会保留当前授权。可用 `-provider openai` 明确选择 API。Python 调用可用 `async with open_personal(PersonalSession(), model) as provider` 获取与现有 `ModelProvider` 兼容的实例，两个名称均可从 `stronghold.personal` 导入。
 
 ## 小号接入步骤
 
@@ -405,15 +407,16 @@ QQ_GROUP_G_PRESET=deepseek
 
 #### 预设和 JSON
 
-发 `/config preset` 选择预设，或直接用下表中的指令预览。回复「保存」后从下一次请求生效。只改一道题可用 `/ask -preset ds 你的问题`，也可用 `sol`、`deepseek` 或 `astra`。`/config` 显示当前模型档位，单独修改参数后若不匹配任何一档则显示「自定义」。
+发 `/config preset` 选择预设，或直接用下表中的指令预览。回复「保存」后从下一次请求生效。只改一道题可用 `/ask -preset ds 你的问题`，也可用 `sol`、`deepseek`、`astra` 或 `personal`。`/config` 显示当前模型档位，单独修改参数后若不匹配任何一档则显示「自定义」。
 
 | 档位 | 预览指令 | 预设名 | 主模型 | 推理 | 服务档 |
 |---|---|---|---|---|---|
 | Sol | `/config sol` | `sol` | GPT-6.2 Sol | High | 标准 |
 | 全 DeepSeek | `/config ds` | `deepseek` | DeepSeek Flash | High，开启思考 | 不适用 |
 | Astra | `/config astra` | `astra` | GPT-6.3 Astra | High | 标准 |
+| 个人模型 | `/config personal` | `personal` | GPT-6.3 Astra | High | 标准 |
 
-选择预设后，分流与答题使用同一模型，关闭 Jev 技能识别。资料模式、仿真进程数、引用、图片上限和群指令方案保持原值。三种预设都支持临时覆盖，例如 `/ask -preset sol -reason max 你的问题`。其他模型仍可通过 `-model` 单独指定。
+选择预设后，分流与答题使用同一模型，关闭 Jev 技能识别。资料模式、仿真进程数、引用、图片上限和群指令方案保持原值。所有预设都支持临时覆盖，例如 `/ask -preset sol -reason max 你的问题`。其他模型仍可通过 `-model` 单独指定。
 
 
 1. 发 `/config export` 备份当前生效的菜单设置。导出内容不包含凭据。

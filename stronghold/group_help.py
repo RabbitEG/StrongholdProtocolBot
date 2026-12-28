@@ -132,7 +132,7 @@ def _topic_commands(scheme: CommandScheme, topic: str, title: str) -> list[dict]
                 {"command": "-局\n-ban 本局", "description": "先发 " + scheme.render("/ban use MATK") +
                  "，或引用单局结果发 " + scheme.render("/ban use") + "。加 -局 可反复用这组禁用。"},
                 {"command": "-ban 莱淬\n-ban MATK\n-ban 101980", "description": "用 " + scheme.render("/ban") + " 获取两字代号、四字母短码或编号，三种写法都可指定本局禁用。"},
-                {"command": "-preset ds", "description": "可选 sol、deepseek（ds）、astra（GPT-6.3 Astra High）。只改本题，单项参数优先。"},
+                {"command": "-preset ds", "description": "可选 sol、deepseek（ds）、astra、personal。后两项均为 GPT-6.3 Astra High。只改本题，单项参数优先。"},
                 {"command": "-model sol", "description": "sol、terra、luna、astra、flash、pro 或完整 ID，自动选择供应商。"},
                 {"command": "-provider deepseek", "description": "可选 openai、personal 或 deepseek。"},
                 {"command": "-reason high", "description": CONFIG_OPTIONS["reasoning"].value_hint},
@@ -194,7 +194,7 @@ def _config_guide(scheme: CommandScheme) -> list[dict]:
             {"command": scheme.render(f"/config preset {key}"), "description": profile_label(key)}
             for key in PROFILES
         ] + [{"command": scheme.render("/config sol"),
-              "description": f"也可用 {scheme.render('/config ds')} 或 {scheme.render('/config astra')}。预览后回复「保存」。预设使用主模型分流，关闭 Jev 技能识别。"},
+              "description": f"也可用 {scheme.render('/config ds')}、{scheme.render('/config astra')} 或 {scheme.render('/config personal')}。预览后回复「保存」。预设使用主模型分流，关闭 Jev 技能识别。"},
              {"command": scheme.render("/ask -preset astra 问题"),
               "description": f"本题用 Astra High，费用高于 Sol。详见 {scheme.render('/help -ask')}。"}]},
         {"kind": "options", "title": "整套导入与导出", "icon": "admin", "rows": [

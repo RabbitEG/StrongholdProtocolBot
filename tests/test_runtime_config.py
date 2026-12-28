@@ -160,7 +160,8 @@ class RuntimeConfigTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(status["jev"], "model")
             self.assertEqual(status["model"], PROFILES[key][1]["model"])
             self.assertIs(app.assistant.router._model_primary.client, app.assistant.provider.client)
-            if status["provider"] == "openai":
+            self.assertEqual(status["provider"], PROFILES[key][1]["provider"])
+            if status["provider"] in ("openai", "personal"):
                 main = app.assistant.provider
                 route = app.assistant.router._model_primary
                 self.assertEqual((route.model, route.reasoning_effort, route.service_tier),

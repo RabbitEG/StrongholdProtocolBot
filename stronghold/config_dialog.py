@@ -131,7 +131,7 @@ class ConfigDialog:
         if step == "menu":
             lines = ["当前配置", f"模型档位　{model_profile(self.original)}"]
             if editable:
-                lines.append(f"切换档位　{scheme.render('/config preset')}（Sol、DeepSeek、Astra）")
+                lines.append(f"切换档位　{scheme.render('/config preset')}（Sol、DeepSeek、Astra、个人模型）")
             for number, key in enumerate(options, 1):
                 if key in EXTRA_ACTIONS:
                     if editable:
@@ -230,7 +230,7 @@ class ConfigDialog:
         if value is None:
             raise ConfigError("请从当前选项里选一个。")
         if self.step == "preset":
-            self.batch = resolve_settings({"preset": text if text in ("personal", "openai", "全openai", "gpt") else value}, self.provider)
+            self.batch = resolve_settings({"preset": text if text in ("openai", "全openai", "gpt") else value}, self.provider)
         if self.step in {"workers", "image_limit"}:
             option = CONFIG_OPTIONS[self.step]
             value = option.parse(value, self.provider)

@@ -1,5 +1,9 @@
 # 卫戍协议 Bot 更新记录
 
+## v3.63.0 · 2026-12-28
+
+新增 personal 预设，主模型使用 GPT-6.3 Astra High。可通过 /config preset personal 预览并保存，也可用 /ask -preset personal 只切换本题。
+
 ## v3.62.0 · 2026-12-28
 
 个人模型现在可在群内和单题中选择，沿用 OpenAI 的模型、推理档位、资料检索和计算设置。

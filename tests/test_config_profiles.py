@@ -36,6 +36,7 @@ class ProfileTest(unittest.TestCase):
                 self.assertIn("astra", page)
                 if topic != "ask":
                     self.assertIn(scheme.render("/config astra"), page)
+                    self.assertIn(scheme.render("/config personal"), page)
 
     def test_json_is_order_independent_and_never_accepts_secrets(self):
         raw = '{"thinking":false,"workers":4,"citations":true,"provider":"deepseek","model":"flash"}'
@@ -52,7 +53,7 @@ class ProfileTest(unittest.TestCase):
             self.assertNotIn("private", str(error.exception))
 
     def test_model_profiles_and_legacy_json(self):
-        self.assertEqual(tuple(PROFILES), ("sol", "deepseek", "astra"))
+        self.assertEqual(tuple(PROFILES), ("sol", "deepseek", "astra", "personal"))
         for label in ("astra", "Astra 模式", "luxury", "奢侈", "奢侈模式", "高配"):
             astra = resolve_settings({"preset": label}, "deepseek", ask=True)
             self.assertEqual(astra, dict(provider="openai", model="gpt-6.3-astra", reasoning="high",
@@ -75,6 +76,23 @@ class ProfileTest(unittest.TestCase):
             self.assertEqual(model_profile(ds), "全 DeepSeek")
         self.assertEqual(resolve_settings({"model":"luna"}, "deepseek")["model"], "gpt-6-luna")
         self.assertEqual(model_profile(dict(result, tier="fast")), "自定义")
+
+    def test_personal_preset_uses_astra_high_from_every_provider(self):
+        expected = dict(resolve_settings({"preset": "astra"}, "openai"), provider="personal")
+        for current in ("openai", "deepseek", "personal"):
+            with self.subTest(current=current):
+                for name in ("personal", "个人模型"):
+                    result = resolve_settings({"preset": name}, current)
+                    self.assertEqual(result, expected)
+                    self.assertEqual(model_profile(result), "个人模型")
+                    self.assertEqual(parse_config_json(export_settings(result), current), expected)
+                for scheme in COMMAND_SCHEMES.values():
+                    text = scheme.render("/ask -preset personal 问题").removeprefix("@Bot ")
+                    command = parse_group_command(text, scheme)
+                    self.assertEqual(resolve_settings(dict(command.ask_options), current, ask=True), expected)
+                overrides = dict(preset="personal", reasoning="max", tier="fast", model="sol")
+                self.assertEqual(resolve_settings(overrides, current, ask=True),
+                                 dict(expected, reasoning="max", tier="fast", model="gpt-6.2-sol"))
 
     def test_explicit_override_after_preset_and_ask_allowlist(self):
         sol = resolve_settings({"preset":"sol","reasoning":"max"}, "openai", ask=True)
