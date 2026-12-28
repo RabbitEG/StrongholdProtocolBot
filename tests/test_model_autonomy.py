@@ -56,7 +56,7 @@ class ModelAutonomy(unittest.IsolatedAsyncioTestCase):
     async def test_failure_gets_direct_model_answer(self):
         answer = "设每次独立命中率为 p，五次至少命中一次的概率是 1−(1−p)⁵。"
         await self.run_question("给个五次里至少成功一次的通式", response(paths=["draw"]),
-                                reply("资料不足"), call("choose_paths", paths=["direct"]), reply(answer))
+                                call("choose_paths", paths=["direct"]), reply(answer))
         self.assertIn("1−(1−p)⁵", self.result)
         self.assertFalse(self.provider.requests[-1]["tools"])
         self.assertEqual(len(self.classifier.requests), 1)
@@ -101,12 +101,12 @@ class ModelAutonomy(unittest.IsolatedAsyncioTestCase):
             await self.run_question("独立事件至少命中一次怎样计算", response(), reply("考虑所有事件均未命中的概率。"))
         self.assertIn("均未命中", self.result)
         self.assertFalse(self.provider.requests[0]["tools"])
-        self.assertTrue(self.receipt.failure)
+        self.assertIsNone(self.receipt.failure)
 
     async def test_clean_recovery_with_successful_flat_result(self):
         await self.run_question("独立事件至少命中一次的概率",response(paths=["draw","calculation"]),
                                 call("calculate_python", code="result={'p':1-(1-.5)**2}"),
-                                reply("未完成"),call("choose_paths",paths=["direct"]),reply("每次一半时，结果为75%。"))
+                                call("choose_paths",paths=["direct"]),reply("每次一半时，结果为75%。"))
         final = self.provider.requests[-1]
         self.assertFalse(final["tools"])
         self.assertNotIn("choose_paths", str(final))
@@ -159,16 +159,16 @@ result={'cases':[dict(conditions={'预算':n},value=100*sum(w*(1-(1-p)**(n+1)) f
         claim = "已用真实引擎完成六领袖仿真，甲输出为100万。"
         await self.run_question("实际跑一下六领袖", response(paths=["direct"], objectives=["battle_damage"],
                                all_leaders=True), reply(claim), reply("部分完成，缺少战斗实测。"))
-        self.assertIn("没有成功的战斗引擎记录", self.provider.requests[-1]["instructions"])
-        self.assertNotIn("100万", self.result)
-        self.assertTrue(self.receipt.failure)
+        self.assertEqual(self.result,claim)
+        self.assertFalse(any(e.get("tool")=="run_battle_experiment" for e in self.trace))
+        self.assertIsNone(self.receipt.failure)
         self.assertNotIn("verified_answer", {e["stage"] for e in self.trace})
 
     async def test_a_lookup_does_not_prove_an_output_objective(self):
         await self.run_question("比较两人的输出",response(paths=["lookup"], objectives=["battle_damage"], compare=True),
                                 call("search_reference",query="技能"),call("choose_paths",paths=["battle"]),
                                 reply("甲的实际伤害是乙的两倍。"), reply("部分完成，缺少各自的有效时间。"))
-        self.assertTrue(self.receipt.failure)
+        self.assertIsNone(self.receipt.failure)
         self.assertNotIn("verified_answer", {e["stage"] for e in self.trace})
 
     async def test_deepseek_legacy_key_is_a_hint_and_fallback_usage_is_counted(self):

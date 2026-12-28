@@ -47,9 +47,7 @@ class SupportCoverageTests(unittest.IsolatedAsyncioTestCase):
                         for support, skill in [("浊心斯卡蒂", 3), ("魔王", 2)]]}
                     return ModelTurn("", [ToolCall(BATTLE_NAME, json.dumps(args), "baseline")], [])
                 if self.turn == 2:
-                    return ModelTurn("只给出基准下的推荐。", [], [])
-                if self.turn == 3:
-                    assert "compare_skill_timing" in names and "L1 已完成" in instructions
+                    assert "compare_skill_timing" in names
                     return ModelTurn("", [ToolCall("compare_skill_timing", json.dumps({"ammo_duration_s": w}), str(w))
                                           for w in (25, 40)], [])
                 for msg in history:
@@ -89,7 +87,7 @@ class SupportCoverageTests(unittest.IsolatedAsyncioTestCase):
         with capture_answer_receipt() as receipt:
             await app.answer("阿戈尔领袖战，鱼头选红蒂吃克莱门莎，比起克莱门莎吃红蒂好在哪", "test", "tester")
         self.assertTrue(next(e for e in receipt.trace if e["stage"] == "plan")["review_conditions"])
-        self.assertTrue(any(e["stage"] == "partial_answer" for e in receipt.trace))
+        self.assertFalse(any(e["stage"] == "partial_answer" for e in receipt.trace))
 
         def unit(name, skill, r, c):
             return dict(name=name, skill=skill, row=r, col=c, dir="RIGHT")

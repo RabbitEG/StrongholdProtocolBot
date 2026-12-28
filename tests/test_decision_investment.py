@@ -20,7 +20,7 @@ class ChoiceTests(unittest.IsolatedAsyncioTestCase):
                   '多件狙击镜集中还是分散？'):
             self.assertTrue(open_build_choice(q), q)
 
-    async def test_no_decision_passes_on_a_lookup_or_proxy_only(self):
+    async def test_model_owns_decision_even_without_measurements(self):
         for work, question in ((Work.LOOKUP, '克莱门莎是追精锐还是40灵巧？'),
                                (Work.CONVERSION, '叙转谢还是转维？')):
             class Router:
@@ -40,9 +40,9 @@ class ChoiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(plan['required_cases'], 2)
             self.assertIn(BATTLE_NAME, {t['name'] for t in model.requests[0]['tools']})
             self.assertNotIn('verified_answer', [e['stage'] for e in receipt.trace])
-            self.assertIn('evidence_advisory', [e['stage'] for e in receipt.trace])
-            self.assertTrue(receipt.failure)
-            self.assertNotIn('建议随便选一个', answer)
+            self.assertNotIn('evidence_advisory', [e['stage'] for e in receipt.trace])
+            self.assertIsNone(receipt.failure)
+            self.assertEqual(answer,'建议随便选一个。')
 
     def test_opening_defaults_respect_scope(self):
         for q in ('克莱门莎追精锐还是40灵巧', '克莱门莎400阿戈尔吃满40层灵巧，和精锐比较',

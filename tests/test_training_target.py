@@ -82,12 +82,12 @@ class TrainingDelivery(unittest.IsolatedAsyncioTestCase):
             text = await bot.answer(q, "group", "user")
         return text,receipt.trace,engine.requests
 
-    async def test_drift_repaired_before_execution_and_unsupported_sample_claim_revised(self):
+    async def test_drift_repaired_before_execution_without_posthoc_rewrite(self):
         q = "逻各斯 S1 和 S3 打固定靶 100 战斗秒，累计伤害各多少，差距多少？"
-        text,trace,args = await self.answer(q, [request(defense=0,resist=0)], "单场无随机波动。", "仅种子42单场，不能推断随机波动。")
+        text,trace,args = await self.answer(q, [request(defense=0,resist=0)], "仅种子42单场，不能推断随机波动。")
         self.assertEqual(len(args),1)
         self.assertEqual(args[0]["target"],dict(kind='fixed',defense=800,resistance=30))
-        self.assertIn("damage_conflict",[e["stage"] for e in trace])
+        self.assertNotIn("damage_conflict",[e["stage"] for e in trace])
         self.assertIn("verified_answer",[e["stage"] for e in trace])
         self.assertNotIn("单场无随机波动",text)
 
@@ -101,7 +101,7 @@ class TrainingDelivery(unittest.IsolatedAsyncioTestCase):
         self.assertIn("固定靶｜累计伤害与窗口 DPS",text)
         text,trace,_ = await self.answer(q,args[:-1])
         self.assertNotIn("verified_answer",[e["stage"] for e in trace])
-        self.assertIn("3/4",text)
+        self.assertNotIn("partial_answer",[e["stage"] for e in trace])
         text,trace,_ = await self.answer(q.replace("逻各斯S1","逻各斯两种配装"),args)
         self.assertNotIn("verified_answer",[e["stage"] for e in trace])
         self.assertIn("可比较的不同方案",str(trace))

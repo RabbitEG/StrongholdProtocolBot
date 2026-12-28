@@ -353,7 +353,6 @@ class SegmentedShopReplay(unittest.IsolatedAsyncioTestCase):
         provider = TracingProvider(
             [
                 call(taken_copies=5),
-                ModelTurn("把目标库存减5张计算。", [], []),
                 call(other_same_tier_taken=5),
                 good,
             ]
@@ -368,8 +367,7 @@ class SegmentedShopReplay(unittest.IsolatedAsyncioTestCase):
         with capture_answer_receipt() as receipt:
             reply = await assistant.answer(question, "group", "member")
         self.assertIn("verified_answer", [e["stage"] for e in receipt.trace], (reply, receipt.trace))
-        self.assertEqual(len(provider.requests), 4)
-        self.assertIn("同阶非目标已占用5张", provider.requests[2]["instructions"])
+        self.assertEqual(len(provider.requests), 3)
         self.assertIn(f"{result['rows_only']:.2%}", reply)
 
     async def test_model_can_use_python_for_other_stock_conditionally(self):
@@ -479,9 +477,8 @@ class SegmentedShopReplay(unittest.IsolatedAsyncioTestCase):
         correct = calculate_shop_odds(
             SampleStore(), operator="空弦", level=4, banned_covenants=[], rows=3, missed_rows=5
         )
-        bad = ModelTurn("此前5排未中，按其他库存固定估算，后3排概率为22.40%。", [], [])
         good = ModelTurn(f"此前5排未中，按其他库存固定估算，后3排概率为{correct['rows_only']:.2%}。", [], [])
-        provider = TracingProvider([call(0), bad, call(5), good])
+        provider = TracingProvider([call(0), call(5), good])
         store = SampleStore()
         store.operator_names = lambda: ["空弦"]
         router = TopicRouter(mode="model", model_primary=TracingProvider([decision]))
@@ -492,7 +489,7 @@ class SegmentedShopReplay(unittest.IsolatedAsyncioTestCase):
         with capture_answer_receipt() as receipt:
             reply = await assistant.answer(question, "group", "member")
         self.assertIn("verified_answer", [e["stage"] for e in receipt.trace], (reply, receipt.trace))
-        self.assertEqual(len(provider.requests), 4)
+        self.assertEqual(len(provider.requests), 3)
         self.assertIn(f"{correct['rows_only']:.2%}", reply)
         self.assertNotIn("22.40%", reply)
 

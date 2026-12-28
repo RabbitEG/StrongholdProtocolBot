@@ -3,8 +3,9 @@ import json
 from fractions import Fraction
 from math import comb
 import unittest
+from unittest.mock import patch
 
-from stronghold import pool_delivery
+from stronghold import equipment_shop, pool_delivery
 from stronghold.assistant import Assistant
 from stronghold.answer_receipt import capture_answer_receipt
 from stronghold.ban_pool import lookup_ban_pool, describe_ban_pool, describe_pool_queries
@@ -157,6 +158,22 @@ class Router:
 
 
 class Workflow(unittest.IsolatedAsyncioTestCase):
+    async def test_operator_gift_uses_equal_weights_when_unspecified(self):
+        async def inline(func, /, *args, **kwargs):
+            return func(*args, **kwargs)
+
+        model = TracingProvider([ModelTurn("三种赠装按等概率计算，每件平均抓取 3 次。", [], [])])
+        app = Assistant(model, LocalPool(), router=Router(Work.CALCULATION), public_search=False)
+        with patch("asyncio.to_thread", inline), capture_answer_receipt() as receipt:
+            reply = await app.answer("想合金可靠怀表，抓取甲的期望次数？", "group", "member")
+        instructions = model.requests[0]["instructions"]
+        self.assertIn(equipment_shop.GIFT_GUIDE, instructions)
+        self.assertNotIn(equipment_shop.GUIDE, instructions)
+        self.assertIn("默认等概率", instructions)
+        self.assertIn("平均抓取 3 次", reply)
+        self.assertIsNone(receipt.failure)
+        self.assertNotIn("partial_answer", [event["stage"] for event in receipt.trace])
+
     async def run_turn(self,q,work,*queries):
         steps=[ModelTurn("",[ToolCall(NAME,json.dumps(dict(query=query)),str(i))],[]) for i,query in enumerate(queries)]
         steps.append(ModelTurn("以下按题设的条件统计。",[],[]))
@@ -168,12 +185,13 @@ class Workflow(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(any(e["stage"]=="verified_answer" for e in receipt.trace),receipt.trace[-1:])
             self.assertTrue(result.startswith('以下按题设的条件统计。'))
             self.assertIn(report.conclusion,result)
-        return result
+        self.assertEqual(len(provider.requests), len(queries)+1)
+        return str(provider.requests[-1]["history"])
 
     async def test_native_ban_probability_under_draw_router(self):
         q="已知精准被ban，奥术也被ban的概率多大？"
         query=dict(known_banned=["精准"],events={"不可信标题":dict(count={"bonds":["奥术"]},exactly=1)})
-        self.assertIn("40.00%",await self.run_turn(q,Work.DRAW,query))
+        self.assertIn("0.4",await self.run_turn(q,Work.DRAW,query))
 
     async def test_native_ban_expected_count_under_generic_calculation_router(self):
         q="纯随机ban位，三阶卡出池人数期望？"
@@ -182,4 +200,4 @@ class Workflow(unittest.IsolatedAsyncioTestCase):
     async def test_observed_operator_is_not_a_new_shop_roll(self):
         q="四本普通商店见过华法琳，这一局她被ban出池的概率是多少？"
         query=dict(given=actor_condition("华法琳","all"),metric=person("华法琳"))
-        self.assertIn("出池 0 /",await self.run_turn(q,Work.SHOP,query))
+        self.assertIn("华法琳",await self.run_turn(q,Work.SHOP,query))

@@ -111,36 +111,35 @@ class DeliveryDecisions(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(report.conclusion, "甲合计100，乙合计150。")
         self.assertEqual(answer, report.conclusion)
         self.assertEqual(receipt.trace[-1]["stage"], "model_answer")
-        self.assertGreater(receipt.trace[-1]["advisory_count"], 0)
+        self.assertEqual(receipt.trace[-1]["model_completion"],"answered")
 
     async def test_model_can_explicitly_leave_answer_open(self):
         answer, receipt, report, calls = await self.deliver(self.calculated(), self.report("partial"))
         self.assertEqual(len(calls), 2)
-        self.assertEqual(receipt.failure, answer)
-        self.assertEqual(receipt.trace[-1]["stage"], "partial_answer")
+        self.assertIsNone(receipt.failure)
+        self.assertEqual(receipt.trace[-1]["model_completion"],"partial")
         self.assertIn("乙合计150", answer)
 
-    async def test_free_text_can_stand_after_advice(self):
+    async def test_free_text_can_stand_without_review(self):
         draft = ModelTurn("甲100，乙150。题设已给每次伤害。", [], [])
         answer, receipt, report, calls = await self.deliver(self.calculated(), draft, draft)
-        self.assertEqual(len(calls), 3)
-        self.assertIn("自行判断", calls[-1]["instructions"])
+        self.assertEqual(len(calls), 2)
         self.assertEqual(answer, draft.text)
         self.assertIsNone(receipt.failure)
         self.assertEqual(receipt.trace[-1]["stage"], "model_answer")
 
-    async def test_timeout_in_optional_review_keeps_first_draft(self):
+    async def test_no_api_request_after_final_text(self):
         draft = ModelTurn("甲为100，乙为150。", [], [])
         answer, receipt, _, calls = await self.deliver(self.calculated(), draft, TimeoutError())
-        self.assertEqual(len(calls), 3)
+        self.assertEqual(len(calls), 2)
         self.assertEqual(answer, draft.text)
         self.assertIsNone(receipt.failure)
-        self.assertIn("review_unavailable", {e["stage"] for e in receipt.trace})
+        self.assertNotIn("review_unavailable",{e["stage"] for e in receipt.trace})
 
     async def test_repeated_execution_claim_cannot_create_a_tool_receipt(self):
         draft = ModelTurn("本次已用真实引擎完成六领袖仿真。", [], [])
         answer, receipt, _, calls = await self.deliver(draft, draft)
-        self.assertEqual(len(calls), 2)
-        self.assertIn("本次没有成功的战斗引擎实测", answer)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(answer,draft.text)
         self.assertFalse(any(e.get("tool")==BATTLE_NAME and e.get("success") for e in receipt.trace))
         self.assertNotIn("verified_answer", {e["stage"] for e in receipt.trace})

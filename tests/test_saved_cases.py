@@ -104,7 +104,7 @@ result=dict(cases=rows)"""
         with patch("stronghold.assistant.calculate_python", side_effect=AssertionError("勿重复抽样")):
             async with self.service(bot.answer, research=True, memory=bot):
                 await self.post("/resume -task T1")
-                self.assertIn("配对标准误", self.last())
+                self.assertIn("选甲更稳", self.last())
         restored = str(model.requests[2]["history"])
         for label in ("read_saved_cases", "抽样原值", str(1/7), str(3/17)):
             self.assertIn(label, restored)

@@ -111,29 +111,24 @@ class FindingsDelivery(unittest.IsolatedAsyncioTestCase):
             title,lead,sections=compose_report(report,question,text,[])
         self.assertIsNone(receipt.failure)
         self.assertEqual(len(engine.requests),1)
-        if len(model.requests)>2:
-            self.assertIn("自行判断", model.requests[2]["instructions"])
-        self.assertEqual(lead, claims[-1] if isinstance(claims[-1], str) else claims[0])
-        self.assertIn("100",text)
-        self.assertIn("200",text)
+        self.assertEqual(len(model.requests),2)
+        self.assertEqual(lead,claims[0])
+        self.assertNotIn("待核对", text)
         return [e["stage"] for e in receipt.trace]
 
-    async def test_correct_after_one_rewrite(self):
+    async def test_first_reply_is_final(self):
         stages=await self.answer("S1 更高。", "S3累计伤害200，S1累计伤害100，提升100%。")
-        self.assertIn("damage_conflict",stages)
+        self.assertNotIn("damage_conflict",stages)
         self.assertIn("verified_answer",stages)
         self.assertNotIn("recovered_answer",stages)
 
-    async def test_disagreement_preserves_author_and_attaches_measurements(self):
+    async def test_no_rewrite_even_when_later_turn_would_timeout(self):
         for last in ("S1 更高。",TimeoutError()):
             stages=await self.answer("S1 更高。",last)
-            self.assertIn("model_answer",stages)
-            self.assertIn("damage_conflict",stages)
-            if isinstance(last, TimeoutError):
-                self.assertIn("review_unavailable",stages)
-            self.assertNotIn("verified_answer",stages)
+            self.assertNotIn("damage_conflict",stages)
+            self.assertNotIn("review_unavailable",stages)
 
-    async def test_absent_numbers_supplemented_without_retry(self):
+    async def test_no_supplementary_verdict(self):
         stages=await self.answer("已对比。")
-        self.assertIn("damage_summary",stages)
+        self.assertNotIn("damage_summary",stages)
         self.assertIn("verified_answer",stages)

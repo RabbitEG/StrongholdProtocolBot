@@ -16,11 +16,11 @@ from openai import APIConnectionError, APIError, APIStatusError, APITimeoutError
 
 from . import direct_reasoning, model_paths, operator_book, operator_card
 from .pool_inputs import pool_inputs
-from . import metric_evidence, skill_axis, static_hits, skill_modifiers, hit_claims, inspiration
+from . import metric_evidence, skill_axis, static_hits, skill_modifiers, inspiration
 from .packet_evidence import measured_tables as packet_tables, packet_details, paired_scans
 from .analysis_inputs import collect_analysis_inputs
 from .analysis_focus import AnalysisFocus, FOCUS_GUIDANCE, project_battle_detail, project_experiment
-from .analysis_partial import covenant_finding, partial_analysis_text, recover_partial_answer
+from .analysis_partial import partial_analysis_text, recover_partial_answer
 from .case_details import case_details, comparison_preview, initial_comparison
 from .experiment_matrix import full_scene
 from .battle_archive import battle_index, comparison_grid, save_battle_run, statistics_rows
@@ -46,12 +46,12 @@ from .report_coverage import covered_transfer_tables
 from .roster_constraints import roster_gap
 from .loadout_evidence import Loadouts, omit_extra_positions, requests_default_position, select_single_loadout
 from .requested_items import align_equipment_labels, bind_item_grades, fixed_equipment, requested_items_gap
-from .damage_breakdown import breakdown, resistance_explanation_gap
-from . import mitigation, sample_claims
+from .damage_breakdown import breakdown
+from . import mitigation
 from .training_target import TrainingTarget, measured_stats
 from .lead_changes import lead_changes, point_evidence
 from .battle_scope import BattleScope, ordered_references, requested_battle_scope
-from .battle_shares import SHARE_QUERY, combined_requested, requested_bases, undefined_share
+from .battle_shares import SHARE_QUERY, combined_requested, requested_bases
 from .answer_receipt import answer_incomplete, record_answer_event, record_answer_exchange, record_answer_failure, record_recovered_answer
 from .ban_codes import current_bans
 from .ban_pool import BAN_POOL_TOOL, describe_ban_pool, lookup_ban_pool
@@ -86,7 +86,7 @@ from .decision_flow import (
 from .domain_priors import decision_priors, read_decision_skill
 from .equipment_rules import EQUIPMENT_TOOL, equipment_hint, evaluate_equipment, _find_reference as find_equipment_reference
 from .skill_stacks import (STACK_INSTRUCTIONS, STACK_NAME, STACK_TOOL, asks_for_skill_stacks,
-                           calculate_skill_stacks, placement_conflict, stack_gap)
+                           calculate_skill_stacks)
 from .group_memory import ALIAS_CONFIRM_MINUTES, AnswerFeedback, ContextSummary, Exchange, GroupMemory, MemoryNote, local_note, validate_note
 from .live_reference import WEB_REFERENCE_TOOL, LiveReferenceStore, public_query
 from .local_execution import calculate_python
@@ -120,11 +120,11 @@ from .scenario_scan import SCENARIO_SCAN_TOOL, run_scenario_scan
 from .shop_history import promotion_window
 from .shop_probability import (
     SHOP_NAME, SHOP_TOOL, answer_shop_acquisition, calculate_shop_odds, compares_sales, observed_pool_actor,
-    conditional_shop_table, plain_shop_details, shop_decision_conflict, shop_followup_context, shop_gap, shop_request_gap,
-    STOCK_SCOPE_NOTE, stock_data, stock_question, stock_summary,
+    conditional_shop_table, plain_shop_details, shop_followup_context,
+    stock_data, stock_question,
 )
 from .lineup_defaults import (CHONGYUE_SUPPORT_GUIDE, carry_lineup, chongyue_support,
-                              chongyue_support_observation, tier_followup, tier_mentions)
+                              chongyue_support_observation, tier_followup)
 from .skill_selection import (
     LINEUP_SKILLS, lineup_hint, lineup_rule_text, player_skill_choices, resets_skill_choice,
     current_lineup, skill_evidence_by_operator, single_skill_fact,
@@ -149,9 +149,9 @@ CORE_INSTRUCTIONS = (
     "遇到明确无关的话题，只简短说明服务范围。"
 )
 _DELIVERY_GUIDE = """
-由你根据玩家原问决定证据是否充分、是否补算、何时交付。工具记录说明实际执行了什么。自动提示、缺项、方案数和最初的分类都可能误解题意，供参考。不要为满足格式或方案数重复实验。
-先逐项核对玩家要求、有效数据、条件和单位。同一阵容可以按每人的实测值直接比较，比较配装等不同处理则要有相应的对照依据。说明替代推导的适用范围，禁止虚构实测、用无关计算充数或把局部结果写成全覆盖。
-有必要且能补算就继续调工具。交付时在报告 JSON 顶层用 completion 填 answered 或 partial。采用替代方法可用 alternative 简述依据。确实缺关键结果时保留已有数字，结论以“部分完成”开头并说明缺项。纯文本不用输出字段。
+请按玩家的问题自行选择工具、计算方法和需要的轮次。工具反馈和初始计划只供参考。取得足以作答的结果就直接回答，避免为核实所有细节重复查证。
+先给出结果，再简短说明影响它的假设。缺少权重且没有偏向依据时，默认各候选等概率，说明这一假设即可。例如三选一按每项 1/3 计算。若不同机制会明显改变结果，可以并列给出几种条件下的数值。
+条件估算、合理近似、区间和分情景答案都是正常答复。无需自评完成度或写“部分完成”。用户特意问实际权重、出处或实测时，区分已知数据和假设。不要把推导说成实测。
 """
 _CONVERSION_INSTRUCTIONS = (
     "用 compare_secondary_conversion 比较不转职、转为谢拉格和转为维多利亚。按题设使用层数、面板、敌人和寒冷覆盖。"
@@ -245,12 +245,12 @@ _PRIOR_QUESTION = re.compile(
     r"(?:刚才|刚刚|之前|前面|上面).{0,24}(?:问的|那题|那(?:道|个|条)(?:题|问题|问答|回复|答复))|"
     r"(?:说的是|指的是|接着|沿用|按).{0,24}那(?:道|个|条)?(?:题|问题|问答|回复|答复)"
 )
-LOCAL_ONLY_INSTRUCTIONS = ("本轮只使用本地资料与计算工具。缺项时交代缺失条件，给可核实的部分或条件算例。"
+LOCAL_ONLY_INSTRUCTIONS = ("本轮只使用本地资料与计算工具。资料不全时按合理假设作答，说明假设即可。"
                            "核对旧答而缺原报告时，请玩家引用具体答复，区分默认设置和当时实际使用的设置。")
 _DEFAULT_NUMERICAL_INSTRUCTIONS = (
     "先核实适用的游戏数值，按需组合工具和解析推导。"
-    "只查一个现成的数值或规则时，用本地查询结果核对即可。"
-    "玩家省略条件时，说明选用的档位和条件。比较题分开写结果、成立条件及还缺什么。"
+    "只查一个现成的数值或规则时，查到就直接回答。"
+    "玩家省略条件时，选合理的代表值，给出计算结果和适用条件。"
     "缺少整场模型时，先算能确认的分项，整场胜负保持未确定。"
 )
 _POOL_QUERY_INSTRUCTIONS = (
@@ -916,20 +916,24 @@ class _Replan:
     rounds_used: int
 
 
-def _add_measured_note(text: str, note: str, *, first=False) -> str:
-    report = parse_report_fields(text)
-    if isinstance(report.get("blocks"), list) and isinstance(report.get("conclusion"), str):
-        blocks = report["blocks"]
-        if first and report.get("completion") != "partial" and not report["conclusion"].lstrip().startswith("部分完成"):
-            # Keep the model's wording, but never headline a disputed measurement as established.
-            blocks.insert(0, {"note": "待核对的判断 · " + report["conclusion"]})
-            report["conclusion"] = note
-        else:
-            blocks.insert(0 if first else len(blocks), {"note": note})
-        return json.dumps(report, ensure_ascii=False)
-    if first and not text.lstrip().startswith("部分完成"):
-        return note + "\n\n待核对的判断 · " + text
-    return text + "\n\n" + note
+def _readable_answer(text: str, fields: dict) -> str:
+    """Accept prose or a usable report. Never interpret a confidence label as a failure."""
+    if not fields:
+        return "" if text.startswith(("{", "```json")) else text
+    if any(k in fields for k in ("tool_calls", "function_call", "arguments")):
+        return ""
+    lead = fields.get("conclusion") or fields.get("answer")
+    if not isinstance(lead, str) or not lead.strip():
+        return ""
+    blocks = fields.get("blocks")
+    blocks = list(blocks) if isinstance(blocks, list) else []
+    alternative = fields.get("alternative")
+    if isinstance(alternative, str) and alternative.strip():
+        blocks.append({"note": "方法与适用范围 · " + alternative[:800]})
+    data = dict(fields, conclusion=lead, blocks=blocks)
+    if not report_enabled() or not isinstance(data.get("title"), str):
+        return direct_reasoning.reasoning_text(json.dumps(data, ensure_ascii=False))
+    return json.dumps(data, ensure_ascii=False)
 
 
 def validate_training_target(question: str, target) -> None:
@@ -1328,11 +1332,7 @@ class Assistant:
             turn = await wait.run(lambda: provider.request(instructions, messages, [], compact=False))
             if turn.calls:
                 return ""
-            text = direct_reasoning.reasoning_text(turn.text)
-            if direct_reasoning.claims_execution(text) and not any(
-                    name == BATTLE_NAME and result.get("complete") for name, result in results):
-                return text + "\n\n执行记录 · 本次没有成功的战斗引擎实测。"
-            return text
+            return direct_reasoning.reasoning_text(turn.text)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
@@ -1486,8 +1486,11 @@ class Assistant:
                 answer = await self._reason_without_tools(
                     provider or self.provider, _ModelWait(self.model_wait_seconds), question,
                     previous=reference.question + "\n" + reference.answer if reference else "")
-                record_answer_event("partial_answer", source="route_unavailable", unverified=True)
-                return record_answer_failure("模型推导（未经工具核验）\n" + answer if answer else str(error))
+                if answer:
+                    record_answer_event("model_answer", source="model_reasoning", method="route_recovery")
+                    return record_recovered_answer(answer)
+                record_answer_event("partial_answer", source="route_unavailable")
+                return record_answer_failure(str(error))
             if identity and not routing.intent.paths:
                 routing = _identity_route(routing)
             intent = routing.intent
@@ -1878,8 +1881,10 @@ class Assistant:
         focused_evidence = analysis_focus in FOCUS_GUIDANCE
         recover_gear = core and bool(re.search(r"对调|互换|调换|交换|换装|换给|装备换人|取回|拿回|退装|脱装|换下来|拆下来|脱下来|转给|转手|给别人穿|挪给|卸下|腾.{0,4}装备格|补穿|装备区.{0,4}满|拟态.{0,6}(?:先给|给谁)", analysis_question))
         fixed_pair = core and pair_promotion.fixed_pair(analysis_question)
-        gear_shop = core and equipment_shop.relevant(analysis_question) and not (damage_goal or analytical or fixed_pair)
-        draw_item = core and (gear_shop or item_draws.relevant(analysis_question)) and not (damage_goal or analytical or fixed_pair)
+        gear_question = core and not (damage_goal or analytical or fixed_pair)
+        gear_gift = gear_question and equipment_shop.operator_gift(analysis_question)
+        gear_shop = gear_question and equipment_shop.relevant(analysis_question)
+        draw_item = gear_question and (gear_shop or item_draws.relevant(analysis_question))
         if ban_query:
             required_calculators = {BAN_TOOL_NAME}
             if not (observed_actor or draw_item):
@@ -2133,6 +2138,8 @@ class Assistant:
         if numeric_workflow and not hit_metric and not (paths and intent.work is Work.DIRECT):
             instructions += "\n\n" + _DEFAULT_NUMERICAL_INSTRUCTIONS
         pager_context = core and "寻呼" in original_analysis_question
+        if gear_gift:
+            instructions += "\n" + equipment_shop.GIFT_GUIDE
         code_query = core and is_ban_code_query(analysis_question)
         pool_analysis = core and (ban_query or code_query or Work.POOL in paths or pool_proposal is not None or draw_item)
         pool_list = core and pool_brief.tier_listing(current_query)
@@ -2345,7 +2352,7 @@ class Assistant:
                 "\n先从玩家原问列出需要回答的档位、阵容、指标。可以多轮查表、修正输入、实算、复核。"
                 "同队占比把所有人放在同一方案，从同场记录按玩家指定的分母计算。"
                 "粗扫后在接近交点处增补种子、加密扫描。按实测波动决定样本量。"
-                "最后逐项对照原问。若资料不足或继续计算已无助于回答，可直接以「部分完成」开头，列出已算、缺项与原因。"
+                "有可用结果就回答，说明必要假设。若缺少关键条件，可给出条件估算或简短追问。"
             )
             if equal_damage_scan and not layer_pair:
                 instructions += (
@@ -3003,8 +3010,6 @@ class Assistant:
 
         timing_windows = set()
         lookup_rewrite = False
-        reviewed_batches = set()
-        review_draft = ""
         measured_batches = -1
         bonds = starts = outcomes = reversals = point_samples = components = None
         hit_inputs = {}
@@ -3114,41 +3119,7 @@ class Assistant:
                     t.get("id") == "measured-shop-window" for t in verified_tables.tables)):
                 study.plain_table = record_case_details(tool_results)
 
-        def present_trials(text, *, partial=False, report=None):
-            """Use the same executed observations on the normal and tool-free final turns."""
-            if case_evidence and case_evidence.dispute:
-                record_answer_event("case_dispute", round=round_number)
-                return _add_measured_note(
-                    text, "试算待核对 · " + case_evidence.dispute, first=case_evidence.initial_disputed), True
-            if case_change and not partial:
-                note, initial_only = case_change.delivery(text)
-                if note:
-                    if initial_only:
-                        record_answer_event("initial_only_after_reversal", round=round_number)
-                    return _add_measured_note(text, note, first=initial_only), initial_only
-            if (case_evidence and not partial and not verified_tables
-                    and not (report and report.get("alternative"))):
-                prose = text
-                if report and isinstance(report.get("blocks"), list):
-                    # Component IDs and other metadata are not answers.
-                    parts = [report.get("title"), report.get("conclusion"), report.get("condition_review")]
-                    if isinstance(report.get("conditions"), list):
-                        parts.extend(report["conditions"])
-                    parts.extend(b.get("note") for b in report["blocks"] if isinstance(b, dict))
-                    prose = "\n".join(p for p in parts if isinstance(p, str))
-                if estimate := case_evidence.estimate():
-                    note, first = estimate.delivery(current_query, prose)
-                    if note:
-                        return _add_measured_note(text, note, first=first), first
-                elif len(tool_results) == 1 and (note := case_evidence.missing_result(current_query, prose)):
-                    if report and isinstance(report.get("blocks"), list):
-                        lead = report.get("conclusion")
-                        if isinstance(lead, str) and lead.strip() and len(lead) + len(note) < 90:
-                            return json.dumps(dict(report, conclusion=lead + "\n" + note), ensure_ascii=False), False
-                    return _add_measured_note(text, note), False
-            return text, False
-
-        def partial_summary(reason: str = gap, *, reasoning=False) -> str:
+        def partial_summary(reason: str = gap) -> str:
             if axis_request:
                 if missing_opening := opening.missing():
                     reason += " " + missing_opening
@@ -3156,7 +3127,7 @@ class Assistant:
                            and r.get("_partial_verified") and r.get("rules", {}).get("skill_axis")
                            and not skill_axis.gap(r, analysis_question)]
                 if summary := skill_axis.summary(samples):
-                    record_answer_event("partial_answer", reason="direct" if reasoning else reason[:300], source="skill_axis")
+                    record_answer_event("partial_answer", reason=reason[:300], source="skill_axis")
                     return record_answer_failure(reason + summary)
             if timed_experiment and schedule.reminder():
                 reason += " " + schedule.reminder()
@@ -3182,8 +3153,8 @@ class Assistant:
                 reason += " 还缺题目要求的图。"
             if distance_failures and not verified_battle:
                 reason += f" 已试站位没有达到指定的距离，尚无 {scope.conditions.outside_distance} 格外的有效对照。"
-            record_answer_event("partial_answer", pending=scope.pending(), reason="direct" if reasoning else reason[:300],
-                                source="model_reasoning" if reasoning else "measurements", unverified=True)
+            record_answer_event("partial_answer", pending=scope.pending(), reason=reason[:300],
+                                source="measurements", unverified=True)
             if pending := scope.pending():
                 reason += " 同条件实测待完成的项目有" + "、".join(pending) + "。"
             if untested_skills:
@@ -3197,7 +3168,7 @@ class Assistant:
                 return record_answer_failure(reason + "\n\n" + shares.summary)
             return record_answer_failure(partial_analysis_text(
                 reason, [*tool_results, (SEARCH_TOOL["name"], initial_references)],
-                include_damage_values=not no_damage_table and not analytical, include_references=not reasoning,
+                include_damage_values=not no_damage_table and not analytical, include_references=True,
                 shop_context=shop_context if shop_query else None,
                 initial_preview=study.preview if study else "",
             ))
@@ -3211,9 +3182,6 @@ class Assistant:
                     provider, model_wait, question, previous=previous_question, reason=reason,
                     results=tool_results, hide_damage=no_damage_table, trial_note=trial_note)
                 if text:
-                    if text.startswith("部分完成"):
-                        return partial_summary(text, reasoning=True)
-                    text, _ = present_trials(text)
                     save_case_details()
                     record_answer_event("model_answer", source="model_reasoning", method="direct")
                     return record_recovered_answer(text)
@@ -3835,21 +3803,11 @@ class Assistant:
                     turn = ModelTurn("", [ToolCall(name, args, key) for key, (name, args, _) in restore_rows.items()], [])
                     record_answer_event("restored_calculations", count=len(restore_rows))
                 else:
-                    try:
-                        async with research_tools.while_waiting(study, comparison_note):
-                            turn = await model_wait.run(lambda: provider.request(turn_instructions, request_history, tools, compact=not core))
-                        comparison_note = ""
-                        if not turn.calls and contains_invalid_tool_markup(turn.text):
-                            raise IncompleteModelResponse("invalid_tool_markup")
-                    except (TimeoutError, APIConnectionError, APIStatusError, IncompleteModelResponse) as exc:
-                        # An optional review outage cannot erase a delivered draft.
-                        if not review_draft:
-                            raise
-                        record_answer_event("review_unavailable", reason=type(exc).__name__)
-                        turn = ModelTurn(review_draft, [], [])
-                    if review_draft and not turn.calls and not turn.text.strip():
-                        turn = ModelTurn(review_draft, [], [])
-                    review_draft = ""
+                    async with research_tools.while_waiting(study, comparison_note):
+                        turn = await model_wait.run(lambda: provider.request(turn_instructions, request_history, tools, compact=not core))
+                    comparison_note = ""
+                    if not turn.calls and contains_invalid_tool_markup(turn.text):
+                        raise IncompleteModelResponse("invalid_tool_markup")
             except asyncio.CancelledError:
                 record_answer_failure(f"第 {round_number} 轮模型调用被取消，本次处理已停止。")
                 raise
@@ -3951,277 +3909,17 @@ class Assistant:
             if not turn.calls:
                 if gather_inputs:
                     continue
+                # A final model response ends the tool loop. Delivery checks only
+                # transport and readable content, never the model's conclusions.
                 answer_text = turn.text.strip()
                 fields = parse_report_fields(answer_text)
-                partial = fields.get("completion") == "partial" or any(
-                    isinstance(v, str) and v.lstrip().startswith("部分完成")
-                    for v in (answer_text, fields.get("title"), fields.get("conclusion")))
-                explanation = fields.get("alternative")
-                alternative = explanation.strip() if isinstance(explanation, str) else ""
-                # Diagnostics describe records, never the validity of a player's answer.
-                # At most one advisory per batch. Repeating a draft does not
-                # authorize a rewrite, even if the diagnostic still disagrees.
-                notes = []
-                def suggest(issue):
-                    if issue and issue not in notes:
-                        notes.append(str(issue))
-
-                suggest(layer_note)
-                collection_note = ""
-                if (collecting and not (partial or alternative or reviewed_batches)
-                        and (collection.NAME in completed or len(named_operators) >= 3)):
-                    collection_note = collection.review(answer_text, collection.NAME in completed)
-                    if not collection_note and any(n == collection.NAME and r.get("search") for n,r in tool_results):
-                        if not re.search(r"晚升|早升|推迟|晚一轮|晚一回合|留一本|停一本|低本|多留一轮|延后|升本对照|collection-search|collection-policy|decisions", answer_text):
-                            collection_note = "已有升本时机搜索。请用复验数据解释早升与低本找对子对最终集齐的影响，没拉开差距就说明。"
-                    suggest(collection_note)
-
-                trial_issue = ""
-                if case_evidence and not (partial or alternative or verified_tables):
-                    trial_issue = case_evidence.direction_conflict(fields.get("conclusion", answer_text))
-                    suggest(trial_issue)
-                conversion_issue = ""
-                if (conversion_trials and not (general_battle or alternative or partial)
-                        and completed.keys() == {CONVERSION_TOOL_NAME}):
-                    conversion_issue = conversion_trials.note()
-                    suggest(conversion_issue)
-                pool_note = ""
-                if pool_analysis and not partial and not reviewed_batches:
-                    pool_note = pool_brief.distribution_note(answer_text, tool_results)
-                    if pool_proposal:
-                        joint_note = await asyncio.to_thread(
-                            pool_brief.joint_note, self.store, pool_proposal, tool_results, answer_text)
-                        pool_note = " ".join(filter(None, (joint_note, pool_note)))
-                    suggest(pool_note)
-                if roster_match:
-                    suggest(roster_identity.gap(roster_match, answer_text))
-                if lineup and verified_battle:
-                    matched = [label for batch in battle_results for label in lineup.measured(batch)]
-                    tiers = set(tier_mentions(answer_text))
-                    if matched and ((lineup.main, 6) not in tiers or (lineup.secondary, 3) not in tiers):
-                        suggest(f"有{lineup.label}的实测方案{matched[:3]}，核对人数与结论。")
-                    elif not matched and lineup.witness:
-                        suggest(lineup.guidance())
-                if core:
-                    suggest(measurements.answer_gap(answer_text))
-                    if gear_gap := static_hits.transfer_review(answer_text):
-                        record_answer_event("transfer_review", round=round_number)
-                        suggest(gear_gap)
-                if listing and (missing_sources := lessons.listing_gap(listing, answer_text)):
-                    record_answer_event("lesson_gap", lesson="stack-sources", round=round_number,
-                                        reason=missing_sources)
-                    suggest(missing_sources)
-                if stack_request:
-                    suggest(stack_gap(analysis_question, aliases.expand(question), tool_results))
-                    suggest(placement_conflict(tool_results, answer_text))
-                if general_battle and not analytical:
-                    suggest(combat_review.gap())
-                if ban_query or (gear_shop and shop_query):
-                    suggest(pool_delivery.review(analysis_question, named_operators, tool_results, observed_actor).missing)
-                share_issue = (undefined_share(battle_results, scope.individuals, share_bases)
-                               if share_bases and SHARE_QUERY.search(outcome_question) and not alternative else "")
-                if share_issue and re.search(r"未定义|没有定义|无定义|分母.{0,4}(?:零|0)|无法.{0,4}(?:占比|平均)", answer_text):
-                    share_issue = ""
-                if share_issue:
-                    suggest(share_issue)
-                shop_issue = ""
-                budget_only = (any(n in completed for n in (collection.NAME, round_rewards.NAME, shop_budget.NAME, shop_finish.NAME, joint_shops.NAME, shop_freeze.NAME, reward_chain.NAME, reward_buys.NAME, level_route.NAME, round_budget.NAME, round_hunt.NAME,
-                                                            pair_promotion.NAME, gear_recovery.NAME, pair_lineups.NAME, sale_plan.NAME, refresh_income.NAME, cash_items.NAME, coupon.NAME))
-                               and SHOP_NAME not in completed)
-                if shop_query and SHOP_NAME in required_calculators and not draw_item and (
-                        not budget_only or "offers" in shop_context):
-                    if not (partial or alternative):
-                        shop_issue = shop_decision_conflict(current_query, shop_context, tool_results,
-                                                           fields.get("conclusion", answer_text))
-                        suggest(shop_issue)
-                    shop_answer = (json.dumps(fields, ensure_ascii=False)
-                                   if "offers" in shop_context and fields else answer_text)
-                    request_gap = shop_request_gap(current_query if followup else analysis_question, tool_results,
-                                                   named_operators, answer=shop_answer, previous_questions=shop_history)
-                    suggest(request_gap)
-                    if "offers" in shop_context and request_gap and not (partial or alternative):
-                        shop_issue = request_gap
-                if stock_request and not draw_item and not budget_only:
-                    suggest(shop_gap(question, answer_text, stock, tool_results, named_operators))
-                if (verified and review_conditions and not verified_sensitivity and not _review_reason(answer_text)
-                        and any(tool["name"] == "compare_skill_timing" for tool in tools)
-                        and len(named_operators & {"浊心斯卡蒂", "魔王", "克莱门莎"}) >= 2):
-                    suggest("L1 已完成。若辅助覆盖会随弹药时长改变，可用 compare_skill_timing 做短窗与长窗对照。")
-                if not verified:
-                    for issue in (battle_gap if not verified_battle else "", rank_gap, allocation_gap, wave_gap,
-                                  investment_gap, observations.gap(), schedule.reminder() if timed_experiment else "",
-                                  hit_scope.missing_text() if hit_scope else ""):
-                        suggest(issue)
-                    if missing_budgeted_calculation:
-                        suggest("有计算未能在预算内执行。")
-                    if needs_chart and not current_charts():
-                        suggest("尚未生成图表。")
-                    if pending_metrics:
-                        suggest(measurements.reminder(required_cases))
-                    if scope.pending():
-                        suggest("测量记录中待核对：" + "、".join(scope.pending()))
-                    if untested_skills:
-                        suggest(f"技能记录待核对：{untested_skills}")
-                    if not notes and (numeric_workflow or required_calculators or unsupported_battle) and not (paths and intent.work is Work.DIRECT and not objectives):
-                        suggest("按初始计划，" + gap + "可先调用适用的本地计算工具，或核对其他依据。")
-                        if conversion_tradeoff:
-                            suggest("可用 compare_secondary_conversion 对比不同副盟约。")
-                point_issue = ""
-                if point_samples and measured_batches == len(battle_results) and not (observations.team or observations.both):
-                    point_issue = point_samples.point_conflict(
-                        answer_text, explicit_clock=bool(observations.real or re.search(r"现实|倍速|倒计时|实际秒", outcome_question)),
-                    )
-                conflict = " ".join(dict.fromkeys(
-                    issue for finding in (bonds, starts, outcomes, shares, skill_pair, waves, investment,
-                                          verified_tables, schedule.measured, observed_modules, reversals, components, printed_skill)
-                    if finding and (issue := finding.conflict(answer_text))))
-                if point_issue:
-                    conflict = (point_issue + " " + conflict).strip()
-                if hit_metric and not conflict:
-                    conflict = ((hit_scope.reminder() if hit_scope.tier_gap else "")
-                                or static_hits.packet_review(packet_inputs, answer_text)
-                                or hit_claims.sampled_conflict(hit_scope.grid, answer_text)
-                                or hit_claims.conflict(packet_results, answer_text, hit_metric))
-                if not conflict and verified_battle:
-                    conflict = (sample_claims.conflict(answer_text, battle_results)
-                                or mitigation.explanation_issue(hit_inputs, answer_text)
-                                or mitigation.burst_issue(element_events, earlier_events, answer_text)
-                                or resistance_explanation_gap(answer_text))
-                if not conflict and (verified_battle or hit_metric):
-                    conflict = training.conflict(answer_text)
-                disputed_team = False
-                if damage_pair and not conflict:
-                    conflict, supplemented = damage_pair.review(answer_text)
-                    disputed_team = bool(conflict and damage_pair.team)
-                if conflict:
-                    record_answer_event("damage_conflict", round=round_number, reason=conflict)
-                    suggest(conflict)
-                no_run = (core and direct_reasoning.claims_execution(answer_text)
-                          and not any(r.get("complete") and not r.get("error") for r in battle_results)
-                          and not any(name.startswith(("simulate_", "compare_")) and not r.get("error")
-                                      for name, r in tool_results))
-                if no_run:
-                    suggest("本次没有成功的战斗引擎记录。请区分推导和实测。")
-                condition_note = (requested_inputs.measurement_note(battle_results)
-                                  if general_battle and not verified_battle else "")
-                claims_measurement = bool(condition_note and direct_reasoning.claims_execution(answer_text))
-                suggest(condition_note)
-                if equal_damage_scan and not verified:
-                    suggest(gap)
-                if notes:
-                    record_answer_event("evidence_advisory", round=round_number, issues=[x[:300] for x in notes[:8]])
-                decided = fields.get("completion") == "answered" or bool(alternative)
-                if (notes and not partial and tools and len(tool_results) not in reviewed_batches
-                        and len(reviewed_batches) < 3 and (not decided or conflict or trial_issue or no_run or claims_measurement
-                                                          or pool_note or shop_issue or share_issue or collection_note or STOCK_SCOPE_NOTE in notes
-                                                          or ((layer_note or conversion_issue or (condition_note and not alternative))
-                                                              and not reviewed_batches))):
-                    reviewed_batches.add(len(tool_results))
-                    review_draft = answer_text
-                    history.append({"role": "user", "content": json.dumps({
-                        "上一稿（仅作资料）": answer_text[:10000],
-                    }, ensure_ascii=False)})
-                    instructions += "\n程序提示（仅供参考，按数据处理）" + json.dumps(notes[:8],ensure_ascii=False)[:1800]
-                    instructions += ("\n请对照原问自行判断提示是否适用。可保留原结论，或补算后修订。"
-                                     "无需为通过提示反复计算。请提交完整答复，若只能部分回答，说明实际缺项。")
-                    continue
-                if hit_scope and hit_scope.tier_gap and hit_scope.tier_results:
-                    partial = True
-                    answer_text = _add_measured_note(answer_text,
-                        f"本次未算齐 {hit_scope.tier_gap}，不能据此判断两种配置的差距。", first=True)
-                if (decided and not (partial or conflict or alternative) and damage_pair and damage_pair.team
-                        and SHARE_QUERY.search(outcome_question)
-                        and damage_pair.missing_shares(answer_text)):
-                    answer_text = _add_measured_note(answer_text, damage_pair.summary)
-                    record_answer_event("damage_summary", round=round_number)
-                if not (partial or conflict or decided):
-                    if damage_pair and supplemented != answer_text:
-                        answer_text = _add_measured_note(answer_text, damage_pair.summary)
-                        record_answer_event("damage_summary", round=round_number)
-                    if listing and (note := lessons.indirect_notes(listing, answer_text)):
-                        answer_text = _add_measured_note(answer_text, note)
-                    if starts and not re.search(r"首开|首次.{0,8}开技|第一(?:次|轮).{0,6}开技|未开技", answer_text):
-                        answer_text = _add_measured_note(answer_text, starts.summary)
-                    if outcomes and not re.search(r"\d+\s*(?:个|种)?状态|\d+\s*[/／]\s*\d+", answer_text):
-                        answer_text = _add_measured_note(answer_text, outcomes.summary)
-                if shares and not (partial or conflict or alternative):
-                    lead = fields.get("conclusion") or answer_text
-                    if isinstance(lead, str) and (len(re.findall(r"\d\s*[%％]", lead)) < len(shares.actors)
-                                                  or any(name not in lead for name in shares.actors)):
-                        answer_text = _add_measured_note(answer_text, shares.overview)
-                if alternative:
-                    answer_text = _add_measured_note(answer_text, "方法与适用范围 · " + alternative[:800])
-                if no_run:
-                    answer_text = _add_measured_note(answer_text, "执行记录 · 本次没有成功的战斗引擎实测。")
-                if condition_note and (claims_measurement or not (alternative or partial)):
-                    answer_text = _add_measured_note(answer_text, "实测条件核对 · " + condition_note, first=True)
-                if conversion_issue:
-                    answer_text = _add_measured_note(answer_text, "试算条件核对 · " + conversion_issue, first=True)
-                if trial_issue:
-                    answer_text = _add_measured_note(answer_text, trial_issue, first=True)
-                if shop_issue:
-                    answer_text = _add_measured_note(answer_text, "商店概率核对 · " + shop_issue, first=True)
-                if STOCK_SCOPE_NOTE in notes:
-                    answer_text = _add_measured_note(answer_text, STOCK_SCOPE_NOTE, first=True)
-                if share_issue:
-                    answer_text = _add_measured_note(answer_text, "同场占比核对 · " + share_issue,
-                                                     first=bool(re.search(r"\d\s*[%％]", answer_text)))
-                if notes and not decided:
-                    # Legacy free text may omit measured conditions. Preserve the
-                    # author's conclusion and append observations, never instructions.
-                    facts = []
-                    if distance_failures and not verified_battle:
-                        facts.append(f"尚无 {scope.conditions.outside_distance} 格外的有效对照。")
-                    if observations.gap():
-                        facts.append(observations.gap().split("保持其他条件")[0])
-                    if hit_metric:
-                        count = static_hits.evidence_count(completed, required_calculators, hit_scope)
-                        if count < required_cases:
-                            facts.append(f"已记录 {count}/{required_cases} 组不同条件。")
-                            packets = [(n,r) for n,r in tool_results if n == static_hits.NAME and not r.get("error")]
-                            if packets:
-                                facts.append(partial_analysis_text("", packets, include_references=False))
-                        if missing := hit_scope.missing_text():
-                            facts.append("尚未测量的条件有" + missing + "。")
-                    if timed_experiment and schedule.reminder():
-                        facts.append(schedule.reminder())
-                    elif pending_metrics:
-                        facts.append(measurements.reminder(required_cases))
-                    if unsupported_battle:
-                        effects = [covenant_finding(r) for name, r in tool_results if name == "evaluate_covenant"]
-                        facts.extend(filter(None, effects))
-                    if roster_match and roster_identity.gap(roster_match, answer_text):
-                        facts.append(roster_match.summary())
-                    if listing and missing_sources:
-                        facts.append(lessons.partial_listing(listing, missing_sources))
-                    if stock_request and not draw_item:
-                        facts.append(stock_summary(stock))
-                    if facts:
-                        answer_text = _add_measured_note(answer_text, "本地记录 · " + " ".join(facts))
-                if ban_query and not paths and not paths_extended and not decided and not partial:
-                    # Keep exact counts alongside the analysis for legacy pool lookups.
-                    pool = pool_delivery.review(analysis_question, named_operators, tool_results, observed_actor).exact()
-                    if pool and pool.conclusion not in answer_text:
-                        answer_text = _add_measured_note(answer_text, "卡池枚举结果 · " + pool.text())
-                if point_issue:
-                    answer_text = _add_measured_note(answer_text, "同条件实测记录 · " + point_issue, first=True)
-                elif conflict and not damage_pair and not decided:
-                    answer_text = _add_measured_note(answer_text, "数据核对提示 · " + conflict[:400])
-                if conflict and damage_pair:
-                    answer_text = _add_measured_note(answer_text, "同条件实测记录 · " + damage_pair.summary,
-                                                     first=disputed_team)
-                answer_text, disputed = present_trials(answer_text, partial=partial, report=fields)
-                verified = verified and not disputed
-                reply = accept_report_answer(answer_text, current_charts(), partial=partial)
-                if not reply:
-                    if numeric_workflow:
-                        return recover_after_model_failure("模型没有整理出完整回复。")
-                    raise ValueError("The response contained no reply")
-                save_case_details(partial=partial)
+                reply = accept_report_answer(_readable_answer(answer_text, fields), current_charts())
+                if not reply.strip():
+                    return recover_after_model_failure("模型未返回可读的答复。")
+                save_case_details()
                 if verified_tables and not record_measured_tables(verified_tables):
                     details = (plain_shop_details(shop_context, verified_tables, reply)
                                if shop_query and study and not study.plain_table and verified
-                               and not (notes or partial or alternative)
                                else None)
                     if details:
                         study.plain_table = details
@@ -4229,24 +3927,23 @@ class Assistant:
                         reply += "\n\n" + verified_tables.summary
                 if run and run.experiments:
                     await asyncio.to_thread(run.select_baseline, fields, selected_experiments())
-                # Keep the legacy analytics event only for matching measurements.
-                # Neither event is an editorial verdict. Only the model marks a partial.
-                stage = ("partial_answer" if partial else "verified_answer"
-                         if verified and not notes and not alternative else "model_answer")
+                # Retain measurement telemetry for old dashboards, independent of delivery.
+                stage = "verified_answer" if verified else "model_answer"
                 record_answer_event(stage, source="model", round=round_number, calculators=sorted(completed),
-                                    completion="partial" if partial else "answered", advisory_count=len(notes),
+                                    completion="answered", measurements_available=verified,
+                                    model_completion=fields.get("completion") if fields.get("completion") in ("partial","answered") else None,
                                     cells_measured=len(scope.sampled) if scope.grid_axes else sorted(scope.sampled),
                                     l2_measured="L2" in review_models, condition_review_measured=verified_sensitivity,
                                     review_models=sorted(review_models),
                                     review_reason=_review_reason(turn.text)[:400] if review_conditions else "")
-                if cn_book and not partial and not (general_battle or current_charts()):
+                if cn_book and not (general_battle or current_charts()):
                     sheets = [r for name, r in tool_results if name == operator_book.TOOL_NAME and r.get("card")]
                     if sheets and len({s["id"] for s in sheets}) == 1:
                         sheet = sheets[-1]
                         body = operator_card.plain(sheet, citations=citations_visible())
                         record_operator_sheet(sheet, reply, body)
                         reply = reply + "\n\n" + body
-                return record_answer_failure(reply) if partial else reply
+                return reply
             if not tools:
                 if not verified:
                     return await incomplete_comparison()

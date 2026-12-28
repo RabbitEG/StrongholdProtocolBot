@@ -31,25 +31,25 @@ class LessonReplay(unittest.IsolatedAsyncioTestCase):
         provider = TracingProvider([
             ModelTurn("", [ToolCall("lookup_ban_pool", json.dumps(query), "literal"),
                            ToolCall("search_reference", json.dumps({"query":"奇迹"}), "search")], []),
-            ModelTurn(BAD, [], []), *[ModelTurn(last, [], []) for _ in range(5)]])
+            ModelTurn(last, [], [])])
         assistant = Assistant(provider, store, router=Lookup(), public_search=False, require_numeric_workflow=True)
         with capture_answer_receipt() as receipt:
             reply = await assistant.answer("哪些人可以叠奇迹", "g", "u")
         return reply, provider.requests, receipt.trace
 
-    async def test_narrow_catalog_does_not_pass(self):
+    async def test_stack_sources_available_before_synthesis(self):
         reply, requests, trace = await self.replay(GOOD)
         self.assertIn("云迹", reply)
         self.assertIn("云迹", requests[0]["history"][-1]["content"])
         self.assertIn("自身", requests[0]["instructions"])
-        self.assertIn("云迹", requests[2]["instructions"])
+        self.assertEqual(len(requests),2)
         self.assertIn("verified_answer", [e["stage"] for e in trace])
-        self.assertIn("lesson_gap", [e["stage"] for e in trace])
+        self.assertNotIn("lesson_gap", [e["stage"] for e in trace])
 
-    async def test_persistent_omission_never_verified(self):
+    async def test_no_posthoc_insertion_of_stack_sources(self):
         reply, _, trace = await self.replay(BAD)
-        self.assertNotIn("verified_answer", [e["stage"] for e in trace])
-        self.assertIn("云迹", reply)
+        self.assertEqual(reply,BAD)
+        self.assertNotIn("lesson_gap", [e["stage"] for e in trace])
 
 
 class LessonRules(unittest.TestCase):

@@ -676,14 +676,13 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(router.previous[2], (None, None))
         self.assertIn("search_public_reference", [tool["name"] for tool in provider.requests[0]["tools"]])
 
-    async def test_quantitative_tradeoff_retries_a_draft_with_no_calculation(self):
+    async def test_quantitative_tradeoff_accepts_model_selected_calculations(self):
         question = "玩阿戈尔找100灵巧还是找进阶克莱门莎？如果找100灵就来不及进阶的话。"
         scenarios = [
             {"base_attack": 840, "defense": 800, "elite": False, "agility_layers": 100, "trials": 8},
             {"base_attack": 954, "defense": 800, "elite": True, "trials": 8},
         ]
         provider = TracingProvider([
-            ModelTurn("优先进阶。", [], []),
             ModelTurn("", [ToolCall("simulate_clementia_s3", json.dumps(scenario), str(i))
                            for i, scenario in enumerate(scenarios)], []),
             ModelTurn("两边的单轮总伤已经算出。", [], []),
@@ -693,9 +692,8 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
         reply = await assistant.answer(question, "group", "member")
 
         self.assertEqual(reply, "两边的单轮总伤已经算出。")
-        self.assertEqual(len(provider.requests), 3)
-        self.assertIn("先调用适用的本地计算工具", provider.requests[1]["instructions"])
-        results = [json.loads(result["output"]) for result in provider.requests[2]["history"][-2:]]
+        self.assertEqual(len(provider.requests), 2)
+        results = [json.loads(result["output"]) for result in provider.requests[-1]["history"][-2:]]
         self.assertTrue(all(result["trials"] == 8 for result in results))
         self.assertNotEqual(results[0]["mean_dps"], results[1]["mean_dps"])
 
@@ -929,7 +927,7 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("reviewer",prompt)
             self.assertEqual(len(provider.requests),2)
 
-    async def test_conversion_conflict_is_visible_once_unless_the_model_used_an_alternative(self):
+    async def test_conversion_reply_preserves_model_conditions_without_redraft(self):
         for mode in ("answered", "partial", "alternative"):
             with self.subTest(mode=mode):
                 fields = dict(title="转职", completion="answered", conclusion="按这档条件比较。", blocks=[])
@@ -945,15 +943,12 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
                 bot = Assistant(provider, SampleStore(), public_search=False)
                 with capture_report(True) as report, capture_answer_receipt() as receipt:
                     answer = await bot.answer("六叙转谢还是转维？这次谢拉格改到125层。", "g", "member")
-                if mode == "answered":
-                    self.assertEqual(len(provider.requests), 3)
-                    self.assertIn("谢拉格 125 层", report.conclusion)
-                    self.assertIn("谢拉格 100 层", report.conclusion)
-                    self.assertEqual(answer.count("待核对的判断"), 1)
-                    self.assertFalse(any(e["stage"] == "verified_answer" for e in receipt.trace))
-                else:
-                    self.assertNotIn("待核对的判断", answer)
-                    self.assertEqual(len(provider.requests), 2)
+                self.assertEqual(len(provider.requests), 2)
+                self.assertEqual(report.conclusion, fields["conclusion"])
+                self.assertIsNone(receipt.failure)
+                self.assertNotIn("待核对的判断", answer)
+                if mode == "alternative":
+                    self.assertIn(fields["alternative"], answer)
 
     async def test_conversion_with_supplied_setup_gets_skill_and_calculates_actual_inputs(self):
         inputs = {"kjerag_layers": 150, "victoria_layers": 60, "cold_damage_share": 0.5}
@@ -979,7 +974,6 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
         }), str(attack)) for attack in (1200, 1300)]
         provider = TracingProvider([
             ModelTurn("", packets, []),
-            ModelTurn("只说了两刀的伤害。", [], []),
             ModelTurn("", [conversion], []),
             ModelTurn("已比较转谢和转维。", [], []),
         ])
@@ -990,7 +984,7 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
         reply = await assistant.answer("叙转谢还是转维", "group", "member")
 
         self.assertEqual(reply, "已比较转谢和转维。")
-        self.assertIn("compare_secondary_conversion", provider.requests[2]["instructions"])
+        self.assertEqual(len(provider.requests), 3)
 
     async def test_explicit_no_chart_keeps_conversion_table(self):
         for choice, count in [("只看表，不出图", 0), ("画图。算了，改成只要表格", 0), ("", 2), ("给张图", 2)]:
@@ -1020,8 +1014,7 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(chart.connect_points for chart in charts))
 
     async def test_equal_damage_function_followup_requires_the_battle_engine(self):
-        provider = TracingProvider([ModelTurn("两个人差不多。", [], []),
-                                    ModelTurn("部分完成，未能测出等伤关系。", [], [])])
+        provider = TracingProvider([ModelTurn("未能测出等伤关系。", [], [])])
         question = "别的都不变，乌萨斯400层229迅捷，只变奥术和灵巧的话，要求奥尔加和塔露拉伤害差不多，大致奥术和灵巧层数是什么函数关系，每个boss每个阶段都给一张函数图，不需要再列伤害表格"
         with tempfile.TemporaryDirectory() as directory:
             memory = GroupMemory(Path(directory) / "memory.sqlite3")
@@ -1069,7 +1062,6 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
                 ToolCall("evaluate_covenant", '{"covenant":"炎","layers":100,"member_count":3}', "initial"),
                 ToolCall("evaluate_covenant", '{"covenant":"炎","layers":100,"member_count":6}', "extended"),
             ], []),
-            ModelTurn("一定要开六炎。", [], []),
             ModelTurn("部分完成。只查了盟约，没有得到可核对的计算结果。", [], []),
         ])
         assistant = Assistant(provider, SampleStore(), public_search=False)
@@ -1150,7 +1142,6 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
         provider = TracingProvider([
             ModelTurn("", [ToolCall("simulate_clementia_s3", json.dumps(scenario), str(i))
                            for i, scenario in enumerate(scenarios)], []),
-            ModelTurn("一直选精锐。", [], []),
             ModelTurn("部分完成。只有技能期数据，没有得到可核对的累计伤害。", [], []),
         ])
         assistant = Assistant(provider, SampleStore(), public_search=False)
@@ -1159,7 +1150,7 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertIn("没有得到可核对的累计伤害", reply)
         self.assertNotIn("选精锐", reply)
-        self.assertEqual(len(provider.requests), 3)
+        self.assertEqual(len(provider.requests), 2)
 
     async def test_whole_window_comparison_requires_damage_from_ordinary_attacks(self):
         overall = {"base_attack": 954, "swallowed_attack": 4700, "defense": 800,
@@ -1171,7 +1162,7 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
             }), str(elite)) for elite in (False, True)], [])
 
         provider = TracingProvider([
-            compare(), ModelTurn("只看首轮技能，选精锐。", [], []), compare(battle_duration_s=60),
+            compare(), compare(battle_duration_s=60),
             ModelTurn("已计算 60 秒窗口的技能和普攻。", [], []),
         ])
         assistant = Assistant(provider, SampleStore(), public_search=False)
@@ -1179,7 +1170,7 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
         reply = await assistant.answer("比较普通和精锐克莱门莎的整场60秒累计伤害，计入普攻。", "group", "member")
 
         self.assertEqual(reply, "已计算 60 秒窗口的技能和普攻。")
-        self.assertEqual(len(provider.requests), 4)
+        self.assertEqual(len(provider.requests), 3)
         self.assertTrue(all("battle_window" in json.loads(row["output"]) for row in provider.requests[-1]["history"][-2:]))
 
     async def test_group_report_is_arranged_in_the_same_model_turn_as_the_explanation(self):
@@ -1259,7 +1250,6 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
             ModelTurn("", [ToolCall("calculate_damage_packet", json.dumps({
                 "attack": amount, "damage_type": "physical", "mitigation_stat": 100,
             }), str(amount)) for amount in (500, 800)], []),
-            ModelTurn("选攻击高的。", [], []),
             ModelTurn("部分完成。单次伤害缺少时间分母，没有得到可核对的计算结果。", [], []),
         ])
         assistant = Assistant(provider, SampleStore(), public_search=False)
@@ -1270,7 +1260,7 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all("error" not in result for result in results))
         self.assertIn("没有得到可核对的计算结果", reply)
 
-    async def test_battle_crossover_rejects_invented_baseline_damage(self):
+    async def test_battle_crossover_does_not_offer_placeholder_calculator(self):
         estimates = {
             "baseline": 100,
             "combatants": [
@@ -1280,7 +1270,6 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
         }
         provider = TracingProvider([
             ModelTurn("", [ToolCall("compare_damage_windows", json.dumps(estimates), "sample")], []),
-            ModelTurn("估计 226 层就能超过贝洛内。", [], []),
             ModelTurn("部分完成。给定的假设无法确定整场伤害。", [], []),
         ])
         assistant = Assistant(provider, SampleStore(), public_search=False,
@@ -1396,7 +1385,7 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
         question = "空弦、华法琳、佩佩、霍尔海雅、阿米娅都留在常驻池的概率？"
         with capture_report(True, show_citations=False) as report:
             reply = await assistant.answer(question, "group", "member")
-        self.assertIn("14,616 / 116,424", reply)
+        self.assertIn("14616", str(provider.requests[1]["history"]).replace(",", ""))
         self.assertTrue(reply.startswith("五人同时留池看联合事件。"))
         self.assertEqual(len(provider.requests), 2)
 

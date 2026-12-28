@@ -179,7 +179,7 @@ class MeasuredRecovery(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(receipt.failure, receipt.trace)
         self.assertIn("19.85%", reply)
         self.assertIn("27.37%", reply)
-        self.assertTrue(any(e["stage"] == "evidence_advisory" for e in receipt.trace))
+        self.assertFalse(any(e["stage"] == "evidence_advisory" for e in receipt.trace))
         self.assertTrue(reply.startswith(incorrect.text))
 
 

@@ -27,13 +27,12 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
             reply = await assistant.answer(question, "group", "user")
         return reply, receipt, provider.requests
 
-    async def test_multi_match_recovers_from_single_result(self):
+    async def test_multi_match_does_not_rewrite_prose(self):
         wrong = "只有真理。"
         reply, receipt, _ = await self.answer("奥术和乌萨斯双盟约干员有哪些？几阶？", [wrong, wrong])
         self.assertFalse(receipt.failure, receipt.trace)
-        self.assertIn("真理（2 阶）", reply)
-        self.assertIn("塔露拉（6 阶）", reply)
-        self.assertTrue(any(e["stage"] == "evidence_advisory" for e in receipt.trace))
+        self.assertEqual(reply,wrong)
+        self.assertFalse(any(e["stage"] == "evidence_advisory" for e in receipt.trace))
         self.assertTrue(reply.startswith(wrong))
 
     async def test_claimed_tool_call_cannot_replace_grounded_lookup(self):
@@ -45,13 +44,12 @@ class WorkflowTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("DSML", str(requests[-1]["history"]))
         self.assertFalse(requests[-1]["tools"])
 
-    async def test_listing_supplements_conditional_sources(self):
+    async def test_conditional_sources_are_supplied_to_model(self):
         q = "所有能叠奇迹的干员"
         self.assertEqual(lessons.listing_request(q), "奇迹")
         reply, receipt, _ = await self.answer(q, [GOOD])
         self.assertFalse(receipt.failure, receipt.trace)
-        for name in ("华法琳", "塞雷娅", "淬羽赫默", "空弦", "云迹"):
-            self.assertIn(name, reply)
+        self.assertEqual(reply,GOOD)
         direct = lessons.stack_sources(self.store, "奇迹")
         names = "、".join(lessons.required_names(direct))
         self.assertTrue(lessons.listing_gap(direct, "只有" + names + "能叠奇迹"))

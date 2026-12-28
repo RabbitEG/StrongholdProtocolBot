@@ -69,8 +69,8 @@ class SharedStockReplay(unittest.IsolatedAsyncioTestCase):
             return ModelTurn("",[ToolCall(SHOP_NAME, json.dumps(dict(operator="空弦", level=level,
                 banned_covenants=[], taken_copies=n)), f"{level}-{n}") for level in (3,4)],[])
         receipt, reply, provider = await test_shop_stock.ShopReplyTest.run_reply(self, [
-            request(0), ModelTurn("满库存每排期望为8.83和9.89。", [], []),
+            request(0),
             request(13), ModelTurn("按社区模型，空弦每种36张，剩23张，三本平均13.45面，四本平均15.14面。", [], [])], QUESTION)
-        self.assertIn("taken_copies", provider.requests[2]["instructions"])
+        self.assertIn("taken_copies", str(provider.requests[2]))
         self.assertIn("verified_answer",[x["stage"] for x in receipt.trace])
         self.assertIn("15.14", reply)

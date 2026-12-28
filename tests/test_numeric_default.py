@@ -59,9 +59,8 @@ def tool_turn(name, /, **arguments):
 
 
 class NumericDefaultTest(unittest.IsolatedAsyncioTestCase):
-    async def test_vague_stronghold_question_requires_verified_work_before_answer(self):
+    async def test_vague_stronghold_question_supports_numeric_tools(self):
         provider = ScriptedProvider(
-            ModelTurn("光凭感觉挺合适。", [], []),
             tool_turn("evaluate_covenant", covenant="奥术", layers=100, member_count=2),
             ModelTurn("2 名奥术干员、100 层时，单次附伤是攻击力的 60%。", [], []),
         )
@@ -80,9 +79,8 @@ class NumericDefaultTest(unittest.IsolatedAsyncioTestCase):
         tool_output = json.loads(provider.requests[-1]["history"][-1]["output"])
         self.assertEqual(tool_output["base"]["additional_arts_damage_attack_percent"], 60)
 
-    async def test_lookup_label_still_requires_a_real_lookup_or_calculation(self):
+    async def test_lookup_label_supports_a_real_lookup(self):
         provider = ScriptedProvider(
-            ModelTurn("初始技力肯定是 999。", [], []),
             tool_turn("lookup_operator", name="克莱门莎", skill_number=3),
             ModelTurn("克莱门莎第 3 技能的初始技力是 28，消耗 48。", [], []),
         )
@@ -98,10 +96,9 @@ class NumericDefaultTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any(event.get("tool") == "lookup_operator" and event.get("success")
                             for event in receipt.trace))
 
-    async def test_failed_local_tool_does_not_unlock_answer(self):
+    async def test_failed_local_tool_is_logged_separately_from_delivery(self):
         provider = ScriptedProvider(
             tool_turn("evaluate_covenant", covenant="错误盟约", layers=100, member_count=2),
-            ModelTurn("伤害肯定多 99999。", [], []),
             ModelTurn("部分完成。工具报错，缺少有效层数数据。", [], []),
         )
         assistant = Assistant(provider, LocalTestStore(), public_search=False, require_numeric_workflow=True)
@@ -109,17 +106,17 @@ class NumericDefaultTest(unittest.IsolatedAsyncioTestCase):
         with capture_answer_receipt() as receipt:
             answer = await assistant.answer("卫戍协议的奥术说说呗？", "group", "member")
 
-        self.assertEqual(len(provider.requests), 3)
+        self.assertEqual(len(provider.requests), 2)
         self.assertIn("自动", provider.requests[-1]["instructions"])
         self.assertNotIn("99999", answer)
-        self.assertTrue(receipt.failure)
+        self.assertIsNone(receipt.failure)
         self.assertTrue(any(event.get("tool") == "evaluate_covenant" and event.get("success") is False
                             for event in receipt.trace))
 
     async def test_unmodeled_battle_comparison_keeps_verified_partial_numbers(self):
         provider = ScriptedProvider(
             tool_turn("evaluate_covenant", covenant="奥术", layers=400, member_count=3),
-            ModelTurn("部分完成。还缺少整场伤害。", [], []),
+            ModelTurn("按三奥术算出180%。\n\n还缺少整场伤害。", [], []),
         )
         assistant = Assistant(provider, LocalTestStore(), public_search=False, require_numeric_workflow=True)
 
@@ -142,7 +139,6 @@ class NumericDefaultTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_base_game_combat_math_still_uses_local_tool_without_web_access(self):
         provider = ScriptedProvider(
-            ModelTurn("直接猜是 999 点。", [], []),
             tool_turn("calculate_damage_packet", attack=1000, mitigation_stat=250, damage_type="physical"),
             ModelTurn("这次命中的物理伤害是 750 点。", [], []),
         )

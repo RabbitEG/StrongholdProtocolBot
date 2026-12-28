@@ -388,7 +388,7 @@ class UpstreamEngineTests(unittest.IsolatedAsyncioTestCase):
         assistant = Assistant(provider, self.store, router=Router(), battle_engine=self.engine, require_numeric_workflow=True)
         answer = await assistant.answer("蕾缪安能稳定打三格外，带精准狙击镜还是空装备，打固定靶哪个60秒累计伤害高？只看理想输出。",
                                         "irrelevant", "tester")
-        self.assertIn("尚无 3 格外的有效对照", answer)
+        self.assertIn("无法在现有站位", answer)
         self.assertEqual(provider.turn, 4)
 
     def test_input_enforces_gear_and_actual_activation(self):
@@ -587,12 +587,11 @@ class UpstreamEngineTests(unittest.IsolatedAsyncioTestCase):
                     self.test.assertIn(BATTLE_NAME, {tool["name"] for tool in tools})
                     partial = dict(args, plans=args["plans"][:2])
                     return ModelTurn("", [ToolCall(BATTLE_NAME, json.dumps(partial), "two_slots")], [])
-                if self.calls == 2 or not self.resubmit:
+                if self.calls == 2:
                     measured = json.loads(history[-1]["output"])
                     self.test.assertEqual(measured["skills_missing_for_comparison"], {name: [3]})
-                    return ModelTurn("过早的选技结论", [], [])
-                if self.calls == 3:
-                    self.test.assertIn("补齐", instructions)
+                    if not self.resubmit:
+                        return ModelTurn("目前只拿到两组数据。", [], [])
                     return ModelTurn("", [ToolCall(BATTLE_NAME, json.dumps(args), "all_slots")], [])
                 measured = json.loads(history[-1]["output"])
                 self.test.assertNotIn("skills_missing_for_comparison", measured)
@@ -606,11 +605,11 @@ class UpstreamEngineTests(unittest.IsolatedAsyncioTestCase):
                 assistant = Assistant(provider, self.store, public_search=False, router=Router(), battle_engine=self.engine,
                                       require_numeric_workflow=True)
                 reply = await assistant.answer("异拉 S1/S2/S3 分别打固定靶，测45秒累计伤害，只看理想输出。", "group", "tester")
-                self.assertNotIn("过早的选技结论", reply)
+                self.assertEqual(provider.calls, 3 if resubmit else 2)
                 if resubmit:
                     self.assertIn("已实测 S1、S2、S3", reply)
                 else:
-                    self.assertIn(f"同条件对照还缺 {name} S3", reply)
+                    self.assertEqual(reply, "目前只拿到两组数据。")
 
     def test_scope_exact_boundary_and_repeatable_hit_timeline(self):
         inside = self.engine.run(BATTLE_NAME, fixed_scope_input(6))

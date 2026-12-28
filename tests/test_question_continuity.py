@@ -31,7 +31,7 @@ class ChainedQuestions(unittest.IsolatedAsyncioTestCase):
         report = ModelTurn("S3累计伤害200，S1累计伤害100，提升100%。" + tag, [], [])
         turns = []
         for index, args in enumerate(runs):
-            turns.extend([ModelTurn("", [experiment(args, str(index))], []), report])
+            turns.append(ModelTurn("", [experiment(args, str(index))], []))
         model = TracingProvider(turns+[report]*3)
         engine = RecordedEngine()
         # Exercise a fresh Assistant and database connection after every turn.

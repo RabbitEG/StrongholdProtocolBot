@@ -84,7 +84,6 @@ class MixedFlow(unittest.IsolatedAsyncioTestCase):
                      events={"助力":dict(count=dict(operators=dict(covenants=["助力"])),at_least=2)})
         provider = TracingProvider([
             ModelTurn("",[ToolCall(NAME,json.dumps({"query":wrong}),"a")],[]),
-            ModelTurn(json.dumps({"completion":"answered","conclusion":"概率12.02%","answer":"概率12.02%"}),[],[]),
             ModelTurn("联合概率为24.01%，共27,951 / 116,424。",[],[])])
         app=Assistant(provider,Roster(),router=MixedRouter(),public_search=False,require_numeric_workflow=True)
         app._conversation(("g","a")).exchanges.append((Topic.STRONGHOLD,prior,"旧题专有条件"))
@@ -94,4 +93,4 @@ class MixedFlow(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("旧题专有条件",str(first["history"]))
         self.assertIn("联合概率",first["instructions"])
         self.assertIn("24.01%",result)
-        self.assertEqual(len(provider.requests),3)
+        self.assertEqual(len(provider.requests),2)

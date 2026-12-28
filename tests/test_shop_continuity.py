@@ -338,7 +338,6 @@ class AmbiguousShopReplay(unittest.IsolatedAsyncioTestCase):
         provider = TracingProvider(
             [
                 ModelTurn("", [tool("old", missed_rows=5)], []),
-                ModelTurn("之前五排未中，概率是19.85%。", [], []),
                 ModelTurn("", [tool("seen", seen_rows=3), tool("first", first_hit_row=3)], []),
                 ModelTurn(answer, [], []),
             ]
@@ -356,8 +355,7 @@ class AmbiguousShopReplay(unittest.IsolatedAsyncioTestCase):
         with capture_answer_receipt() as receipt:
             reply = await assistant.answer("前三排就出了呢", "group", "member")
         self.assertIn("verified_answer", [e["stage"] for e in receipt.trace], (reply, receipt.trace))
-        self.assertEqual(len(provider.requests), 4)
-        self.assertIn("可能指", provider.requests[2]["instructions"])
+        self.assertEqual(len(provider.requests), 3)
         self.assertIn(answer, reply)
 
 

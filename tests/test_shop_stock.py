@@ -112,24 +112,23 @@ class ShopReplyTest(unittest.IsolatedAsyncioTestCase):
             reply = await assistant.answer(question, "group", "member")
         return receipt, reply, provider
 
-    async def test_completed_stock_reply_can_correct_an_unsupported_player_count(self):
+    async def test_stock_scope_guidance_precedes_answer(self):
         draft = json.dumps(dict(title="常驻库存", completion="answered", blocks=[],
                                 conclusion="每种10张，两人共享。"), ensure_ascii=False)
         corrected = "按社区模型，六阶每种共享初始库存为10张。"
         receipt, reply, provider = await self.run_reply([
             ModelTurn(draft, [], []), ModelTurn(corrected, [], []),
         ], "六本卡池里每张牌有几张")
-        self.assertEqual(len(provider.requests), 2)
-        self.assertTrue(any(e["stage"] == "evidence_advisory" and "共享人数" in str(e["issues"])
-                            for e in receipt.trace))
-        self.assertEqual(reply, corrected)
+        self.assertEqual(len(provider.requests), 1)
+        self.assertIsNone(receipt.failure)
+        self.assertIn("两人共享",reply)
+        self.assertIn("共享人数",provider.requests[0]["instructions"])
 
-    async def test_repeated_player_claim_is_flagged_without_changing_stock(self):
+    async def test_stock_reply_is_not_rewritten(self):
         draft = ModelTurn("每种16张，四人共享。", [], [])
         receipt, reply, provider = await self.run_reply([draft, draft], "五阶每种几张？")
-        self.assertEqual(len(provider.requests), 2)
-        self.assertNotIn("verified_answer", [e["stage"] for e in receipt.trace])
-        self.assertIn("共享人数", reply.splitlines()[0])
+        self.assertEqual(len(provider.requests), 1)
+        self.assertEqual(reply,draft.text)
         self.assertIn("16张", reply)
 
     async def test_shop_search_deduplicates_equivalent_queries(self):
@@ -142,27 +141,25 @@ class ShopReplyTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("already_returned", provider.requests[1]["history"][-1]["output"])
         self.assertIsNone(receipt.failure)
 
-    async def test_stock_cannot_pass_with_only_ordinary_probability(self):
+    async def test_stock_answer_does_not_force_additional_tools(self):
         args = dict(operator="逻各斯", level=6, banned_covenants=[])
         bad = ModelTurn("库存未核实，假设每种6张，每次卖掉和精锐后卖相比。", [], [])
         receipt, reply, _ = await self.run_reply([
             ModelTurn("", [ToolCall(SHOP_NAME, json.dumps(args), "shop")], []), bad,
             ModelTurn("部分完成，只有普通概率，缺少出售对照。", [], []),
          ], "六本每种多少张，满奇迹保底格，拿一张就卖和精锐后卖哪个期望高？")
-        self.assertNotIn("verified_answer", [x["stage"] for x in receipt.trace])
-        self.assertIn("partial_answer", [x["stage"] for x in receipt.trace])
-        self.assertIn("10张", reply)
-        self.assertNotIn("每种6张", reply)
+        self.assertIsNone(receipt.failure)
+        self.assertEqual(reply,bad.text)
+        self.assertNotIn("partial_answer", [x["stage"] for x in receipt.trace])
 
     async def test_stock_repair_and_reuse(self):
         args = dict(operator="逻各斯", level=6, banned_covenants=[])
         receipt, reply, provider = await self.run_reply([
             ModelTurn("", [ToolCall(SHOP_NAME, json.dumps(args), "shop")], []),
-            ModelTurn("只看留池率。", [], []),
             ModelTurn("", [ToolCall(SHOP_NAME, json.dumps(dict(args, tier_draws=100, tier_size=14)), "sale")], []),
             ModelTurn("社区模型每种10张，14种时刷100次，单卖71.43层，精锐卖83.07层，多16.30%。", [], []),
         ], "六本卡每种有多少张，比如逻各斯，按14种六本，满奇迹六本D，只考虑100奇迹的那一个六本，每次精锐后卖掉和拿一个就卖掉，D同样次数哪个叠层期望高？")
-        self.assertEqual(len(provider.requests), 4)
+        self.assertEqual(len(provider.requests), 3)
         self.assertIn("tier_draws", provider.requests[2]["instructions"])
         self.assertIn("verified_answer", [x["stage"] for x in receipt.trace])
         self.assertIn("16.30%", reply)

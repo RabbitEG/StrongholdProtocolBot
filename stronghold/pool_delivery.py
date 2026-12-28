@@ -84,6 +84,9 @@ def review(question, names, tools, observed=None):
         if not witnessed:
             return PoolReview([], f"本局普通商店已出现{observed}，请以其留池为 query.given，再用 metric.operators.names 查同一人。")
         return PoolReview(witnessed)
+    if equipment_shop.operator_gift(question):
+        # A shop result cannot establish the distribution of an on-gain reward.
+        return PoolReview(queries, "" if computed else equipment_shop.GIFT_GUIDE, derived=True)
     question = _EXPLANATION.sub("", question)
     conditional_requested = bool(_CONDITION.search(question))
     if not numeric:

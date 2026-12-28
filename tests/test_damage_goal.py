@@ -85,11 +85,10 @@ class DamageGoalTest(unittest.IsolatedAsyncioTestCase):
     async def test_fixed_inputs_cannot_prove_threshold_and_can_be_repaired(self):
         case = dict(kind="true", label="独立段", attack=250000)
         await self.run_question("反推首次取消的条件", route("hit_threshold"),
-                                scan(cases=[case], max_x=999), ModelTurn("未达到", [], []),
+                                scan(cases=[case], max_x=999),
                                 scan(cases=[dict(case, attack_step=500)], max_x=999),
                                 ModelTurn("第100档首次取消", [], []))
-        self.assertEqual(len(self.provider.requests), 4)
-        self.assertIn("0/1", self.provider.requests[2]["instructions"])
+        self.assertEqual(len(self.provider.requests), 3)
         self.assertIn("第100档", self.result)
         self.assertIn("verified_answer", {e["stage"] for e in self.trace})
 
@@ -98,8 +97,8 @@ class DamageGoalTest(unittest.IsolatedAsyncioTestCase):
         await self.run_question("这两套分别怎样？", route("hit", compare=True),
                                 scan(cases=[case, dict(case, label="重命名")], defense=0))
         self.assertNotIn("verified_answer", {e["stage"] for e in self.trace})
-        self.assertIn("1/2", self.result)
-        self.assertIn("方案一", self.result)
+        self.assertEqual(self.result,"无法补充")
+        self.assertIn("方案一",str(self.provider.requests[-1]["history"]))
 
     def test_proof_must_match_metric(self):
         case = dict(kind="true", label="物理以外", attack=200000)
@@ -122,12 +121,12 @@ class DamageGoalTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("x=0 首次取消", partial)
         self.assertIn("至 x=5 未取消，末档 150", partial)
 
-    async def test_model_partial_preserves_the_option_to_resume(self):
+    async def test_model_partial_is_not_a_runtime_failure(self):
         case = dict(kind="true", label="甲", attack=180000)
         await self.run_question("两种取值各打多少？", route("hit", compare=True),
                                 scan(cases=[case]), ModelTurn("部分完成。", [], []),
                                 scan(cases=[dict(case, label="乙", attack=190000)]), ModelTurn("两组已算完", [], []))
-        self.assertIn("partial_answer", {e["stage"] for e in self.trace})
+        self.assertNotIn("partial_answer", {e["stage"] for e in self.trace})
         self.assertEqual(len(self.provider.requests), 2)
         self.assertNotIn("两组已算完", self.result)
 

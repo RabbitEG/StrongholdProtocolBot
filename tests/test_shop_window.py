@@ -358,7 +358,7 @@ class ShopWindowTests(unittest.TestCase):
 
 
 class ShopVerdictReplay(unittest.IsolatedAsyncioTestCase):
-    async def test_review_answered_report_and_keep_disputed_claim_behind_the_observation(self):
+    async def test_model_owns_probability_conclusiond_claim_behind_the_observation(self):
         import json
         from stronghold.assistant import Assistant
         from stronghold.report_layout import capture_report
@@ -374,17 +374,12 @@ class ShopVerdictReplay(unittest.IsolatedAsyncioTestCase):
                 return reply(json.dumps(dict(title="再刷的把握", conditions=[], completion="answered", blocks=[],
                     conclusion=verdict + "。三本前11排没出空弦，按满库存再看20排有49.55%。"), ensure_ascii=False))
             model = TracingProvider([call(SHOP_NAME, operator="空弦", level=3, missed_rows=11, rows=20,
-                                          banned_covenants=[]), draft("能过半"), draft("未过半" if corrected else "能过半")])
+                                          banned_covenants=[]), draft("未过半" if corrected else "能过半")])
             router = TopicRouter(mode="model", model_primary=TracingProvider([response(paths=["shop"])]))
             self.addAsyncCleanup(router.aclose)
             bot = Assistant(model, store, router=router, require_numeric_workflow=True, public_search=False)
             with capture_report(True) as report:
                 await bot.answer("三本前十一排没见空弦，接着看二十排至少中一张概率过半吗？", "group", "user")
-            self.assertEqual(len(model.requests), 3)
-            self.assertIn("49.55%，低于 50%", model.requests[-1]["instructions"])
-            if corrected:
-                self.assertTrue(report.conclusion.startswith("未过半"))
-                self.assertNotIn("待核对的判断", str(report.layout))
-            else:
-                self.assertIn("49.55%，低于 50%", report.conclusion)
-                self.assertIn("待核对的判断 · 能过半", str(report.layout))
+            self.assertEqual(len(model.requests), 2)
+            self.assertTrue(report.conclusion.startswith("未过半" if corrected else "能过半"))
+            self.assertNotIn("待核对的判断", str(report.layout))

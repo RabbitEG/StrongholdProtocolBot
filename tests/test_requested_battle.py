@@ -172,7 +172,7 @@ class RequestedBattle(unittest.IsolatedAsyncioTestCase):
                                             previous=previous, followup=True)
             self.assertEqual(self.verified(trace), seconds == 45, trace)
 
-    async def test_persistent_mismatch_is_visible_in_structured_report_until_corrected(self):
+    async def test_mismatch_does_not_overwrite_structured_report_until_corrected(self):
         q = "三奥术200层，逻各斯对固定靶打满80秒，比较两种方案累计伤害。"
         claim = "实测结果显示，80秒时第二种方案更高。"
         doc = json.dumps(dict(title="对照", conclusion=claim, completion="answered",
@@ -182,12 +182,10 @@ class RequestedBattle(unittest.IsolatedAsyncioTestCase):
         with capture_report(True) as report:
             text, trace, runs = await self.answer(q, [stale], draft=doc)
             self.assertFalse(self.verified(trace))
-            self.assertEqual((len(self.model_requests),len(runs)),(3,1))
-            self.assertIn("80 战斗秒",report.conclusion)
-            self.assertIn("60 战斗秒",report.conclusion)
-            self.assertEqual(report.layout[0][1],"待核对的判断 · " + claim)
-            self.assertEqual(report.layout[1][1],"原有讨论。")
-            self.assertEqual(text.count("实测条件核对"),1)
+            self.assertEqual((len(self.model_requests),len(runs)),(2,1))
+            self.assertEqual(report.conclusion,claim)
+            self.assertEqual(report.layout[0][1],"原有讨论。")
+            self.assertNotIn("实测条件核对", text)
         for queries in ([stale,good], [good], [good,stale]):
             with capture_report(True):
                 text, trace, _ = await self.answer(q, queries, draft=doc)
@@ -205,11 +203,9 @@ class RequestedBattle(unittest.IsolatedAsyncioTestCase):
         with capture_report(True) as report:
             text, trace, _ = await self.answer(q, [old], previous=previous, followup=True, draft=doc)
             self.assertFalse(self.verified(trace))
-            self.assertEqual(len(self.model_requests), 3)
-            self.assertIn("奥术 235 层", self.model_requests[2]["instructions"])
-            self.assertIn("200 层", report.conclusion)
-            self.assertIn("待核对的判断", report.layout[0][1])
-            self.assertIn("实测条件核对", text)
+            self.assertEqual(len(self.model_requests), 2)
+            self.assertEqual(report.conclusion,claim)
+            self.assertNotIn("待核对的判断",text)
         with capture_report(True):
             text, trace, _ = await self.answer(q, [old, new], previous=previous, followup=True, draft=doc)
             self.assertTrue(self.verified(trace))
@@ -231,15 +227,15 @@ class RequestedBattle(unittest.IsolatedAsyncioTestCase):
                 p["target_values"]["fixed"]["timeline"] = p["timeline"]
                 p["fights"][0]["timeline"] = [dict(t=t, leader_damage=v) for t, v in zip(times, p["timeline"])]
             return result
-        for rate, expected in ((80, "40 战斗秒没有采样"), (40, "「S3」多 50.000 点")):
+        for rate in (80,40):
             good = [experiment(dict(request(seconds=80), sample_every_s=rate), 'good')]
             wrong = [experiment(dict(request(seconds=80, resist=20), sample_every_s=120-rate), 'wrong')]
             for queries in ([good, wrong], [wrong, good]):
                 with self.subTest(rate=rate, queries=queries[0][0].call_id), \
                      patch(__name__ + ".measured", side_effect=timeline), capture_report(True) as report:
                     text, trace, runs = await self.answer(q, queries, draft=doc)
-                    self.assertIn(expected, report.conclusion)
-                    self.assertIn(expected, text)
+                    self.assertEqual(report.conclusion,claim)
+                    self.assertIn(claim,text)
                     self.assertEqual(len(runs), 2)
 
 if __name__ == '__main__':

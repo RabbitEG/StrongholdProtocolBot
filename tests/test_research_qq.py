@@ -249,12 +249,12 @@ result=dict(cases=[row],initial=dict(conditions='抽三次',metric='命中至少
 
         class Script(TracingProvider):
             async def request(self, *args, **kwargs):
-                if len(self.requests) == 4:
+                if len(self.requests) == 3:
                     await asyncio.wait_for(preview_received.wait(), 3)
                 return await super().request(*args, **kwargs)
 
         provider = Script([
-            call(name, victoria_layers=60), reply("维多利亚 80 层时，贝洛内示例的持平点是 49%。"),
+            call(name, victoria_layers=60),
             call(name, victoria_layers=80), call(name, victoria_layers=120, baseline_damage=1000),
             reply("维多利亚 80 层时，贝洛内示例的持平点是 64.04%。"),
         ])
@@ -298,7 +298,7 @@ result=dict(cases=[row],initial=dict(conditions='抽三次',metric='命中至少
                 await self.post("/appendix -task T1 -v 1", user=MEMBER + 1)
                 self.assertTrue(render.call_args.kwargs["details"])
                 self.assertEqual(render.call_args.args[0].components, report.components)
-                self.assertEqual(len(provider.requests), 5)
+                self.assertEqual(len(provider.requests), 4)
 
     async def test_new_questions_never_replace_or_propose_edits_to_running_jobs(self):
         gate, started = asyncio.Event(), asyncio.Event()
@@ -366,7 +366,7 @@ result=dict(cases=[row],initial=dict(conditions='抽三次',metric='命中至少
         from tests.test_route_paths import response
 
         model = TracingProvider([
-            call("compare_secondary_conversion", victoria_layers=80), reply("维多利亚80层时约在64.04%持平。"),
+            call("compare_secondary_conversion", victoria_layers=80),
             call("compare_secondary_conversion", victoria_layers=120), reply("维多利亚120层时约在94.12%持平。"),
         ])
         router = TopicRouter(mode="model", model_primary=TracingProvider([
@@ -398,7 +398,7 @@ result=dict(cases=[row],initial=dict(conditions='抽三次',metric='命中至少
                 self.assertIn("94.12%", current.plan["research"]["preview"])
                 self.assertNotIn("64.04%", current.plan["research"]["preview"])
                 self.assertIn("94.12%", self.last())
-                self.assertEqual(len(model.requests), 4)
+                self.assertEqual(len(model.requests), 3)
             finally:
                 gate.set()
 

@@ -93,27 +93,25 @@ class SkillFactGuardIntegration(unittest.IsolatedAsyncioTestCase):
             answer = await assistant.answer(question, "g", "u")
         return answer, receipt.trace
 
-    async def test_lookup_wrong_claim_is_corrected_before_verified_answer(self):
+    async def test_lookup_returns_the_first_model_reply(self):
         model = FakeModel()
         answer, trace = await self.ask("lookup", model)
-        self.assertGreaterEqual(model.answers, 2)
-        self.assertEqual(answer, CORRECT)
-        self.assertIn("verified_answer", [event["stage"] for event in trace])
-        self.assertNotIn(WRONG, answer)
+        self.assertEqual(model.answers,1)
+        self.assertEqual(answer,WRONG)
+        self.assertNotIn("partial_answer",[e["stage"] for e in trace])
 
-    async def test_panel_routing_also_checks_the_skill_not_just_formula(self):
+    async def test_panel_tool_does_not_force_a_second_reply(self):
         model = FakeModel(panel_tool=True)
         answer, trace = await self.ask("panel", model)
-        self.assertGreaterEqual(model.answers, 2)
-        self.assertEqual(answer, CORRECT)
-        self.assertIn("verified_answer", [event["stage"] for event in trace])
-        self.assertNotIn(WRONG, answer)
+        self.assertEqual(model.answers,1)
+        self.assertEqual(answer,WRONG)
+        self.assertEqual(len(model.requests), 1 + int(model.tool_used))
 
-    async def test_repeated_incorrect_claim_is_never_verified(self):
+    async def test_no_retry_loop_on_skill_wording(self):
         model = FakeModel(wrong_forever=True)
         answer, trace = await self.ask("lookup", model)
-        self.assertNotIn("verified_answer", [event["stage"] for event in trace])
-        self.assertNotEqual(answer, WRONG)
+        self.assertEqual(answer,WRONG)
+        self.assertNotIn("evidence_advisory", [e["stage"] for e in trace])
 
     async def test_other_skill_really_adds_attack(self):
         class GoodModel(TracingProvider):

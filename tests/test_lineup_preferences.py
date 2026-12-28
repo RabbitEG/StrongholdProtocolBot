@@ -72,8 +72,8 @@ class LineupPreferences(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(event["skills"]["贝洛内"], [1])
         with self.subTest("主盟约"):
             self.assertIn("6叙拉古", self.provider.prompts[0])
-        with self.subTest("已实测的组合不能说不可行"):
-            self.assertIn("六叙三谢可行", answer)
+        with self.subTest("不强制重写结论"):
+            self.assertIn("八人只能", answer)
         self.assertEqual(self.memory.skill_preferences("g")["贝洛内"], (1,))
 
     def test_preference_yields_to_explicit_counts_and_ambiguous_scenarios(self):

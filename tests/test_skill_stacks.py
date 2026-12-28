@@ -140,11 +140,8 @@ class StackingFlowTest(unittest.IsolatedAsyncioTestCase):
                 batch("a", case()),
                 ModelTurn("霍尔海雅 313 层。", [], []),
                 batch("b", case()),
-                ModelTurn("仍按霍尔海雅计算。", [], []),
                 batch("c", case("空弦", coach=0)),
-                ModelTurn("漏了策略。", [], []),
                 batch("d", case("空弦", supports=case()["supports"][1:])),
-                ModelTurn("少了精锐。", [], []),
                 batch("e", case("空弦")),
                 ModelTurn("换人后为 230 层。", [], []),
             ]
@@ -161,14 +158,13 @@ class StackingFlowTest(unittest.IsolatedAsyncioTestCase):
         reply = await assistant.answer("把雅雅换成空弦，其他不变，重新算一次", "g", "u")
         self.assertIn("230", reply)
         self.assertIn(TOOL, provider.requests[2]["instructions"])
-        self.assertIn("空弦", provider.requests[4]["instructions"])
+        self.assertIn("空弦",str(provider.requests[4]["history"]))
 
     async def test_unrelated_calculation_does_not_unlock_bad_answer(self):
         args = {"cases": [case()]}
         provider = TracingProvider(
             [
                 ModelTurn("", [ToolCall("evaluate_covenant", '{"covenant":"灵巧","layers":0}', "a")], []),
-                ModelTurn("只看本体，8 次叠满。", [], []),
                 ModelTurn("", [ToolCall(TOOL, json.dumps(args), "b")], []),
                 ModelTurn("按社区模型，第 37 次开技叠满，新增 313 层。", [], []),
             ]

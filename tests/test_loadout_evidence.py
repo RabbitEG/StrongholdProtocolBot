@@ -164,7 +164,6 @@ class LoadoutDelivery(unittest.IsolatedAsyncioTestCase):
             [
                 call(True),
                 call(False),
-                ModelTurn("三条曲线全程无交点。", [], []),
                 ModelTurn("120秒时Δ模组最高，约13.97万，中途有反超。", [], []),
             ]
             + [ModelTurn("资料不足。", [], [])] * 3
@@ -183,7 +182,7 @@ class LoadoutDelivery(unittest.IsolatedAsyncioTestCase):
             _, _, sections = compose_report(report, QUESTION, reply, charts)
         runs = [e for e in receipt.trace if e.get("tool") == BATTLE_NAME]
         self.assertEqual([r["comparison_accepted"] for r in runs], [False, True], str(runs)[:800])
-        self.assertTrue(any(e["stage"] == "damage_conflict" for e in receipt.trace), reply)
+        self.assertFalse(any(e["stage"] == "damage_conflict" for e in receipt.trace), reply)
         self.assertTrue(any(e["stage"] == "verified_answer" for e in receipt.trace), reply)
         tables = {s["id"]: s for s in sections if s["kind"] == "table"}
         self.assertIn("83,480.46", str(tables["measured-amounts"]))

@@ -135,7 +135,7 @@ class PromotionOdds(unittest.TestCase):
 
 
 class PromotionReplay(unittest.IsolatedAsyncioTestCase):
-    async def test_answered_pool_only_draft_is_reviewed(self):
+    async def test_model_can_combine_pool_and_reward_tools(self):
         name = "缪尔赛思"
         store = SampleStore()
         store.operator_names = lambda: [name]
@@ -150,7 +150,6 @@ class PromotionReplay(unittest.IsolatedAsyncioTestCase):
 
         provider = TracingProvider([
             call("lookup_ban_pool", "pool", query={"metric": {"operators": {"names": [name]}}}),
-            draft("普通五本商店刷新十次均未出现的概率为100%。"),
             call(SHOP_NAME, "rewards", level=5, operator=name, offers=10, rows=0),
             draft("按社区满库存模型，五本碰十次即十次六阶晋升奖励，均未见缪尔赛思约8.97%。"),
         ])
@@ -158,7 +157,7 @@ class PromotionReplay(unittest.IsolatedAsyncioTestCase):
         with capture_answer_receipt() as receipt, match_scope("FMYB"):
             reply = await app.answer("五本碰了10次，一直没见到缪缪的概率是多少？", "g", "a")
         self.assertIn("offers=10", provider.requests[0]["instructions"])
-        self.assertIn("尚未核实这组晋升奖励", provider.requests[2]["instructions"])
+        self.assertEqual(len(provider.requests), 3)
         self.assertIn("8.97%", reply)
         self.assertNotIn("100%", reply)
         self.assertIn("verified_answer", [e["stage"] for e in receipt.trace], receipt.trace)

@@ -1,5 +1,6 @@
 import unittest
 from math import comb, fsum
+from stronghold import equipment_shop, pool_delivery
 from stronghold.ban_pool import lookup_ban_pool, describe_pool_queries
 from stronghold.ban_questions import shop_acquisition_request, ban_arguments
 from stronghold.operator_aliases import OperatorAliases
@@ -19,6 +20,30 @@ def odds(target="电话", level=2, *, bans=(), **options):
 
 
 class EquipmentShopTest(unittest.TestCase):
+    def test_counting_operator_gains_for_equipment(self):
+        shop = lookup_ban_pool(STORE, query={"equipment_shop": {"target": "可靠怀表", "level": 4}})
+        for question in ("想合金可靠怀表，抓取甲的期望次数？",
+                         "靠乙的特质拿炎国短刀，平均抓几次乙？",
+                         "抓几次甲才能拿到可靠怀表？",
+                         "期望抓丙多少次才能凑齐装备？"):
+            with self.subTest(question=question):
+                self.assertFalse(equipment_shop.relevant(question))
+                review = pool_delivery.review(question, set(), [("lookup_ban_pool", shop)])
+                self.assertIsNone(review.exact())
+                self.assertIn("特质", review.missing)
+                self.assertNotIn("query.equipment_shop", review.missing)
+
+    def test_direct_equipment_search_still_uses_shop(self):
+        for question in ("四本刷到可靠怀表的期望次数？", "抓取炎国短刀的期望次数？",
+                         "金狙击镜期望几刷？", "抓取甲后，商店出装备的概率？"):
+            with self.subTest(question=question):
+                self.assertTrue(equipment_shop.relevant(question))
+                self.assertIn("query.equipment_shop", pool_delivery.review(question, set(), []).missing)
+
+    def test_using_equipment_to_draw_a_card_is_not_an_operator_gift(self):
+        for question in ("用电话抓取甲的期望次数？", "用寻呼模块抓几次乙？"):
+            self.assertFalse(equipment_shop.operator_gift(question), question)
+
     def test_versioned_shop(self):
         cfg = snapshot()["ultimate_shop"]
         self.assertEqual(list(cfg["item_slots"].values()), [1]*6)

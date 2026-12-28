@@ -60,7 +60,7 @@ result={'cases':[{'conditions':{'windows':windows},'value':seconds,'metric':'uni
         self.assertFalse(any(BATTLE_NAME in items for items in self.toolsets))
         await self.run_case(q,d,wrong)
         self.assertFalse(self.verified)
-        self.assertIn("并集",self.result)
+        self.assertEqual(self.result,"已核对各项结果。")
 
     async def test_mixed_goal_never_verified_from_timing_only(self):
         await self.run_case("技能重叠多久，整场总伤多少？",route("timing",objectives=["overlap","battle_damage"]),

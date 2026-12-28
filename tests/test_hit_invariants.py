@@ -144,7 +144,6 @@ class AssistantSkillCoverageTest(unittest.IsolatedAsyncioTestCase):
 
         provider = TracingProvider([
             experiment(1, 3),
-            ModelTurn("三项都已计算。", [], []),
             experiment(2),
             ModelTurn("三项单段分别为 1100、1200、1300。", [], []),
         ])
@@ -156,11 +155,10 @@ class AssistantSkillCoverageTest(unittest.IsolatedAsyncioTestCase):
         with capture_answer_receipt() as receipt:
             answer = await app.answer("贝洛内 S1、S2、S3 各自单段伤害分别是多少？", "test", "tester")
         self.assertIn("1100、1200、1300", answer)
-        self.assertEqual(len(provider.requests), 4)
-        self.assertIn("S2", provider.requests[2]["instructions"])
+        self.assertEqual(len(provider.requests), 3)
         events = [event for event in receipt.trace if event["stage"] == "verified_answer"]
         self.assertEqual(len(events), 1)
-        self.assertGreaterEqual(events[0]["round"], 4)
+        self.assertEqual(events[0]["round"], 3)
 
     async def test_three_equal_skill_values_complete_when_all_are_computed(self):
         from pathlib import Path

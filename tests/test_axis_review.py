@@ -113,7 +113,7 @@ class AxisReview(unittest.TestCase):
 
 
 class MetricCheck(unittest.IsolatedAsyncioTestCase):
-    async def test_unrelated_source_does_not_leak_into_partial_reply(self):
+    async def test_unrelated_source_does_not_establish_measurement(self):
         from unittest.mock import patch
         with patch.object(routing.SampleStore, "operator_names", return_value=["浊心斯卡蒂","魔王","克莱门莎"], create=True):
             t = routing.MetricRouting()
@@ -123,13 +123,13 @@ class MetricCheck(unittest.IsolatedAsyncioTestCase):
                              routing.call("calculate_python", code="result={'cases':[dict(conditions={'time':20},metric='union',value=17,active_s=20,unit='秒',sources=['甲','乙'])]}"),
                              routing.reply("覆盖17秒。"))
             self.assertFalse(t.verified)
-            self.assertNotIn("17",t.result)
+            self.assertEqual(t.result, "覆盖17秒。")
 
-    async def test_correct_the_written_result_after_a_valid_measurement(self):
+    async def test_measurement_does_not_rewrite_prose(self):
         t = routing.MetricRouting()
         t.addAsyncCleanup = self.addAsyncCleanup
         await t.run_case("空弦还差30技力，攻回还要几次？", route("events", objectives=["event_count"]),
                          routing.call("calculate_sp_readiness",recovery_type="on_attack",required_sp=30,current_sp=0),
                          routing.reply("还需要1次攻击。"), routing.reply("还需要30次攻击。"))
-        self.assertIn("30次", t.result)
+        self.assertEqual(t.result, "还需要1次攻击。")
         self.assertTrue(t.verified)

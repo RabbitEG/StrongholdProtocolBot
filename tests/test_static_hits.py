@@ -182,18 +182,18 @@ class RoutingTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn(answer, result)
         self.assertIn("verified_answer", {r["stage"] for r in receipt.trace})
 
-    async def test_repair_illegal_claim_before_delivery(self):
+    async def test_transfer_tool_supports_model_answer(self):
         args = dict(max_x=999, cases=[dict(kind="physical", label="转维", attack=727.1, bonus_pct=680,
                                         victoria_transfer="6进阶", factor_step=.008)])
         answer = "基础变形同构体和进阶维式重锤合计加攻145%，此段在区间内未触及限伤。"
         provider = TracingProvider([ModelTurn("", [ToolCall(hits.NAME, json.dumps(args), "scan")], []),
-                                    ModelTurn("转维两件进阶，区间内未限伤。", [], []), ModelTurn(answer, [], [])])
+                                    ModelTurn(answer, [], [])])
         assistant = Assistant(provider, SampleStore(), router=ProposeBattle(Work.HIT_THRESHOLD, compare=False), public_search=False,
                               require_numeric_workflow=True, battle_engine=BattleEngine(Path("."), Path("node")))
         with capture_answer_receipt() as receipt:
             result = await assistant.answer("转维多少层限伤？", "g", "u")
         self.assertIn(answer, result)
-        self.assertIn("transfer_review", {r["stage"] for r in receipt.trace})
+        self.assertNotIn("transfer_review", {r["stage"] for r in receipt.trace})
 
     async def test_repeat_static_question_skips_battle_manual_and_old_turn(self):
         question = "贝洛内S1转维多少层达到限伤？"

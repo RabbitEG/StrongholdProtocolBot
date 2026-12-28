@@ -148,36 +148,33 @@ class ShopParameterReplay(unittest.IsolatedAsyncioTestCase):
         from stronghold.providers import ModelTurn
         number = calculate_shop_odds(SampleStore(), operator="空弦", level=3,
                                      banned_covenants=[], rows=10)["rows_only"]
-        bad = ModelTurn("命中概率是50%。", [], [])
         good = ModelTurn(f"按满库存模型，三本看10排见到空弦的概率为{number:.2%}。同行买牌会改变概率。", [], [])
         for change in (dict(operator="华法琳"), dict(level=4), dict(rows=5)):
             with self.subTest(change=change):
-                receipt, reply, provider = await self.replay([self.turn(**change), bad, self.turn(), good])
+                receipt, reply, provider = await self.replay([self.turn(**change), self.turn(), good])
                 self.assertIn("verified_answer", [x["stage"] for x in receipt.trace], (reply, receipt.trace))
-                self.assertIn("商店计算未覆盖", provider.requests[2]["instructions"])
+                self.assertEqual(len(provider.requests),3)
                 self.assertIn(f"{number:.2%}", reply)
 
     async def test_unknown_bans_can_be_corrected_without_recomputing(self):
         from stronghold.providers import ModelTurn
         self.QUESTION = "空弦已经有2张被拿走，四本手动刷新5次不算免费排，至少出一张空弦的概率？"
-        bad = ModelTurn("未禁任何盟约时，至少出现一次的概率为39.57%。", [], [])
         good = ModelTurn("禁用名单未知，按可能组合加权为39.57%。", [], [])
-        receipt, reply, provider = await self.replay([self.turn(level=4, rows=5, taken_copies=2), bad, good])
+        receipt, reply, provider = await self.replay([self.turn(level=4, rows=5, taken_copies=2), good])
         self.assertIn("按可能组合加权", reply)
-        self.assertEqual(len(provider.requests), 3)
+        self.assertEqual(len(provider.requests), 2)
         self.assertEqual(sum(e.get("tool") == SHOP_NAME for e in receipt.trace), 1)
 
-    async def test_wrong_parameters_cannot_be_verified_when_not_repaired(self):
+    async def test_parameter_mismatch_does_not_trigger_hidden_rewrite(self):
         from stronghold.providers import ModelTurn
         bad = ModelTurn("三本刷新10次概率为50%。", [], [])
         for change in (dict(operator="华法琳"), dict(level=4), dict(rows=5)):
             with self.subTest(change=change):
                 receipt, reply, provider = await self.replay([self.turn(**change), bad,
                     ModelTurn("部分完成，实算条件与题设不同。", [], [])])
-                self.assertIn("商店计算未覆盖",provider.requests[2]["instructions"])
-                self.assertTrue(receipt.failure)
-                self.assertNotIn("verified_answer", [x["stage"] for x in receipt.trace], (reply, receipt.trace))
-                self.assertNotIn("概率为50%", reply)
+                self.assertEqual(len(provider.requests),2)
+                self.assertIsNone(receipt.failure)
+                self.assertTrue(reply.startswith(bad.text))
 
 
 class ShopFollowupConditions(unittest.TestCase):
@@ -329,7 +326,6 @@ class ShopFollowupReplay(unittest.IsolatedAsyncioTestCase):
                                      banned_covenants=["炎"], taken_copies=2, rows=8)
         answer = f"累计8排，估算为{result['rows_only']:.2%}。"
         provider = TracingProvider([call(banned_covenants=[], taken_copies=0),
-                                    ModelTurn("累计8排，按满库存算。", [], []),
                                     call(), ModelTurn(answer, [], [])])
         store = SampleStore()
         store.operator_names = lambda: ["空弦", "华法琳"]
@@ -342,9 +338,7 @@ class ShopFollowupReplay(unittest.IsolatedAsyncioTestCase):
         with capture_answer_receipt() as receipt:
             reply = await assistant.answer("那再刷三次呢", "group", "member")
         self.assertIn("verified_answer", [e["stage"] for e in receipt.trace], (reply, receipt.trace))
-        self.assertEqual(len(provider.requests), 4)
-        self.assertIn("已占用2张", provider.requests[2]["instructions"])
-        self.assertIn("已知禁用炎", provider.requests[2]["instructions"])
+        self.assertEqual(len(provider.requests), 3)
         self.assertIn(answer, reply)
 
     async def test_wrong_inherited_conditions_are_repaired(self):
@@ -366,7 +360,7 @@ class ShopFollowupReplay(unittest.IsolatedAsyncioTestCase):
         result = calculate_shop_odds(SampleStore(), operator="空弦", level=5,
                                      banned_covenants=["炎"], taken_copies=2, rows=5)
         answer = f"五本累计看5排，估算为{result['rows_only']:.2%}。"
-        provider = TracingProvider([call(taken_copies=0), ModelTurn("按满库存估算。", [], []),
+        provider = TracingProvider([call(taken_copies=0),
                                     call(), ModelTurn(answer, [], [])])
         store = SampleStore()
         store.operator_names = lambda: ["空弦", "华法琳"]
@@ -377,9 +371,7 @@ class ShopFollowupReplay(unittest.IsolatedAsyncioTestCase):
         with capture_answer_receipt() as receipt:
             reply = await assistant.answer(question, "group", "member")
         self.assertIn("verified_answer", [e["stage"] for e in receipt.trace], (reply, receipt.trace))
-        self.assertEqual(len(provider.requests), 4)
-        self.assertIn("已占用2张", provider.requests[2]["instructions"])
-        self.assertIn("已知禁用炎", provider.requests[2]["instructions"])
+        self.assertEqual(len(provider.requests), 3)
         self.assertIn(answer, reply)
 
 

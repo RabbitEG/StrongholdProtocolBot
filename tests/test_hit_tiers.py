@@ -117,7 +117,7 @@ class HitFollowReplay(unittest.IsolatedAsyncioTestCase):
         def done(text):
             return ModelTurn(json.dumps(dict(title="档位对照",completion="answered",conclusion=text,
                                              blocks=[dict(id="working-hit")])),[],[])
-        provider=TracingProvider([call(True),done("六维不变。"),call(False),done("三维六卡，寒冷时伤害增加。")])
+        provider=TracingProvider([call(True),call(False),done("三维六卡，寒冷时伤害增加。")])
         assistant=Assistant(provider,SampleStore(),router=ProposeBattle(Work.HIT),public_search=False,
                             group_memory=db,require_numeric_workflow=True,battle_engine=BattleEngine(Path("."),Path("node")))
         with task_context(store,child),capture_answer_receipt() as receipt,capture_report(True) as report,capture_charts():

@@ -406,10 +406,9 @@ class AssistantPacketTest(unittest.IsolatedAsyncioTestCase):
             scan(cases=cases, defense=20000, hit_limit=False),
             scan(cases=cases, defense=30000, hit_limit=True),
             scan(cases=cases, defense=20000, hit_limit=True),
-            ModelTurn("开启限伤时单段物理实伤290000。", [], []),
             ModelTurn("开启限伤时单段物理实伤0，关闭限伤时实伤30万。", [], []),
         )
-        self.assertIn("damage_conflict", self.trace)
+        self.assertNotIn("damage_conflict", self.trace)
         self.assertIn("verified_answer", self.trace)
         rows = self.report.components["measured-packet-hit-0"]["rows"]
         self.assertEqual([r[-1] for r in rows], ["300,000", "0"])
@@ -419,7 +418,7 @@ class AssistantPacketTest(unittest.IsolatedAsyncioTestCase):
         args["points"] = [0, 300]
         await self.ask(TWO, scan(**args), ModelTurn("完整结果。", [], []))
         self.assertNotIn("verified_answer", self.trace)
-        self.assertIn("100层", self.answer)
+        self.assertEqual(self.answer,"完整结果。")
 
     async def test_one_scan_can_fulfil_all_points_without_battle(self):
         args = sample_args()
@@ -433,10 +432,9 @@ class AssistantPacketTest(unittest.IsolatedAsyncioTestCase):
         await self.ask(
             SCAN,
             scan(**args),
-            ModelTurn("物理300层首次触发限伤。", [], []),
             ModelTurn("物理223层首次触发限伤。", [], []),
         )
-        self.assertIn("damage_conflict", self.trace)
+        self.assertNotIn("damage_conflict", self.trace)
         self.assertIn("verified_answer", self.trace)
         self.assertIn("223", self.answer)
         self.assertNotIn(BATTLE_NAME, {t["name"] for t in self.provider.requests[0]["tools"]})

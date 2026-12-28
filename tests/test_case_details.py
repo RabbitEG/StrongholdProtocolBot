@@ -598,7 +598,7 @@ for x in (0, 2):
             rows.append(dict(conditions=c,metric='hit',unit='伤害',value=hp))
 result=dict(cases=rows)"""
         model = TracingProvider([
-            call("calculate_python", code=code.replace(">=", ">")), reply("达到30万也能扣血。"),
+            call("calculate_python", code=code.replace(">=", ">")),
             call("calculate_python", code=code), reply("2层时第一段恰好被取消。"),
         ])
         router = TopicRouter(mode="model", model_primary=TracingProvider([
@@ -616,7 +616,7 @@ result=dict(cases=rows)"""
                 await self.post(f"/appendix -task T1 -v 1 -p {page}", user=durable.MEMBER + 1)
                 self.assertIn(expected, self.last())
                 self.assertNotIn("第1段 / 2 / 300,000 / 300,000", self.last())
-        self.assertEqual(len(model.requests), 4)
+        self.assertEqual(len(model.requests), 3)
 
     async def test_timeout_keeps_the_original_limit_state_separate_from_the_repair(self):
         from pathlib import Path
@@ -745,9 +745,8 @@ result=dict(cases=[dict(conditions={'方法':'精确枚举'},metric='差值',val
                 await self.post("/ask 卫戍协议同价返还，四个等可能结果分别差-1、1、0、0点。抽四次给标准误，再枚举。")
                 snap = self.store.report(self.store.get(1))["snapshot"]
                 report, _ = load_report(snap["report"])
-                for text in ("差值 0.25 点", "标准误 0.25 点", "精确枚举", "差值 0 点"):
-                    self.assertIn(text, report.conclusion)
-                self.assertIn("待核对的判断", snap["answer"])
+                self.assertEqual(report.conclusion, "选甲更稳。")
+                self.assertNotIn("待核对的判断", snap["answer"])
                 self.assertEqual(len(report.components[TABLE_ID]["rows"]), 3)
                 await self.post("/appendix -task T1 -v 1", user=durable.MEMBER + 1)
                 self.assertEqual(len(model.requests), 3)
@@ -755,7 +754,7 @@ result=dict(cases=[dict(conditions={'方法':'精确枚举'},metric='差值',val
     async def test_short_trial_visible_without_a_separate_table_or_an_extra_call(self):
         code = "result=dict(cases=[dict(conditions={'本金':31,'单价':7},metric='可换数量',value=31//7,unit='张')])"
         query = "/ask 卫戍协议假定手里31点，7点换一张券，最多换几张？"
-        model = TracingProvider([call("calculate_python", code=code), reply("用31点除以7点，舍去余数。")])
+        model = TracingProvider([call("calculate_python", code=code), reply("用31点除以7点，舍去余数，可换数量 4 张。")])
         router = TopicRouter(mode="model", model_primary=TracingProvider([response(paths=["calculation"])]))
         self.addAsyncCleanup(router.aclose)
         bot = Assistant(model, SampleStore(), allow_python=True, router=router, public_search=False,
@@ -791,7 +790,7 @@ result=dict(cases=[dict(conditions={'方法':'精确枚举'},metric='差值',val
                 await self.post(ask)
                 await self.post(ask)
         first, second = [self.store.report(self.store.get(n))["snapshot"] for n in (1,2)]
-        self.assertIn("成功率 67.232%", load_report(first["report"])[0].conclusion)
+        self.assertEqual(load_report(first["report"])[0].conclusion, "可以从全部失败的概率倒推。")
         self.assertNotIn("67.232", second["answer"])
         self.assertEqual(len(model.requests), 4)
 
@@ -838,14 +837,14 @@ for p,c,v in [('甲','折后',27),('乙','固定',30)]])"""
             payload = json.loads(model.requests[-1]["history"][0]["content"])
             self.assertIn("比初算低 10 点", payload["试算核对"])
             self.assertFalse(model.requests[-1]["tools"])
-            self.assertIn("介于初算和补算之间", self.last())
+            self.assertIn("折后只花 27 点", self.last())
             self.assertIn("/appendix -task T1 -v 1", self.last())
             await self.post("/appendix -task T1 -v 1")
             for row in ("甲 / 原价 / 37", "甲 / 折后 / 27", "乙 / 固定 / 30"):
                 self.assertIn(row, self.last())
         self.assertEqual(len(model.requests), 4)
 
-    async def test_disputed_initial_is_flagged_before_delivery_without_an_extra_request(self):
+    async def test_disputed_initial_goes_to_model_without_rewriting_the_reply(self):
         first = """r = dict(conditions={'玩法':'换购','预算':20},metric='可换数量',unit='个',value=5)
 result = dict(cases=[r],initial=dict(r,conditions='预算20',omitted='手续费',next='再算含手续费的一份'))"""
         second = """result = dict(cases=[dict(conditions={'玩法':k,'预算':20},metric='可换数量',unit='个',value=v)
@@ -861,7 +860,8 @@ for k,v in [('换购',4),('直购',3)]])"""
             await self.post("/ask 卫戍协议里假设有 20 点，比较换购和直购能换几个，要考虑手续费。")
             self.assertIn("试算核对", model.requests[2]["history"][-1]["output"])
             text = self.last()
-            self.assertLess(text.index("试算待核对"), text.index("换购可以换五个"))
+            self.assertIn("换购可以换五个", text)
+            self.assertNotIn("试算待核对", text)
             self.assertIn("/appendix -task T1 -v 1", text)
             await self.post("/appendix -task T1 -v 1")
             self.assertIn("直购 / 20 / 3", self.last())

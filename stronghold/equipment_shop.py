@@ -4,6 +4,7 @@ import json
 from math import exp, expm1, fsum, isfinite, log, log1p, prod
 import re
 
+from . import item_draws
 from .operator_aliases import EQUIPMENT_ALIASES
 from .chart_requests import chart_preference
 from .pool_state import snapshot
@@ -46,15 +47,33 @@ SOURCES = [
     {"title": "装备格抽样与库存", "url": _SOURCE + "server/match/pool.js#L168-L201"},
     SHOP_CONFIG_SOURCE,
 ]
-_REFRESH = re.compile(r"刷|商店|调度中心|几本|[1-6一二两三四五六]本|期望|分布|几次|出率|概率|几率|出货|库存|[dD]几")
+_SHOP = re.compile(r"刷|商店|调度中心|几本|[1-6一二两三四五六]本|库存|[dD]几")
+_STATISTIC = re.compile(r"期望|分布|几次|出率|概率|几率|出货")
+_GRAB_COUNT = re.compile(
+    r"抓(?:取)?(?:(?:几|多少)(?:次|张)[\w·]{1,12}?(?=才|就|能|可|[^\w·]|$)"
+    r"|[\w·]{1,12}?(?:次数|多少次|几次))"
+)
+GIFT_GUIDE = ("按抓取干员的次数计，核对获得时的特质、晋升时的触发次数和装备合并规则。"
+              "商店刷新率和留池率不能代替赠装概率。未给权重且无偏向依据时默认等概率，直接算出期望并注明假设。若晋升触发顺序有歧义，可并列两种结果。")
 
 
-def relevant(text):
-    if not _REFRESH.search(text):
-        return False
+def _mentions_equipment(text):
     return ("装备" in text or any(name in text for name in snapshot()["ultimate_shop"]["equipment"])
             or any(name in text for name in EQUIPMENT_ALIASES if len(name) > 1)
             or bool(re.search(r"刷.{0,6}蛋|蛋.{0,6}(?:刷|概率|期望)", text)))
+
+
+def operator_gift(text):
+    """Count acquisitions of a separate target, not purchases of the item itself."""
+    if "抓" not in text or _SHOP.search(text) or item_draws.relevant(text):
+        return False
+    match = _GRAB_COUNT.search(re.sub(r"\s+", "", text))
+    return bool(match and not _mentions_equipment(match[0]) and _mentions_equipment(text))
+
+
+def relevant(text):
+    return bool((_SHOP.search(text) or _STATISTIC.search(text))
+                and _mentions_equipment(text) and not operator_gift(text))
 
 
 _TABLE = re.compile(
