@@ -178,6 +178,25 @@ python -m stronghold ask '普通和精锐的红蒂 S3 对克莱门莎 S3 怎么�
 
 部署配置集中在权限为 `0600` 的 `.env`。字段见 [.env.example](.env.example)。QQ 密码仅在配置中保存，小号登录仍由本人在 LuckyLillia 面板扫码完成。`bridge-start` 将面板密码和授权令牌同步到 LuckyLillia 要求的本地运行文件，并启动桥接。
 
+## 个人 ChatGPT 接口
+
+在本人控制的电脑或服务器上运行 `chatgpt` 子命令。它使用 [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) 授权，独立于 QQ 服务的 `MODEL_PROVIDER`。根据[订阅使用条款](https://openai.com/policies/sign-in-with-chatgpt-terms/)，仅用于本人发起的请求，不能用个人订阅处理其他人的提问。
+
+```bash
+python -m stronghold chatgpt login
+python -m stronghold chatgpt models
+# 将 MODEL 替换为上一步列出的模型标识
+python -m stronghold chatgpt probe --model MODEL
+python -m stronghold chatgpt ask --model MODEL "10 张里有 2 张目标牌，不放回抽 3 张，至少中一张的概率是多少？"
+python -m stronghold chatgpt logout
+```
+
+登录时用浏览器打开终端给出的本机地址。远程使用时先以 `ssh -L 1455:127.0.0.1:1455 用户名@主机` 连接本人控制的服务器，再在该终端运行登录命令。端口冲突时可用 `login --port 1456` 并相应调整转发端口。请勿转发登录链接或回调地址。
+
+授权后，OpenAI 会收到本次提问、相关资料和工具结果。凭据保存在 `~/.config/stronghold-protocol-bot/chatgpt/`，仅当前用户可读写。可用 `chatgpt --profile 名称 login` 保存不同工作区的授权，在其他子命令前指定同一配置名。退出会尝试撤销会话并清除本地令牌。用量限制和连接权限可在 ChatGPT 设置中管理。
+
+`probe` 和 `ask` 会使用订阅额度，默认推理强度为 `low`，可用 `--effort` 调整。提问使用本地分流、资料库和计算工具，不读取群聊记录，不启用联网检索，不自动改用其他付费接口。连接沿用 `OPENAI_PROXY_URL`。Python 调用可用 `async with open_chatgpt(ChatGPTSession(), model) as provider` 获取与现有 `ModelProvider` 兼容的实例，两个名称均可从 `stronghold.chatgpt` 导入。
+
 ## 小号接入步骤
 
 1. 在获准使用个人号桥接的环境，把 LuckyLillia 发行包解压到项目的 `.luckylillia`。从授权站获取签名 Token，用 `python -m stronghold set-secret LUCKYLILLIA_AUTH_TOKEN` 隐藏录入。在 `.env` 设置 `QQ_BOT_ID` 后运行 `python -m stronghold bridge-start`。首次登录时，用手机 QQ 小号扫描桥接终端里的二维码。也可以用 `.env` 里的 `LUCKYLILLIA_WEBUI_PASSWORD` 登录 `http://127.0.0.1:3080`，在 NTQQ 面板完成扫码。 [签名授权站](https://auth.luckylillia.com/) · [Linux 安装说明](https://luckylillia.com/guide/choice_install) · [命令行参数](https://luckylillia.com/guide/config)
