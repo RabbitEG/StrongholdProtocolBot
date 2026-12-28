@@ -398,6 +398,7 @@ direct 表示模型自行推导或解释。它可与工具路径并列，也可�
 装备选一、顺序、保留现装或多人凑成品，先走 calculation 的 plan_equipment_picks。若还要比较伤害，可追加 battle。
 两人共享库存、只剩一张两家店都亮了、留着当前排让队友先刷、互相卡牌、卖给池子帮队友、见牌再卖补钱、想知道谁先刷才能都买到或同排该让哪张，走 shop 的 plan_joint_shops。
 棋盘自带的指定装备、盟约层数和技能均是战斗条件。普通轮比较换装前后漏怪，或两套阵容分别试打同一路，走 calculation 的 run_lane_defense，objectives 留空。
+指定某轮开战前追到几层、最迟哪轮换上、每战或合计至少开几次才能达标、有限次数如何分到各战、纯附伤系数或倍率赶超，用 calculation 的 plan_layer_deadline，objectives 留空。实际能开几次、整场总伤或漏怪另算。
 普通轮要同时判断本路漏怪和哪套上场队员能追到目标层数、战后临时层能留多少，走 calculation 的 run_round_progress，objectives 留空。只问已知开技次数的增量仍用开技叠层工具。
 已有棋盘换图或原图留空、腾格，想尽量保留站位或在最近的摆法里找少漏的，走 calculation 的 plan_board_transfer，objectives 留空。
 两到四张棋盘做同一路的备选，不同名单也能试。问不同来敌下哪套最稳、照抄或再转一个人、看清敌人再选要备几套，走 calculation 的 compare_lane_boards，objectives 留空。不合并联防。

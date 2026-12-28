@@ -1005,6 +1005,138 @@ def _probability(result: dict) -> list[dict]:
     return [_component("probability-" + _digest(result), "metrics", title, items=items)]
 
 
+def _layer_deadline(r):
+    key = _digest(r)
+    end, target = r["deadline"], r["target"]
+    required = target["required"]
+    latest = r["latest_switch"]
+    limited = r.get("cast_limited")
+    prefix = "给定次数内，" if limited else "按开满算，" if r["upper_bound"] else ""
+    forecast = r.get("forecast_only", False)
+    if forecast:
+        result = f"现在上场有 {r['now']['final']} 层"
+    elif r["no_switch_needed"]:
+        result = "保持原阵容即可"
+    elif latest is None:
+        result = "没有达标的换人轮次"
+    else:
+        result = f"最晚第 {latest} 轮上场"
+    title = f"第 {end} 轮开战 · {r['covenant']} · {prefix}{result}"
+    rows = []
+    compare = "threshold_pct" in target
+    for row in r["options"]:
+        arrival = "不换" if row["arrival"] is None else f"第{row['arrival']}轮"
+        if row["reached"]:
+            first = row.get("held_from", row["first_opening"])
+            status = f"第{first}轮起达标" if first < end else "达标"
+        else:
+            status = f"差{row['gap']}层" if row["gap"] is not None else "无法赶上"
+        cells = [arrival, str(row["final"])]
+        if forecast:
+            cells.append(f"{row['final'] - r['unchanged']['final']:+d}层")
+        else:
+            cells.append(status)
+        if compare:
+            cells.append(f"{row['percent']:.10g}%")
+        if r["upper_bound"] and not forecast:
+            n = row.get("min_casts_total" if limited else "min_casts_each")
+            if limited:
+                cells.append("不可达" if n is None else f"{n}次")
+            else:
+                cells.append("—" if n is None else f"{n}次到{row['at_minimum']}层")
+        rows.append(cells)
+    note = f"当前 {r['layers']} 层。"
+    if not forecast:
+        note += f"达标至少要 {required} 层。" if required is not None else "增加层数也无法达标。"
+    if required is not None and required > r["cap"]:
+        note += f"已超出 {r['cap']} 层上限。"
+    if compare:
+        if "opponent" in target:
+            note += f"{target['opponent']}到 {target['opponent_final']} 层，寒冷或冻结的伤害权重为 {100 * target['cold_share']:.8g}%。"
+            kind = "增伤倍率"
+        else:
+            note += f"{target['quality']}{target['gear']}每次追加 {target['hits']} 段，每段 {target['each_pct']}%。"
+            kind = "拆装后总系数" if target["increment_only"] else "单次附伤系数"
+        note += f"{kind}需{'高于' if target['strict'] else '达到'} {target['threshold_pct']:.10g}%。"
+    if not r["no_switch_needed"] and not r["now"]["reached"] and (rate := r["now"].get("required_per_fight")):
+        note += f"若现在上阵且每战加层相同，新上这组每战合计至少要加 {rate} 层。"
+    if limited:
+        if r.get("cast_budget") is not None:
+            note += f"总共最多开{r['cast_budget']}次。"
+        if r.get("cast_limits") is not None:
+            note += f"从第{r['round_no']}轮起逐战最多开" + "、".join(map(str,r["cast_limits"])) + "次。"
+        if not forecast:
+            note += "合计最低按逐战上限反推，可能超出给定总次数。"
+    elif r["upper_bound"]:
+        note += "每场按上限估算，实战未必开得出。" if forecast else "开战层数按开满算。最低次数假定每场相同，实战未必开得出。"
+    if end == 15:
+        note += "以进入隐藏战为前提。"
+    headers = ["上场", "开战最多" if r["upper_bound"] else "开战层数", "相比不换" if forecast else "结果"]
+    if compare:
+        headers.append("倍率" if target.get("opponent") else "附伤系数")
+    if r["upper_bound"] and not forecast:
+        headers.append("合计最低" if limited else "每战最低")
+    main = _table("layer-switch-" + key, title, headers, rows, note)
+    chosen = None if r["no_switch_needed"] else (latest or r["round_no"])
+    path = next(p["rounds"] for p in r["paths"] if p["arrival"] == chosen)
+    label = f"第 {chosen} 轮换上" if chosen else "保持原阵容"
+    ledger = [[str(p["round_no"]), f"+{p['enter']}", f"+{p['acquire'] + p['prep']}", str(p["opening"]),
+               "—" if p["closing"] is None else f"{p['closing']}层"] for p in path]
+    subtitle = f"{prefix}{label} · {r['covenant']}逐轮固定层"
+    labels = []
+    for src in r["sources"]:
+        if src["name"] == "题给固定量" or (chosen is None and src["role"] == "上阵"):
+            continue
+        role = src["role"] if chosen else "留场"
+        labels.append(role + " · " + src["name"] + "".join("＋" + n for n in src.get("supports", [])))
+    timing = ("，".join(labels) + "。" if labels else "") + "进休整在调阵前。准备期含获得与休整末。截止轮只算到开战。"
+    if any(p["lost"] for p in path):
+        timing += f"固定层最多 {r['cap']} 层，这条路线有 {sum(p['lost'] for p in path)} 层溢出。"
+    columns = ["轮次", "进休整", "准备期", "开战", "战后"]
+    if "opponent" in target:
+        columns = ["轮次", "我方层数", "对方层数", "本轮需达到", "本轮结果"]
+        ledger = [[str(p["round_no"]), str(p["opening"]), str(p["opponent_layers"]),
+                   str(p["required"]) if p["required"] is not None else "不可达",
+                   "达标" if p["reached"] else "未达标"] for p in path]
+        timing = f"逐轮按开战时的{r['covenant']}和{target['opponent']}比较。上表以截止轮为准，提前达标标明连续满足到截止的起点。"
+    tables = [main, _table("layer-path-" + key, subtitle, columns, ledger, timing)]
+    events = [(p["round_no"], t) for p in path for t in p.get("triggers", ())]
+    growing = any("counter" in s for s in r["sources"])
+    if events and (growing or any(t["investor"] is not None for _, t in events)):
+        detail = []
+        for turn, trigger in events:
+            tier = trigger["investor"]
+            level = tier if isinstance(tier, str) else ("未计" if tier is None else f"{tier}层")
+            detail.append([str(turn), trigger["name"], level,
+                           "＋".join(map(str, trigger["gains"])), f"+{sum(trigger['gains'])}"])
+        note = "投资人按每次事件开始时的层数取档，中途过百从下一次事件起算。列出的是封顶前的触发量。"
+        if growing:
+            note += "递增特质按社区模型逐笔升级，同名共享进度。"
+        tables.append(_table("layer-gains-" + key, label + " · 获得特质逐笔明细",
+                             ["轮次", "触发来源", "投资人", "各次新增", "合计"], detail, note))
+    elif events:
+        tables[1]["note"] += "未计投资人额外触发。"
+    option = next(p for p in r["options"] if p["arrival"] == chosen)
+    if "cast_allocation" in option and (limited or "min_casts_total" in option):
+        fewest = option.get("min_casts_total")
+        minimum = fewest is not None and option["reached"]
+        counts = option["fewest_schedule"] if minimum else option["cast_allocation"]
+        final = option["at_min_total"] if minimum else option["final"]
+        who = next(s["name"] for s in r["sources"] if s["event"] == "开技" and s.get("counts") is None)
+        note = f"{who}合计开{sum(counts)}次，第{end}轮开战可到{final}层。"
+        if minimum and fewest:
+            note += f"少开一次最多{option['one_total_fewer']}层。"
+        elif fewest is not None and not minimum:
+            note += f"达标至少需{fewest}次，超出总次数限制。"
+        if minimum and final != option["final"]:
+            note += f"上面的逐轮表算的是最多能到{option['final']}层，这里只求达标。"
+        note += "从当前轮开始列，未上场填0。实战还要能开出这些次数。"
+        part = "最低总次数的分配" if minimum else "给定次数内的分配"
+        rows = [[str(r["round_no"] + i), str(n), str(sum(counts[:i+1]))] for i,n in enumerate(counts)]
+        tables.append(_table("layer-casts-" + key, f"{label} · {part}", ["战斗轮次","本战开技","累计次数"], rows, note))
+    return tables
+
+
 def _skill_stacks(result: dict) -> list[dict]:
     cases = result.get("cases")
     if not isinstance(cases, list) or not cases:
@@ -2993,6 +3125,7 @@ _BUILDERS = {
     "compare_damage_windows": _window_comparison,
     "compare_secondary_conversion": _conversion,
     "calculate_draw_probability": _probability,
+    "plan_layer_deadline": _layer_deadline,
     "calculate_skill_stacks": _skill_stacks,
 }
 

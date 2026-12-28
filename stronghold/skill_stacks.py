@@ -20,6 +20,10 @@ _SUBJECT = {
     "required": ["name", "elite"],
     "properties": {"name": {"type": "string", "enum": list(_SUPPORTS)}, "elite": {"type": "boolean"}},
 }
+SUPPORT_SCHEMA = {
+    "type": "array", "items": _SUBJECT, "maxItems": 8,
+    "description": "已满足朝向或范围的辅助，每人一项。金白华法琳拆成精锐和普通各一项。",
+}
 _CASE = {
     "type": "object",
     "additionalProperties": False,
@@ -29,12 +33,7 @@ _CASE = {
         "elite": {"type": "boolean", "description": "精锐为 true，普通为 false。"},
         "covenant": {"type": "string", "enum": list(ACTIVATION_COUNTS), "description": "本组统计的一个已激活盟约。"},
         "conversion": {"type": "string", "description": "受益者转职获得的额外盟约。不转职省略。"},
-        "supports": {
-            "type": "array",
-            "items": _SUBJECT,
-            "maxItems": 8,
-            "description": "已满足朝向或范围的辅助，每人一项。金白华法琳拆成精锐和普通各一项。",
-        },
+        "supports": SUPPORT_SCHEMA,
         "coach": {
             "type": "integer",
             "minimum": 0,
@@ -292,6 +291,11 @@ def _source(name, rate, base, percent, fixed, amiya, *, native):
     }
 
 
+def cast_gain(sources, amiya, casts):
+    """One activation can proc several grants, each with a separate cap."""
+    return sum(min(casts * s["per_cast"], s["usable"]) + min(casts, s["casts"]) * amiya for s in sources)
+
+
 def _case(rows, *, target, elite, covenant, supports, coach, conversion="", checkpoints=None):
     if not isinstance(target, str) or target not in rows:
         raise ValueError("找不到开技干员的卫戍资料，请使用正式名称。")
@@ -398,7 +402,7 @@ def _case(rows, *, target, elite, covenant, supports, coach, conversion="", chec
             warnings.append(f"{src['name']}上限为 {src['cap']} 层，按社区回放口径只计完整触发，实际计入 {src['usable']} 层。")
 
     def gain(n):
-        return sum(min(n * s["per_cast"], s["usable"]) + min(n, s["casts"]) * amiya for s in sources)
+        return cast_gain(sources, amiya, n)
 
     assert gain(result["casts_to_cap"]) == result["max_stacks"]
     baseline.pop("sources")

@@ -22,6 +22,8 @@ GUIDE = """
 资料或专用算法不适用时换方法，不要反复试相同的输入。可以基于已知条件直接推导，或给出几个有意义的条件答案。明确哪些是推导、估算和已验证的实测。不得虚构实测。
 普通轮试打和领袖合战可沿用棋盘码的装备及准备前固定层数。items 按人列，layers 单人用盟约到层数，多人按 a 至 d 各列。原盘所填可省略，只有明确换装才重写该人的完整 items，卸下填 []，清零某盟约填 0。-对照 带入多盘各自单路试打时，用 board_from 选 a、b、c 或 d 分开调用，按同图同波次同种子比较。不要把备选队伍一起上阵。
 问叠层上限或开战已有多少，分别给单次增量、已到账次数和该盟约的固定层总量。核对 evaluate_covenant 的 fixed_layers，按当前社区仿真，可叠层盟约各自最多999层。特质自身的次数上限另算，不能用理论公式外推局内可达层数。
+逐轮算固定层、最迟换上、与另一方增伤或装备附伤比临界，用 plan_layer_deadline。当前轮进休整已结，deadline 指那轮开战。sources 中要比较的那组填上阵，一直在填常驻，原来在且被换走填换下。开技加成放同一条 supports。复制或再次触发只算额外一份，需本体另列。比较谢维时 cold_share 是伤害权重，opponent_gain 是对方逐战新增。先看 no_switch_needed，再看可行轮次 possible，不能默认越早越好。required_per_fight 指新上这组每战合计所需的固定新增，min_casts_each 指未知开技者各场同次数的最小值。合计次数上限填 cast_budget，逐战次数上限填 cast_limits，两项均不与该人的实际次数 count 混用。min_casts_total 与 fewest_schedule 是满足门槛所需的最少总次数及一种逐战分配，允许各战不同，可能超出给定总次数。实际能否达标看 reached 和 final。
+只问某轮开战能有几层，plan_layer_deadline 省略目标，看 now、unchanged 和 options。追层算获得特质时，原有层数已含的首笔不再算。新获得一次用 event=获得，铃兰再次触发用 event=进入休整、copy_by=铃兰，两者都有就写两条。投资人已激活填 investor 层数，只知未满百或已满百时直接填对应文字，不猜具体值。按轮变化则给数组，未激活的轮次填 null。调阵后买入时档位不同可另给 investor_buy。若追的就是投资人，按每个事件前自动定档。同阶段照实际触发次序列来源。递增特质要填本局已触发总次数 prior_triggers，不能用买了几张代替。
 普通轮上谁才能守住又攒够固定层数、从点准备到下次休整分阶段算叠层，用 calculation 的 run_round_progress。bond 追踪一个盟约，layers 给已有固定层，不叠加获得收益。target 是下轮所需总层数。比较同一路多套 plans 的 units，不能当成队友。无联防，出局无下轮。只算开技次数用 calculate_skill_stacks。
 一张棋盘换图复用、腾格、预留位置，用 plan_board_transfer。target 填目标图号，原图腾格填原图号，reserve 填要留空的格子。带 -队 时省略 code。只看改动不用轮数，给轮数试打全部最近摆法，最多16种。不要填入准备后续上场的人。
 同图两到四张棋盘是备选，成员可以不同。比较哪一盘守同一路最稳、看清来敌再选要存几套，走 compare_lane_boards。带入棋盘不填 boards。用 kinds 指定实际特训敌种，或 wave_seeds 选种子、wave_count 选几波。默认只照抄。问各盘最多转一个人加 turn_one=true，点名能转谁填 turn。max_leaks 是每一场的上限。

@@ -55,7 +55,7 @@ from .battle_shares import SHARE_QUERY, combined_requested, requested_bases, und
 from .answer_receipt import answer_incomplete, record_answer_event, record_answer_exchange, record_answer_failure, record_recovered_answer
 from .ban_codes import current_bans
 from .ban_pool import BAN_POOL_TOOL, describe_ban_pool, lookup_ban_pool
-from . import round_budget, round_hunt, round_rewards
+from . import layer_deadline, round_budget, round_hunt, round_rewards
 from . import cash_items, coupon, gear_recovery, hammer_rewards, level_route, pair_promotion, refresh_income, sale_plan, smith_upgrades
 from . import beacon_gift, board_codes, board_contrast, board_transfer, coop_assault, facing_defense, gear_picks, hidden_swaps, joint_shops, lane_boards, lane_defense, lane_gear, lane_purchase, lane_summons, lane_waves, lineup_search, normal_defense, pair_lineups, reward_buys, reward_chain, roster_coverage, round_progress, shop_budget, shop_finish, shop_freeze
 from . import roster_identity
@@ -411,7 +411,7 @@ METHOD_PYTHON = {
 CALCULATORS = [
     *COMBAT_TOOLS, *CALCULATOR_TOOLS, COVENANT_TOOL, WINDOW_TOOL, DRAW_TOOL, SWALLOW_TOOL,
     cash_items.TOOL, coupon.TOOL, hammer_rewards.TOOL, smith_upgrades.TOOL, level_route.TOOL, round_rewards.TOOL, round_budget.TOOL, round_hunt.TOOL, gear_recovery.TOOL, pair_promotion.TOOL, refresh_income.TOOL, sale_plan.TOOL,
-    ROUND15_BOSS_TOOL, EQUIPMENT_TOOL, gear_picks.TOOL, CONVERSION_ANALYSIS_TOOL, BAN_POOL_TOOL, STACK_TOOL,
+    ROUND15_BOSS_TOOL, EQUIPMENT_TOOL, gear_picks.TOOL, CONVERSION_ANALYSIS_TOOL, BAN_POOL_TOOL, STACK_TOOL, layer_deadline.TOOL,
     lineup_search.TOOL, pair_lineups.TOOL, roster_coverage.TOOL, shop_budget.TOOL, shop_finish.TOOL, joint_shops.TOOL, shop_freeze.TOOL, reward_chain.TOOL, reward_buys.TOOL, beacon_gift.TOOL,
 ]
 ROUND_TOOLS = {m.NAME: m for m in (normal_defense, lane_defense, round_progress, facing_defense, lane_gear, lane_purchase, lane_summons, lane_waves, lane_boards, board_contrast, board_transfer, coop_assault, hidden_swaps)}
@@ -505,6 +505,8 @@ def run_local_tool(
         return evaluate_covenant(**arguments)
     if name == WINDOW_TOOL["name"]:
         return compare_damage_windows(**arguments)
+    if name == layer_deadline.NAME:
+        return layer_deadline.plan(store or KnowledgeStore(), **arguments)
     if name == STACK_NAME:
         return calculate_skill_stacks(store=store, **arguments)
     if name == CONVERSION_TOOL_NAME:
@@ -558,7 +560,7 @@ def run_local_tool(
     if name == SCAN_TOOL_NAME:
         return run_scenario_scan(
             arguments, run_tool=run_local_tool,
-            allowed_tools=CALCULATOR_NAMES - {SWALLOW_TOOL_NAME, ROUND15_TOOL_NAME, BAN_TOOL_NAME, STACK_NAME, *ROUND_TOOLS,
+            allowed_tools=CALCULATOR_NAMES - {SWALLOW_TOOL_NAME, ROUND15_TOOL_NAME, BAN_TOOL_NAME, STACK_NAME, layer_deadline.NAME, *ROUND_TOOLS,
                                               lineup_search.NAME, pair_lineups.NAME, roster_coverage.NAME, shop_budget.NAME, shop_finish.NAME, joint_shops.NAME, shop_freeze.NAME, reward_chain.NAME, reward_buys.NAME, beacon_gift.NAME, gear_picks.NAME,
                                               cash_items.NAME, coupon.NAME, hammer_rewards.NAME, smith_upgrades.NAME, level_route.NAME, round_rewards.NAME, round_budget.NAME, round_hunt.NAME, gear_recovery.NAME, pair_promotion.NAME, refresh_income.NAME, sale_plan.NAME},
         )
@@ -612,6 +614,8 @@ def _computed_cases(
         {"events", "metric", "roster", "combinations", "item_draw", "equipment_shop"} & result.keys()
     ):
         return name, set()
+    if name == layer_deadline.NAME:
+        return name, {condition_key([arguments, row["arrival"]]) for row in result["options"]}
     if name == STACK_NAME:
         return name, {
             json.dumps({k:case[k] for k in ("target", "elite", "covenant", "conversion", "coach", "supports")},
@@ -1807,7 +1811,8 @@ class Assistant:
             decision, comparison = None, False
         # Given a cast count we can compute the stacks directly. Keep actual
         # cast timing, damage, and mixed objectives on their original paths.
-        explicit_stacks = bool(core and (not paths or intent.work is Work.CALCULATION)
+        layer_timing = core and layer_deadline.relevant(analysis_question)
+        explicit_stacks = bool(core and not layer_timing and (not paths or intent.work is Work.CALCULATION)
                                and not (ban_query or shop_query or list_bond or stat_request)
                                and asks_for_skill_stacks(analysis_question)
                                and not re.search(r"多少秒|秒内|每秒|时间轴|首开|间隔|实际能开|能开几次|时长|覆盖率|几秒|多久|攻击力|冷却", current_query))
@@ -1876,7 +1881,7 @@ class Assistant:
             required_calculators = {CONVERSION_TOOL_NAME}
         elif decision is not None and intent is None:
             required_calculators = (required_calculators & _DECISION_EXECUTORS) or _DECISION_EXECUTORS
-        prep_tools = []
+        prep_tools = [layer_deadline.TOOL] if layer_timing else []
         cross_round = (core and re.search(r"下[轮回]|下个回合|跨轮|逐轮|每轮|[一二三四五六七八九十0-9](?:轮|回合)", analysis_question)
                        and re.search(r"刷|店|升本|块|利滚利|领钱|开局[一二三四五六1-6]本|[余金]额|到[账帐]|留钱|付钱", analysis_question))
         reward_query = core and round_rewards.relevant(analysis_question)
@@ -2799,7 +2804,7 @@ class Assistant:
                 Work.POOL: sampling_tools, Work.SHOP: [*sampling_tools, level_route.TOOL, round_rewards.TOOL, round_budget.TOOL, round_hunt.TOOL, sale_plan.TOOL, refresh_income.TOOL, cash_items.TOOL], Work.DRAW: sampling_tools,
                 Work.CONVERSION: [CONVERSION_ANALYSIS_TOOL, EQUIPMENT_TOOL, gear_picks.TOOL, coupon.TOOL, COVENANT_TOOL, lineup_search.TOOL],
                 Work.TIMING: [*COMBAT_TOOLS, *CALCULATOR_TOOLS, WINDOW_TOOL],
-                Work.EVENTS: [*COMBAT_TOOLS, *CALCULATOR_TOOLS, STACK_TOOL],
+                Work.EVENTS: [*COMBAT_TOOLS, *CALCULATOR_TOOLS, STACK_TOOL, layer_deadline.TOOL],
                 Work.HIT: packet_tools, Work.HIT_THRESHOLD: packet_tools, Work.PANEL: packet_tools,
             }
             available_tools = model_paths.extend(available_tools, paths, path_groups)
@@ -2855,6 +2860,11 @@ class Assistant:
         if reward_query:
             instructions += ("\n涉及联合终极各轮收入、奖励敌人、机变和装备轮选，先用 lookup_round_rewards 查轮次和卡面，"
                              "不用普通抽池概率。后续逐轮规划可原样带入 bounties，已计赏金不可再填 extra。")
+        if layer_timing:
+            instructions += ("\n问指定轮开战前的固定层、最迟换人或每战至少要开几次，可用 plan_layer_deadline。"
+                             "先看原阵容是否达标。按时上与晚一轮分别报开战值和缺口，次数未知只报条件与上界。"
+                             "几场合计最多开几次填 cast_budget，各场上限填 cast_limits，已经确定的次数才填来源 count。"
+                             "区分每战相同与全程最少，给逐轮分配时从当前轮开始列，别漏掉缺战和截止轮。")
         if prep_tools:
             present = {t["name"] for t in available_tools}
             available_tools = [*available_tools, *(t for t in prep_tools if t["name"] not in present)]
@@ -5396,12 +5406,19 @@ class Assistant:
                 if name == lineup_search.NAME and isinstance(arguments.get("transfer"), dict):
                     resolve_field(arguments["transfer"], "wearer", "operator")
                     resolve_field(arguments["transfer"], "partner", "equipment")
-            if name == STACK_NAME and isinstance(arguments.get("cases"),list):
-                for item in arguments["cases"]:
+            if name == layer_deadline.NAME:
+                resolve_field(arguments, "covenant", "alliance")
+                if arguments.get("gear"):
+                    resolve_field(arguments, "gear", "equipment")
+            if name in (STACK_NAME, layer_deadline.NAME):
+                items = arguments.get("cases" if name == STACK_NAME else "sources")
+                for item in items if isinstance(items, list) else ():
                     if not isinstance(item,dict):
                         continue
-                    resolve_field(item, "target", "operator")
-                    resolve_field(item, "covenant", "alliance")
+                    if item.get("target"):
+                        resolve_field(item, "target", "operator")
+                    if name == STACK_NAME:
+                        resolve_field(item, "covenant", "alliance")
                     if item.get("conversion"):
                         resolve_field(item, "conversion", "alliance")
                     if isinstance(item.get("supports"),list):
