@@ -159,6 +159,27 @@ class KnowledgeStore:
             entries.append(entry)
         return entries
 
+    def _roster_template(self, name):
+        from .operator_book import catalog
+        book = catalog(self.path.with_name("operators.sqlite3"))
+        return book.roster_templates.get(name.strip()) if book else None
+
+    def _template_skill(self, name, form, slot):
+        """Read both ranks from one playable template, never the base actor."""
+        if slot > form["slots"]:
+            return []
+        from .operator_book import lookup
+        path = self.path.with_name("operators.sqlite3")
+        profile = {"operator": name, "form": form["name"], "skill_number": slot}
+        for rank in (4, 7):
+            view = lookup(path, None, form["char_id"], skill=slot, rank=rank)
+            skill, = view["skills"]
+            profile.update(title=skill["name"], source=view["source"],
+                           trigger=dict(sp_recovery=skill["recovery"], activation=skill["trigger"]))
+            profile[f"rank_{rank}"] = dict(description=skill["text"], initial_sp=skill.get("initial"),
+                                          sp_cost=skill.get("cost"), listed_duration_s=skill.get("duration"))
+        return [profile]
+
     def skill_profiles(self, name: str, skill_number: int) -> list[dict]:
         """Return the reference skill rows for Rank 4 and Rank 7 with their numeric fields."""
         if type(skill_number) is not int or skill_number not in {1, 2, 3}:
@@ -166,6 +187,8 @@ class KnowledgeStore:
         names_wanted = _catalog_names(name)
         if not self.path.is_file() or not names_wanted:
             return []
+        if form := self._roster_template(name):
+            return self._template_skill(name, form, skill_number)
         with closing(self._connect()) as connection:
             titles = {
                 row["title"] for row in connection.execute("SELECT title FROM sources WHERE kind = 'operator'")
@@ -227,6 +250,11 @@ class KnowledgeStore:
                 _, number, title = section.split(" / ", 2)
                 if number in {"S1", "S2", "S3"}:
                     titles.setdefault(name, {})[int(number[1])] = title
+        for name in names:
+            if form := self._roster_template(name):
+                from .operator_index import lookup
+                actor = lookup(form["name"], self.path.with_name("operators.sqlite3"))
+                titles[name] = dict(enumerate((actor or {}).get("skill_names", []), 1))
         return titles
 
     def operator_profile(self, name: str, skill_number: int | None = None) -> dict:
@@ -236,15 +264,26 @@ class KnowledgeStore:
         result = {"roster": self.roster(name)}
         from .operator_index import lookup
         try:
-            main_game = lookup(name, self.path.with_name("operators.sqlite3"))
+            path = self.path.with_name("operators.sqlite3")
+            form = self._roster_template(name) if result["roster"] else None
+            main_game = lookup(form["name"] if form else name, path)
         except sqlite3.Error:
             main_game = None
         if main_game:
             result["main_game"] = main_game
+            if form:
+                result["卫戍对应形态"] = dict(名称=form["name"], 技能数量=form["slots"],
+                                             可用技能=main_game["skill_names"])
+                if skill_number is not None and type(skill_number) is int and skill_number > form["slots"]:
+                    result["技能范围说明"] = ("所问编号超出本形态的技能数。不要把其他职业的技能当作本形态的，"
+                                            "也不必推断其他职业有哪些技能。")
         if not result["roster"] and (reinforcement := reinforcement_profile(name)):
             result["self_selected"] = reinforcement
         if skill_number is not None:
             result["skills"] = self.skill_profiles(name, skill_number)
+        elif main_game and form:
+            result["skills"] = [p for i in range(1, form["slots"] + 1)
+                                for p in self._template_skill(name, form, i)]
         return result
 
     @staticmethod
@@ -461,6 +500,11 @@ class KnowledgeStore:
             ).fetchall()
         for row in rows:
             hit = dict(row)
+            if (not base_game_only and hit["kind"] == "operator" and hit["section"].startswith("技能")
+                    and self._roster_template(hit["title"])):
+                # Plain-text skill passages describe the original profession.
+                # The mode's actual skill data are in the template lookup.
+                continue
             anchor = hit.pop("anchor")
             if anchor:
                 hit["url"] += "#" + quote(anchor, safe="")

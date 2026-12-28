@@ -10,7 +10,10 @@ from math import floor, isfinite
 from urllib.parse import urlsplit
 
 from .calculator import EROSION_COOLDOWN_S, FPS
+from .conversion_analysis import threshold_text
 from .probability import display_probability
+from . import round_clear, round_clear_pair, round_choice, round_duo, round_funding, round_gift, round_levels, round_merge, round_pairs, round_paid, round_paid_goal, round_sale, round_spares, round_share, round_spend, round_stock, round_timing, round_value, shop_funds
+from .round_context import first_draw_note, opening_comparison, opening_guarantees, opening_steps, partner_rows, pending_partner
 
 
 _SIDES = {"A": "普通克", "B": "精锐克"}
@@ -953,7 +956,7 @@ def _conversion(result: dict) -> list[dict]:
         if conditions.startswith("叙拉古 ") and "。" in conditions:
             conditions = conditions.split("。", 1)[1]  # Member and layer counts now appear in the title.
         return comparison("单次伤害示例", ["干员", "不转职", f"谢拉格（{coverage * 100:g}%）",
-                                         "维多利亚", "持平覆盖率"], rows, conditions)
+                                         "维多利亚", "持平伤害占比"], rows, conditions)
     cases = result["modeled_cases"]
     hit_profile = result.get("hit_profile")
     rows = []
@@ -974,10 +977,9 @@ def _conversion(result: dict) -> list[dict]:
                 low, high = (case["damage_bounds"][key] for key in ("min", "max"))
                 row.append(points(low) if low == high else f"{points(low)}–{points(high)}")
         rows.append(row)
-    crossover = result["crossover"].get("cold_damage_share")
     note = f"以不转职为基准，可受益伤害占 {s['eligible_damage_share'] * 100:g}%。"
     share = s.get("cold_damage_share")
-    note += ("寒冷或冻结期间的受益伤害占比未知，按 0% 到 100% 列范围。" if share is None else
+    note += ("寒冷或冻结期间的可受益基准伤害占比未知，按 0% 到 100% 列范围。" if share is None else
              f"寒冷或冻结期间打出 {share * 100:g}% 的可受益基准伤害。")
     if hit_profile:
         stat = "目标防御" if hit_profile["damage_type"] == "physical" else "目标法抗"
@@ -990,8 +992,8 @@ def _conversion(result: dict) -> list[dict]:
         note += f"换装后的实伤倍率为谢拉格 {loadout['kjerag']:g} 倍、维多利亚 {loadout['victoria']:g} 倍。"
     if cases[0].get("damage") == 0:
         note += "基准伤害为 0，倍率差异不产生实际伤害差。"
-    elif crossover is not None:
-        note += f"寒冷覆盖达到 {crossover:.2%} 时，转为谢拉格或维多利亚的伤害相同。"
+    elif finding := threshold_text(result["crossover"]):
+        note += result.get("damage_share_margin", "") + finding + "。"
     damage_header = "单次伤害" if hit_profile else "伤害估算"
     return comparison("转职方案比较", ["方案", "伤害倍率"] + ([damage_header] if has_damage else []), rows, note)
 
@@ -2575,17 +2577,29 @@ def _refresh_income(result):
     title = f"第 {result['start']} 至 {result['end']} 轮 · 每轮平均"
     if result["start"] == result["end"]:
         title = f"第 {result['start']} 轮 · 刷店预算"
+    heads = ["安排", "现金", "手刷次数", "省下的钱", "等价经济"]
     rows = [[p["label"], *[fmt(p["mean"][k]) for k in ("cash","rolls","saved","equivalent")]] for p in plans]
     note = "按社区引擎估算。等价经济为基础现金加本轮用掉的免费刷新，每次省 1 块。只有现金能买人。"
     if any(row["limit"] is None for p in plans for row in p["rows"]):
         note += "刷完指忽略时间，刷到免费次数和可用的钱都用完。"
-    panels = [_table("income-" + key, title, ["安排", "现金", "手刷次数", "省下的钱", "等价经济"], rows, note)]
+    panels = [_table("income-" + key, title, heads, rows, note)]
     for i,p in enumerate(plans):
         detail = [[str(r["round_no"]), str(r["grant"]), fmt(r["paid"]), fmt(r["saved"]), fmt(r["carried"])]
                   for r in p["rows"]]
+        if len(detail) > 1 and "total" in p:
+            detail.append(["合计", str(sum(r["grant"] for r in p["rows"])), fmt(p["total"]["paid"]),
+                           fmt(p["total"]["saved"]), fmt(p["remaining"])])
         panels.append(_table(f"income-{key}-{i}", p["label"] + " · 预期刷新次数",
                              ["轮次","开局新领","付费刷","免费刷","留到下轮"], detail,
-                             "新领不含上轮结余和手刷时触发的奇迹。先用免费次数，再花钱。"))
+                             "新领不含上轮结余和手刷时触发的奇迹。先用免费次数，再花钱。合计行最后一列只列期末余次。"))
+    if result["start"] != result["end"] and all("total" in p and "remaining" in p for p in plans):
+        title = f"第 {result['start']} 至 {result['end']} 轮 · 刷新收支"
+        heads = ["安排", "平均每轮省", "合计省", "期末余次", "合计付费刷"]
+        rows = [[p["label"], fmt(p["mean"]["saved"]), fmt(p["total"]["saved"]),
+                 fmt(p["remaining"]), fmt(p["total"]["paid"])] for p in plans]
+        note = (f"按社区引擎估算，区间基础收入共 {fmt(plans[0]['total']['cash'])} 块。"
+                "用掉一次免费刷新省 1 块，期末余次不计入节省额。免费次数不能抵买价。")
+        panels.append(_table("income-" + key + "-total", title, heads, rows, note))
     return panels
 
 
@@ -2602,7 +2616,7 @@ def _round_rewards(result):
                 for x in result["settlements"]]
         first = result["settlements"][0]
         subject = first["enemy"] if len({s["picked"] for s in result["settlements"]}) == 1 else "悬赏"
-        panels.append(_table("bounty-" + key, subject + " · 击倒后下一轮领", ["战斗轮", "悬赏", "击倒者", "结算轮", "自己领"], rows,
+        panels.append(_table("bounty-" + _digest(rows), subject + " · 击倒后下一轮领", ["战斗轮", "悬赏", "击倒者", "结算轮", "自己领"], rows,
                              "每次轮选只拿一张。队友击倒归队友，未击倒没有赏金。"))
     if len(result["timeline"]) > 3 or result["deferred"] or not result["events"]:
         rows = [[str(t["round_no"]), str(t["base"]), str(t["cumulative_base"]),
@@ -2617,10 +2631,17 @@ def _round_rewards(result):
             headers = ["轮次", "基础", "本轮到账", "累计发放"]
             rows = [[str(t["round_no"]), str(t["base"]), span(t["minimum"], t["maximum"]),
                      span(t["cumulative_min"], t["cumulative_max"])] for t in result["timeline"]]
-        panels.append(_table("income-by-round-" + key, title, headers, rows,
+        panels.append(_table("income-by-round-" + _digest([title,rows]), title, headers, rows,
                              "累计从第1轮算起，未扣花费。普通余钱离开休整就清空。第15轮须已进入隐藏。"))
     if not result["settlements"]:
         for event in result["events"]:
+            if event.get("shop_tier_screens"):
+                screens, slots = event["observed"]["shop"], event["shop_total_slots"]
+                rows = [[tier, str(n), str(event["shop_tier_slots"][tier])]
+                        for tier, n in event["shop_tier_screens"].items()]
+                panels.append(_table("draft-tiers-" + key, "机密商店 · 不同阶的展示记录",
+                                     ["装备阶数", "出现局数", "展示件数"], rows,
+                                     f"{result['sample_size']}局见到{screens}次商店，共{slots}格。同一局可见多个阶。展示不等于拿到。"))
             if event["round_no"] == 3 and event.get("tiers"):
                 rows = [[str(n) for n in d["counts"]] + [str(d["times"])] for d in event["screens"]]
                 panels.append(_table("bounty-mix-" + key, "第三轮 · 每屏六选的面额分布",
@@ -2653,7 +2674,9 @@ def _round_budget(result):
         if safe:
             rows.append(["不赌结果", str(safe["spend_now"]) if safe["feasible"] else "—",
                          str(safe["extra_rolls"]) if safe["feasible"] else "—", "可行" if safe["feasible"] else "无保底"])
-        note = "各行按已知该项计算。分别算现金支出和手刷上限，同一笔钱只能用一次。"
+        note = "各行按已知该项计算。手刷上限已含付费和免费。先扣免费，留免时不能花钱刷。"
+        if fixed := result.get("required_rolls_now"):
+            note = f"本轮已按手刷{fixed}次计算，表里是还能加刷的次数。" + note
         if safe:
             note += "结果揭晓前看最后一行。"
         return [_table("round-options-" + key, f"第{result['reward_round']}轮{result['kind']}奖励",
@@ -2677,6 +2700,8 @@ def _round_budget(result):
                 actions.append(f"另付{s['spend']}块")
             if s["optional"]:
                 actions.append(f"另花{s['optional']}块")
+            if s.get("reserve"):
+                actions.append(f"至少留{s['reserve']}块")
             rows.append([str(s["round_no"]), str(s["opening"]), "、".join(actions) or "不花钱",
                          str(s["closing"]), str(s["free_left"])])
         note = {"普通": "余钱过轮清零。", "利滚利": "余钱过轮保留，满五多一。", "只结转": "题设余钱保留，无利息。"}
@@ -2692,6 +2717,43 @@ def _round_budget(result):
 
 
 def _round_finish(result):
+    comparison = "对照 · " if result.get("_condition_comparison") else ""
+    difference = "".join(result.get(k,"") for k in ("_payment_difference","_level_difference","_price_difference",
+                                                      "_stock_difference","_pair_difference","_duo_difference","_funding_difference"))
+    if label := result.get("_funding_label"):
+        difference += label + "。"
+    if result.get("resume"):
+        if remaining := round_funding.remaining_table(result):
+            title,columns,rows,note = remaining
+            return [_table("finish-remaining-"+_digest(result),comparison+title,columns,rows,difference+note)]
+        panels = [_table(f"finish-played-{i}-"+_digest(result),comparison+title,
+                         ["首步","接下来","本轮余钱","成功率" if round_pairs.either_goal(result) else "买齐率"],rows,difference+note)
+                  for i,(title,rows,note) in enumerate(round_pairs.played_tables(result))]
+        if slot := round_funding.last_slot(result):
+            panels.insert(0,_table("finish-slot-"+_digest(result),
+                                   comparison+f"已买{slot['anchor']}，最后一格能补谁 · 可花{slot['funds']}块",
+                                   ["买价","搭档任选一人","池中合计","钱够吗"],slot["rows"],difference+slot["note"]))
+        return panels
+    if result.get("feasible") is False:
+        step = round_levels.describe(result.get("level_requirements",{}))
+        note = difference + (step + "。" if step else "") + result["reason"]
+        minimum = f"{result['minimum_budget']}块" if "minimum_budget" in result else "无法满足"
+        gap = f"差{result['shortfall']}块" if "shortfall" in result else "本轮加钱无解"
+        return [_table("finish-gap-" + _digest(result), comparison + "先核对必付开销和本数",
+                       ["起点", "现有", "不买人至少要", "缺口"],
+                       [[f"第{result['round_no']}轮{result['level']}本", f"{result['budget']}块", minimum, gap]], note)]
+    if failures := round_stock.no_routes(result):
+        if result.get("targets"):
+            return [_table("finish-missing-" + _digest(result),
+                           comparison + f"第{result['deadline']}轮末无法补足目标人数",
+                           ["人数目标", "原因", "概率"],failures,
+                           difference + "保留现有阵容，只需用空位补足表中的人数。")]
+        note = difference + "目标组内的干员都要买到。"
+        if len(result.get("requested_routes",())) > len(failures):
+            note += "表中列出前几组，全部组合均无法达成。"
+        return [_table("finish-missing-" + _digest(result),
+                       comparison + f"第{result['deadline']}轮末没有能买齐的组合",
+                       ["目标", "未能达成的原因", "买齐率"],failures,note)]
     if not result.get("first"):
         return []
     key = _digest(result)
@@ -2705,12 +2767,95 @@ def _round_finish(result):
     columns = ["首步"] + [name for name, _ in alternatives]
     order = list(dict.fromkeys(a for score in scores for a in score))
     rows = [[action, *(score.get(action, "—") for score in scores)] for action in order]
-    note = f"第{result['round_no']}轮开始，最多买{result['purchase_limit']}张不同名干员。各行只固定第一步，之后看牌决定。"
+    note = f"第{result['round_no']}轮手上{result['budget']}块，最多买{result['purchase_limit']}张不同名干员。各行只固定第一步，之后看牌决定。"
+    if goals := result.get("level_requirements"):
+        note += round_levels.describe(goals) + "。"
+    if (credits := result.get("credits")) and not (result.get("_funding_label") and len(credits) == 1):
+        note += "新到账（不含结转和后领）" + "、".join(f"第{n}轮{m}块" for n,m in credits.items()) + "。"
+    if grants := result.get("free_grants"):
+        note += "、".join(f"第{n}轮新领{m}次免费手刷" for n,m in grants.items()) + "。"
+    if result.get("purchase_prices") and not result.get("_price_difference"):
+        note += "题设买价" + "、".join(f"{n}{m}块" for n,m in result["purchase_prices"].items()) + "，其余按常规价。"
+    purchases = [a for a in result["first"] if a.get("stock_after_buy") and a.get("buy") and len(a["buy"]) == 1]
+    if purchases and len(purchases) <= 3:
+        summary = []
+        for decision in purchases:
+            left = "、".join(f"{level}本{count}份" for level,count in decision["stock_after_buy"].items())
+            summary.append(f"{decision['action']}后剩{left}")
+        note += "按首步扣库存，" + "，".join(summary) + "。"
+    note += round_stock.note(result) + pending_partner(result) + round_pairs.summary(result)
+    if result.get("initial_free"):
+        note += f"起手有{result['initial_free']}次免费手刷。"
+    reserves = [f"第{s['round_no']}轮至少留{s['reserve']}块" for s in result.get("dry_route", ()) if s.get("reserve")]
+    if reserves and not result.get("payment_gap"):
+        note += "，".join(reserves) + "。"
     if "if_third_allowed" in result:
         note += "末列单独放宽到三张，可改追另一组。"
     if "ordinary_only" in result:
-        note += "不计获得时刷新效果为" + display_probability(result["ordinary_only"]) + "。"
-    panels = [_table("finish-first-" + key, f"第{deadline}轮末买齐一组的概率", columns, rows, note)]
+        note += "若不计获得时刷新效果，" + alternatives[0][0] + "最高" + display_probability(result["ordinary_only"])
+        if "ordinary_only" in result.get("without_freeze", {}):
+            note += "，不锁最高" + display_probability(result["without_freeze"]["ordinary_only"])
+        note += "。"
+    if isinstance(result.get("caps"), list):
+        note += "逐轮手刷上限（含免费）为" + "、".join(f"{v}次" for v in result["caps"]) + "。"
+    elif result.get("caps") is not None:
+        note += f"每轮手刷最多{result['caps']}次，含免费次数。" if result["caps"] else "全程不手刷。"
+    if gap := result.get("payment_gap"):
+        note += gap
+    bonus = opening_guarantees(result)
+    show_openings = opening_comparison(result)
+    on_hit = first_draw_note(result)
+    goal = round_duo.label(result.get("requested_routes",result["routes"]))
+    if goal:
+        if not result.get("payment_gap"):
+            note += round_duo.payment(result)
+        note += round_duo.first_gap(result) + round_duo.buy_lock_note(result)
+    title = f"第{deadline}轮末{goal or '买齐一组'}的概率"
+    if result.get("_arrival"):
+        title = f"第{result['round_no']}轮开店后 · 第{deadline}轮末补齐最后一格的概率"
+    if result.get("_funding_label") and str(deadline) in result.get("credits",{}):
+        title += f" · 到账{result['credits'][str(deadline)]}块"
+    panels = [_table("finish-first-" + key, comparison + title, columns, rows,
+                     note + bonus)]
+    if current := round_stock.opening_partners(result):
+        choices, explanation = current
+        panels.append(_table("finish-arrival-" + key,"最后一格 · 这排能直接买谁",
+                             ["合法搭档","买价","池中合计","开店见到","现在能买"],choices,explanation))
+    if detail := round_funding.partners(result):
+        panels.append(_table("finish-partner-" + key,comparison + f"第{deadline}轮能买的搭档",
+                             ["首步","能和"+detail["anchor"]+"搭配的人","买齐率"],detail["rows"],detail["note"]))
+    if selected := round_stock.lineup_rows(result):
+        choices, explanation = selected
+        panels.append(_table("finish-lineup-" + key,comparison + "第一次换排只来一人，要不要买",
+                             ["只来谁","买后余钱","立刻买","先不买","建议"],choices,explanation))
+    if together := round_stock.together_rows(result):
+        choices, explanation = together
+        panel = _table("finish-together-" + key,comparison + "第一次换排两种目标同排，先买谁",
+                       ["同排目标","先买左","先买右","先不买","可选走法"],choices,explanation)
+        panels.insert(1 if result.get("_show_together") else len(panels), panel)
+    if payments := round_duo.payment_breakdown(result):
+        payments_rows, payments_note, _ = payments
+        panels.append(_table("finish-payment-" + key, comparison + f"两张都在店里 · 第{deadline}轮末能否买齐",
+                             ["本轮打算", "买后余钱", "本轮须留", "下轮收支", "结果"], payments_rows, payments_note))
+    chances = partner_rows(result)
+    same_draw = len({(start, when, targets, ratio) for start, when, _, targets, ratio in chances}) == 1
+    if chances and not same_draw:
+        panels.append(_table("finish-draws-" + key, comparison + f"第{deadline}轮 · 没中还能看几格",
+                             ["首步","抽取时点","新牌","能买齐的搭档","每格命中"], chances,
+                             "同一首步往下看，没中才继续。只计当时还买得起的牌。"))
+    elif chances and (len(chances)>1 or not round_funding.partners(result)):
+        start, when, _, targets, ratio = chances[0]
+        path = "，没中再看".join(r[2] for r in chances)
+        timing = f"本轮{start}，第{deadline}轮" if start != "锁店" else f"先锁店，第{deadline}轮{when}"
+        panels[0]["note"] += f"{timing}看{path}找{targets}，每格命中率为{ratio}。"
+    if show_openings:
+        paths, ties = opening_steps(result)
+        rule = "可锁" if result["allow_freeze"] else "禁锁"
+        explanation = ties + "余钱按表中这串操作扣完算。"
+        if any("锁店" in row[0] for row in paths):
+            explanation += "锁店保留全部未售牌，只补空格。"
+        panels.append(_table("finish-opening-" + key, comparison + f"{rule} · 最多买{result['purchase_limit']}张时的操作顺序",
+                             ["操作顺序", "余钱", "接下来", "买齐率"], paths, explanation + on_hit))
     route = []
     for s in result["dry_route"]:
         steps = []
@@ -2731,9 +2876,34 @@ def _round_finish(result):
         route.append([str(s["round_no"]), str(s["opening"]), "、".join(steps) or "收手",
                       str(s["closing"]), str(s["free_left"])])
     if result["probability"]:
-        panels.append(_table("finish-dry-" + key, "后面没来新目标时的走法",
-                             ["轮次", "起手", "操作", "余钱", "剩余免费刷"], route,
-                             "锁住的牌还在。新目标来了就按当时的余额重新选。"))
+        cash = {"普通":"余钱过轮清零，买下的牌保留。", "只结转":"余钱全保留，不加利息。",
+                "利滚利":"余钱全保留，满5块再加1块。"}
+        note = cash.get(result["economy"], "")
+        if not show_openings:
+            note += on_hit or "来新目标后按当时的余额重新选。"
+        heading = comparison + ("可锁" if result["allow_freeze"] else "禁锁") + " · 没来新目标时的走法"
+        if len(result["dry_route"]) == 2:
+            step = result["dry_route"][1]
+            heading += f" · 第{step['round_no']}轮起手{step['opening']}块"
+        if grants := result.get("free_grants"):
+            note = "、".join(f"第{n}轮另送{m}次免费手刷" for n,m in grants.items()) + "。" + note
+        panels.append(_table("finish-dry-" + key, heading,
+                             ["轮次", "起手", "操作", "余钱", "剩余免费刷"], route, note))
+    if windows := round_duo.windows(result):
+        panels.append(_table("finish-hit-" + key, comparison + "第一次见到目标时怎么办",
+                             ["手头和留款","来牌","接着怎么做","成功率"],windows,
+                             "前面都没出目标。看见牌时已扣本次刷新费，留款还在余钱里。每行只算这排出现指定目标之后的机会。"))
+    for option in (result,result.get("if_third_allowed",{})):
+        if joint := round_pairs.joint_rows(option):
+            title, rows, note = joint
+            if option is not result:
+                note += first_draw_note(option)
+            panels.append(_table(f"finish-reveal-{key}-{option['purchase_limit']}",comparison + title,
+                                 ["新目标","接着怎么做","此后买齐率"],rows,note))
+    if difference:
+        # A comparison's ledger can appear by itself on a later page.
+        for table in panels:
+            table["note"] = difference + table.get("note", "")
     return panels
 
 
@@ -2776,7 +2946,13 @@ def _peer_shop(result):
         status = "触发晋升奖励" if r["reward"] else "下一排未知" if r["action"] == "刷新" else "、".join(r["hand"]) or "空"
         rows.append([r["action"], _number(r["funds"]), str(r["level"]), status])
     title = f"第{result['round_no']}轮 · {result['funds']}块 · 同局操作"
-    return [_table("rust-shop-" + _digest(result), title, ["操作","余额","本数","手牌或结果"], rows,
+    headers = ["操作","余额","本数","手牌或结果"]
+    if result.get("free_refreshes") or any(r.get("free_refreshes") for r in result["rows"]):
+        title += f" · 免费刷{result.get('free_refreshes',0)}次"
+        headers.insert(2,"剩余免费刷")
+        for row, action in zip(rows,result["rows"]):
+            row.insert(2,str(action["free_refreshes"]))
+    return [_table("rust-shop-" + _digest(result), title, headers, rows,
                    result["source"] + "。" + result["scope"])]
 
 
@@ -2848,8 +3024,96 @@ def _collection(result):
 
 
 def _round_hunt(result):
+    if result.get("next_choice"):
+        prefix = "对照 · " if result.get("_condition_comparison") else ""
+        return [_table("hunt-choice-"+_digest([result,i]),prefix+title,columns,rows,note)
+                for i,(title,columns,rows,note) in enumerate(round_choice.tables(result))]
+    if result.get("paid_requirement"):
+        prefix = "对照 · " if result.get("_condition_comparison") else ""
+        return [_table("hunt-paid-goal-"+_digest([result,i]),prefix+title,columns,rows,note)
+                for i,(title,columns,rows,note) in enumerate(round_paid_goal.tables(result))]
+    if result.get("paid_strategy"):
+        prefix = "对照 · " if result.get("_condition_comparison") else ""
+        return [_table("hunt-paid-"+_digest([result,i]),prefix+title,columns,rows,note)
+                for i,(title,columns,rows,note) in enumerate(round_paid.tables(result))]
+    if result.get("timing"):
+        prefix = "对照 · " if result.get("_condition_comparison") else ""
+        return [_table("hunt-timing-"+_digest([result,i]),prefix+title,columns,rows,note)
+                for i,(title,columns,rows,note) in enumerate(round_timing.tables(result))]
+    if result.get("clear_choices"):
+        prefix = "对照 · " if result.get("_condition_comparison") else ""
+        return [_table("hunt-clear-pair-"+_digest([result,i]),prefix+title,columns,rows,note)
+                for i,(title,columns,rows,note) in enumerate(round_clear_pair.tables(result))]
+    if result.get("clear_decision"):
+        prefix = "对照 · " if result.get("_condition_comparison") else ""
+        return [_table("hunt-clear-"+_digest([result,i]),prefix+title,columns,rows,note)
+                for i,(title,columns,rows,note) in enumerate(round_clear.tables(result))]
+    if result.get("sale_options"):
+        prefix = "对照 · " if result.get("_condition_comparison") else ""
+        return [_table("hunt-spares-"+_digest([result,i]),prefix+title,columns,rows,note)
+                for i,(title,columns,rows,note) in enumerate(round_spares.tables(result))]
+    if result.get("sale_strategy"):
+        prefix = "对照 · " if result.get("_condition_comparison") else ""
+        return [_table("hunt-sale-"+_digest([result,i]),prefix+title,columns,rows,note)
+                for i,(title,columns,rows,note) in enumerate(round_sale.tables(result))]
+    if result.get("merge_decision"):
+        prefix = "对照 · " if result.get("_condition_comparison") else ""
+        return [_table("hunt-merge-"+_digest([result,i]),prefix+title,columns,rows,note)
+                for i,(title,columns,rows,note) in enumerate(round_merge.tables(result))]
+    if result.get("promotion"):
+        prefix = "对照 · " if result.get("_condition_comparison") else ""
+        return [_table("hunt-gift-"+_digest([result,i]),prefix+title,columns,rows,note)
+                for i,(title,columns,rows,note) in enumerate(round_gift.tables(result))]
+    panels = _hunt_options(result)
+    if result.get("route_strategy"):
+        prefix = "对照 · " if result.get("_condition_comparison") else ""
+        for panel in panels:
+            panel["title"] = "只看买齐率 · " + panel["title"]
+        choices = [_table("hunt-value-"+_digest([result,i]),prefix+title,columns,rows,note)
+                   for i,(title,columns,rows,note) in enumerate(round_value.tables(result))]
+        panels = choices+panels
+    if item := round_share.table(result):
+        title,columns,rows,note = item
+        if result.get("_condition_comparison"):
+            title = "对照 · " + title
+        for panel in panels:
+            panel["title"] = "当前占用 · " + panel["title"]
+        panels.insert(0,_table("hunt-stock-"+_digest(result),title,columns,rows,note))
+    if item := round_spend.table(result):
+        title,columns,rows,note = item
+        if result.get("_condition_comparison"):
+            title = "对照 · " + title
+        for panel in panels:
+            panel["title"] = "不另花 · " + panel["title"]
+        panels.insert(0,_table("hunt-spend-"+_digest(result),title,columns,rows,note))
+    return panels
+
+
+def _hunt_options(result):
     if "routes" in result:
-        return _round_finish(result)
+        panels = _round_finish(result)
+        if search := round_duo.search_table(result):
+            title,columns,rows,note = search
+            prefix = "对照 · " if result.get("_condition_comparison") else ""
+            panels.insert(0 if result.get("_focus_pass") or result.get("_focus_no_lock") or result.get("_focus_miss") else 1,
+                          _table("finish-search-"+_digest(result),prefix+title,columns,rows,note))
+        if funding := round_duo.funding_table(result):
+            rows, note, _ = funding
+            prefix = "对照 · " if result.get("_condition_comparison") else ""
+            if panels:
+                panels[0]["title"] = "未补钱 · " + panels[0]["title"]
+            panels.insert(0, _table("finish-funding-"+_digest(result), prefix + "两张都要，在哪一步补钱最少",
+                                    ["本轮怎么买","本轮起手","下轮起手","下轮后领"],rows,note))
+        if option := round_funding.option_table(result):
+            rows, note = option
+            note = result.get("_funding_difference","") + note
+            prefix = "对照 · " if result.get("_condition_comparison") else ""
+            if panels:
+                panels[0]["title"] = "原条件 · " + panels[0]["title"]
+            timing = "现在改动" if result.get("missed_rows") else "下轮改动"
+            panels.insert(0, _table("finish-next-"+_digest(result), prefix + f"第{result['round_no']+1}轮增加资源，买齐率怎么变",
+                                    [timing,"推荐首步","格数","买齐率","百分点"],rows,note))
+        return panels
     key = _digest(result)
     tables = _purchase_windows(result, key) if "buy_by" in result else []
     example = result.get("purchase_example")
@@ -2879,10 +3143,16 @@ def _round_hunt(result):
     if not result.get("miss_route"):
         return tables
     rows = []
+    actual_shop = result.get("operator") or result.get("max_level") != result.get("target") or any(
+        turn.get("upgrade") for turn in result["miss_route"])
     for s in result["miss_route"] + result.get("after_miss", []):
         actions = _round_bills(s)
         if s.get("natural_usable"):
-            actions.append("看自然排")
+            natural = s.get("on_natural") or []
+            if natural and natural[0]["action"] == "锁店":
+                actions.append(f"自然排若中，锁到第{natural[-1]['round_no']}轮买")
+            else:
+                actions.append("看自然排")
         if "actions" not in s:
             if s["upgraded"]:
                 actions.append(f"升{s['after']}本花{s['upgrade']}块")
@@ -2890,8 +3160,12 @@ def _round_hunt(result):
                 actions.append(f"至少留{s['reserve']}块")
         for move in s.get("actions", []):
             if "rolls" in move:
-                level = f"{move['level']}本" if move["level"] else ""
+                level = f"{move['level']}本" if move["level"] and actual_shop else ""
                 actions.append(level + _manual_rolls(move["rolls"], move["paid"]))
+                if len(hit := move.get("on_last_hit", ())) > 2:
+                    first = move.get("buy_now_first", 0)
+                    which = f"第{first+1}刷起" if first else ""
+                    actions.append(f"{which}若中，锁到第{hit[-1]['round_no']}轮买")
             else:
                 actions.append(f"升{move['to']}本花{move['cost']}块")
         rows.append([str(s["round_no"]), str(s["opening"]), "、".join(actions) or "不操作",
@@ -2901,6 +3175,13 @@ def _round_hunt(result):
         note += "需要锁店时就停刷，不再算下轮新排。"
     if result.get("after_miss"):
         note += f"第{result['buy_by']}轮后停止追牌。"
+    first = result.get("first", [])
+    if len(first) > 1:
+        note += "不同起手的买到率（后续可调整）" + "、".join(
+            "先" + option["action"] + display_probability(option["probability"]) for option in first) + "。"
+    control = result.get("without_freeze", {})
+    if control.get("feasible") and control["probability"] != result["probability"]:
+        note += f"可锁时{display_probability(result['probability'])}，不能锁时{display_probability(control['probability'])}。"
     tables.append(_table("round-search-" + key, "未买到时，逐轮这样走",
                          ["轮次", "起手", "操作", "余钱", "剩余免费刷"], rows, note))
     return tables
@@ -3076,6 +3357,10 @@ def _display_timing(r):
 
 
 def _joint_shops(result):
+    if "shared" in result:
+        from .joint_relay import tables
+        prefix = "joint-shared-"+_digest(result)
+        return [_table(f"{prefix}-{i}", *t) for i, t in enumerate(tables(result))]
     if "offers" in result["a"]:
         return _display_timing(result)
     if "spare" in result:
@@ -3200,6 +3485,32 @@ def _shop_finish_tables(result):
     return [_table(key, title, ["可花的钱", "眼前的选择", "余钱", "买齐概率"], rows, note)]
 
 
+def _shop_shortlist(result):
+    s = result["shortlist"]
+    goal = display_probability(result["confidence"])
+    count = s["minimum"]
+    if count is None:
+        title = f"跳过本排，全收也到不了{goal}"
+    elif not count:
+        title = f"只追首选就能达到{goal}"
+    else:
+        title = f"要保{goal}，至少再接受{count}位替补"
+    rows = []
+    def add(label,row):
+        odds = display_probability(row["probability"],miss=not row["certain"])
+        rows.append([label,"、".join(row["backups"]) or "无",odds,"是" if row["meets_goal"] else "否"])
+    if count is None:
+        add("只追首选",s["preferred_only"])
+        rows.append(["全收","全部替补",display_probability(s["maximum"],miss=True),"否"])
+    else:
+        for i,row in enumerate(s["choices"],1):
+            add(f"选法{i}" if count else "只追首选",row)
+        if count:
+            add("少一位最高" if count>1 else "只追首选",s["one_fewer"])
+    note = shop_funds.receipt_note(result.get("_shop_receipt"))+shop_funds.shortlist_note(result)
+    return _table("shop-shortlist-"+_digest(result),title,["范围","另收的替补","补齐率","达标"],rows,note)
+
+
 def _shop_priority(result):
     p = result["priority"]
     pick, limit = p["recommended"], p["limit"]
@@ -3219,9 +3530,18 @@ def _shop_priority(result):
     else:
         note = ""
     if p["offers"]:
-        note += "下表只算放弃这排的情况。"
+        note += ("表中概率按跳过本排计算。" if "max_refreshes" in result else "下表只算放弃这排的情况。")
+    if "max_refreshes" in result:
+        if result["max_refreshes"]:
+            odds = display_probability(p["immediate"]["bought"],miss=not p["immediate"]["certain"])
+            note += f"限刷{result['max_refreshes']}次，不挑人能补齐的概率为{odds}。"
+        else:
+            note += "不能再手刷。"
     if not pick:
-        note += f"从下一排就收替补，也到不了 {goal}。"
+        if "max_refreshes" not in result:
+            note += f"从下一排就收替补，也到不了 {goal}。"
+        elif result["max_refreshes"]:
+            note += f"达不到{goal}。"
     elif not p["last_preferred"]:
         note += "后面没有能买到的首选，有合适的替补就拿。"
     else:
@@ -3231,7 +3551,8 @@ def _shop_priority(result):
             note += "下一排起就收替补。"
         if limit["only_first"] > pick["only_first"]:
             note += "最后一次买得起首选时，没见到就收替补。"
-    note += "同排优先首选。先扣刷新费，买到一人就停。"
+    if result.get("max_refreshes")!=0:
+        note += "同排优先首选。先扣刷新费，买到一人就停。"
     rows = []
     seen = set()
     for row in (p["immediate"], pick, limit, p["one_more"], p["exclusive"]):
@@ -3253,9 +3574,131 @@ def _shop_priority(result):
 
         rows.append([when, pct("preferred"), pct("backup"), pct("miss"), pct("bought")])
     title = f"先追{target} · 补齐目标 {goal}"
+    if "max_refreshes" in result:
+        if p["action"] in ("买首选","买替补"):
+            live = main or backup
+            title = "现在拿"+(live[0] if len(live)==1 else p["action"][1:])+" · 本排能补齐"
+        elif not pick:
+            title = f"当前无法达到{goal} · 首选{target}"
+        else:
+            title = f"可继续找{target} · 补齐目标{goal}"
+        note = f"首选{target}。"+note if main or backup else note
+    note = shop_funds.receipt_note(result.get("_shop_receipt"))+note
     return _table("shop-priority-" + _digest(result), title, ["只追首选", "拿首选", "拿替补", "空手", "补齐"], rows, note)
 
+def _shop_purchase(result):
+    """One target, a fixed wallet and no requested confidence threshold."""
+    current = result["current"]
+    wallet = result["wallet"]
+    name, = result["alternatives"]
+    item = result["alternatives"][name]
+    total,good = result["eligible_copies"],result["target_copies"]
+    cells = current["useful_rows"]*result["slots"]
+    rate = display_probability(current["buy_probability"],miss=good<total)
+    title = f"{result['ban_code']} · {result['level']} 本 · 买到{name}的机会"
+    note = (f"手上{wallet['cash']}块，留{wallet['reserve']}块，可花{wallet['available']}块。"
+            f"{name}按{item['price']}块买。")
+    note += shop_funds.limit_note(result)
+    if item["reason"]:
+        note += item["reason"]+"。"
+    elif cells:
+        note += shop_funds.breakdown(result)
+        note += f"每排{result['slots']}格，逐格有放回。"
+    elif result.get("max_refreshes")!=0:
+        note += "刷新后买不起这张牌。"
+    note += "按社区引擎估算，从下一排起算。"
+    return [_table("shop-budget-" + _digest(result),title,
+                   ["目标剩余/全池","可买排数","可买格数","买到概率"],
+                   [[f"{good}/{total}" if total else "空池",str(current["useful_rows"]),str(cells),rate]],note)]
+
+
+def _equipment_slots(result):
+    check = result.get("slot_check")
+    if not check:
+        return []
+    wearer = check["wearer"] or "普通干员"
+    capacity = result["slot_capacity"]
+    rank = (" · 精锐" if check["elite"] else " · 普通档") if capacity > 2 else ""
+    need = check["needed"]
+    space = (f"缺 {check['short_by']} 格" if not check["fits"] else
+             f"剩 {check['spare_slots']} 格" if check["spare_slots"] else "刚好放满")
+    title = f"{wearer}{rank}｜需 {need} 格，共 {capacity} 格，{space}"
+    rows = []
+    for i, piece in enumerate(check["items"]):
+        role = piece["partner_for"] or ("共用转职球" if piece["name"] == "变形同构体" else "其他装备")
+        row = [str(i + 1), piece["quality"] + piece["name"], role]
+        if check["fits"]:
+            stats = result["item_effects"][i]["verified_terms"]
+            row.append(f"攻击力 +{stats['attack_percent_add']}%" if "attack_percent_add" in stats else "—")
+        rows.append(row)
+    headers = ["序号", "拟穿装备", "转职用途"]
+    if check["fits"]:
+        headers.append("自身加攻")
+        note = "只列装备自身已核实的攻击力加成，不含盟约增益。其他效果另计。"
+    else:
+        note = "整套放不下。表中只核对格数，未结算任何转职或装备效果。"
+    return [_table("gear-slots-" + _digest(check), title, headers, rows, note)]
+
+
+def _limited_budget(result):
+    cap = result["max_refreshes"]
+    current, threshold = result.get("current"),result["threshold"]
+    bounds = result["refresh_bounds"]
+    goal = display_probability(result["confidence"])
+    target = "任一候选" if len(result["alternatives"])>1 else next(iter(result["alternatives"]))
+    title = f"从下一排起买{target} · 目标{goal}"
+    wallet = result.get("wallet")
+    note = shop_funds.limit_note(result)
+    if wallet and wallet["reserve"]:
+        if current:
+            note += f"手上{wallet['cash']}块，留{wallet['reserve']}块。"
+        if threshold:
+            note += f"含留款至少要有{threshold['cash_required']}块。"
+    if not result["target_copies"]:
+        note += result["reason"]
+    else:
+        note += f"每排{result['slots']}格，池中共{result['eligible_copies']}份，目标占{result['target_copies']}份。"
+        if len(result["alternatives"])>1:
+            note += "候选为"+"、".join(n for n,v in result["alternatives"].items() if v["copies"])+"。"
+    if prices := result.get("purchase_prices"):
+        note += "题设买价为"+"、".join(f"{n} {v} 块" for n,v in prices.items())+"。"
+    def chance(p):
+        return display_probability(p,miss=result["target_copies"]<result["eligible_copies"])
+    if current:
+        cash = current["budget"]
+        free = result["free_refreshes"]
+        rows = [[label,str(cash+money),str(cap+more),str(min(cap+more,free+gift)),chance(value)]
+                for label,money,more,gift,value in (
+                    ("原条件",0,0,0,current["buy_probability"]),
+                    ("多1块",1,0,0,bounds["one_more_cash"]),
+                    ("送1次免刷",0,0,1,bounds["one_more_free"]),
+                    ("上限加1次",0,1,0,bounds["one_more_roll"]))]
+        columns = ["条件","可花","手刷上限","其中免费","买到率"]
+        note += "免刷也占次数，每行只改一项。"
+        if phases := current["phases"]:
+            last = phases[-1]
+            note += f"原条件有{last['last']}排能刷完再买。"
+            eligible = [n for n,v in result["alternatives"].items()
+                        if v["copies"] and v["price"]<=last["highest_price"]]
+            if len(eligible)<sum(bool(v["copies"]) for v in result["alternatives"].values()):
+                note += f"第{last['first']}排起只买得起"+"、".join(eligible)+"。"
+    elif threshold:
+        columns = ["条件","可花预算","买到率"]
+        rows = [["刚好过线",str(threshold["budget"]),chance(threshold["probability"])]]
+        if threshold["budget"]:
+            rows.insert(0,["少1块",str(threshold["budget"]-1),chance(threshold["previous_probability"])])
+    else:
+        columns = ["最多手刷","目标份数","买到率上限"]
+        rows = [[str(cap),str(result["target_copies"]),chance(bounds["ceiling"])]]
+    note += "按社区引擎估算。"
+    if result.get("_condition_comparison"):
+        title = "对照 · "+title
+    return _table("shop-budget-"+_digest(result),title,columns,rows,note)
+
+
 def _shop_budget(result):
+    if result.get("_current_purchase"):
+        return _shop_purchase(result)
     current, threshold = result.get("current"), result["threshold"]
     rows = {}
     certain = result["target_copies"] == result["eligible_copies"] > 0
@@ -3264,13 +3707,19 @@ def _shop_budget(result):
 
     if threshold:
         minimum = threshold["budget"]
-        rows[minimum-1] = ["少一块", chance(threshold["previous_probability"])]
+        if minimum:
+            rows[minimum-1] = ["少一块", chance(threshold["previous_probability"])]
         rows[minimum] = ["刚好过线", chance(threshold["probability"])]
     if current:
         budget = current["budget"]
         label = "当前" if budget not in rows else "当前 · " + rows[budget][0]
         rows[budget] = [label, chance(current["buy_probability"])]
-    tables = [_shop_priority(result)] if "priority" in result else []
+    tables = ([_shop_shortlist(result)] if "shortlist" in result else
+              [_shop_priority(result)] if "priority" in result else [])
+    if "max_refreshes" in result:
+        if tables and result.get("_condition_comparison"):
+            tables[0]["title"] = "对照 · " + tables[0]["title"]
+        return tables + [_limited_budget(result)]
     if not rows:
         return tables
     target = display_probability(result["confidence"])
@@ -3278,6 +3727,8 @@ def _shop_budget(result):
     detail = result["alternatives"]
     eligible = [name for name, data in detail.items() if data["copies"]]
     note = "、".join(eligible) + "任一张即可。" if eligible else ""
+    if prices := result.get("purchase_prices"):
+        note += "题设买价为" + "、".join(f"{n} {v} 块" for n, v in prices.items()) + "。"
     if result.get("reason"):
         note += result["reason"]
     if current and current["phases"]:
@@ -3289,10 +3740,19 @@ def _shop_budget(result):
             note += f"第 {final['first']} 排起只买得起" + "、".join(final_names) + "。"
     elif current and eligible:
         note += "当前预算不够刷新后买牌。"
-    if result["taken"]:
-        note += f"目标剩 {result['target_copies']} 份，当前可抽共 {result['eligible_copies']} 份。"
+    note += f"目标剩 {result['target_copies']} 份，当前可抽共 {result['eligible_copies']} 份。"
+    if (wallet := result.get("wallet")) and wallet["reserve"]:
+        if current:
+            note += f"手上{wallet['cash']}块，留{wallet['reserve']}块，可花{wallet['available']}块。"
+        if threshold:
+            note += f"要过线并留{wallet['reserve']}块，手上至少要有{threshold['budget']+wallet['reserve']}块。"
     note += "按社区引擎估算，未列占用按满库存。"
-    return tables + [_table("shop-budget-" + _digest(result), title, ["总预算", "对照", "买到概率"],
+    if result.get("_condition_comparison"):
+        title = "对照 · " + title
+        for table in tables:
+            table["title"] = "对照 · " + table["title"]
+    budget_label = "可花预算" if wallet and wallet["reserve"] else "总预算"
+    return tables + [_table("shop-budget-" + _digest(result), title, [budget_label, "对照", "买到概率"],
                    [[str(b), *row] for b, row in sorted(rows.items())], note)]
 
 
@@ -3336,6 +3796,8 @@ def _lineups(result):
     if result.get("targets"):
         title += " · " + "、".join(f"{k} {n}" for k, n in result["targets"].items())
     note = "原阵容为" + ("、".join(result["owned"]) or "空") + "。只计新增干员买价，未计刷新和卖出。"
+    if not shopping and result.get("targets"):
+        note += f"表中列出{len(rows)}组补位示例。"
     if result["excluded"]:
         note += "已排除" + "、".join(result["excluded"]) + "。"
     if has_transfer:
@@ -3380,6 +3842,7 @@ _BUILDERS = {
     "plan_coupon": _coupon,
     "plan_equipment_picks": _gear_picks,
     "plan_hammer_rewards": _hammer_rewards,
+    "evaluate_equipment": _equipment_slots,
     "plan_gear_recovery": _gear_recovery,
     "plan_pair_promotion": _pair_promotion,
     "plan_sale": _sale_plan,

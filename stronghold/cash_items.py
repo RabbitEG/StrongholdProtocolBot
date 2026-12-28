@@ -176,12 +176,17 @@ def _payouts():
         return dict(exact=_chance(Fraction(outcomes.count(n), len(outcomes))),
                     at_least=_chance(Fraction(sum(v >= n for v in outcomes), len(outcomes))))
 
+    def advantage(k):
+        return Fraction(sum(x >= k for x in split),len(split)) - Fraction(sum(x >= k for x in merged),len(merged))
+
     return dict(payout_only=True,
+                thresholds=[dict(minimum=k, split_minus_merged=float(advantage(k))) for k in merged],
                 means=dict(split=sum(split)/len(split), merged=sum(merged)/len(merged)),
                 rows=[dict(amount=n, split=stats(split, n), merged=stats(merged, n)) for n in merged],
                 scope="只比开出的总金额，不计获取成本或格位。分开需先开第一只再拿第二只，同持两只普通罐会自动合金。"
                       "按社区引擎估算，普通单次在1至6、金罐单次在2至12的整数中等概率抽取，两次普通开罐按独立处理。"
-                      "装备资料只给范围，没有证明官服各金额等概率。",
+                      "先开再拿不要求两只同时占格，不能用两只并存来估算分开的格位成本。两种开法的最低总额相同，达标概率另看各门槛。"
+                      "装备资料只给范围，没有证明官服各金额等概率。权重变化未必改变均值，关于随机机制的追问须区分两次之和与单次抽取。",
                 basis="社区引擎 8c3c6696，builtinMeta.js 的 equip_destory_gain_random_coin 取下限加区间内的随机整数，"
                       "rng.js 的 int(n) 将随机数乘以 n 后向下取整。分开看36个有序组合，合金看11种单次结果。")
 

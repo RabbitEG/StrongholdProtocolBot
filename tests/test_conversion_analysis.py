@@ -8,6 +8,99 @@ from stronghold.question_edits import revised_question
 
 
 class ConversionAnalysisTests(unittest.TestCase):
+    def test_ratio_trials_require_the_actual_share_and_equipment_assumptions(self):
+        import json
+        q = ("六叙380层，转谢后3谢90层，转维后3维80层且已装备。只比盟约伤害倍率，装备效果抵消，"
+             "各段都能吃到。寒冷时打出的基准伤害占一半，哪边高？")
+        for follow, share, count in (("",.5,3), ("转完一共只有两名谢拉格，其他不变。全程寒冷还能追平吗？",1,2)):
+            trials = ConversionTrials(follow or q, (q,) if follow else ())
+            args = json.loads(trials.bind("{}"))
+            self.assertEqual([args[k] for k in ("primary_layers","kjerag_layers","victoria_layers")],[380,90,80])
+            self.assertEqual((args["cold_damage_share"],args["kjerag_members"]),(share,count))
+            self.assertEqual(args["victoria_output_multiplier"],1)
+            for edit in (dict(cold_damage_share=.25), dict(cold_damage_share=None),
+                         dict(victoria_output_multiplier=None),dict(victoria_output_multiplier=1.15),
+                         dict(eligible_damage_share=.4),dict(victoria_equipped=False),dict(kjerag_member=False)):
+                result = compare_secondary_conversion(**dict(args,**edit))
+                self.assertFalse(trials.observe(result),edit)
+                self.assertTrue(trials.note())
+            primary = compare_secondary_conversion(**args)
+            self.assertTrue(trials.observe(primary))
+            self.assertFalse(trials.note())
+            self.assertNotIn("worked_examples", primary)
+            self.assertEqual(json.loads(trials.bind('{"cold_damage_share":0.1}'))["cold_damage_share"],.1)
+
+    def test_ratio_correction_never_equates_time_or_hits_to_damage(self):
+        q = "六叙300层，3谢70层，3维90层，转谢还是转维？只比盟约倍率，寒冷期间的基准伤害占六成。"
+        for text, expected in (("",.6), ("寒冷期间的基准伤害改成42.5%，其余不变",.425),
+                               ("全程都不冷呢？",0), ("全程冻结呢？",1),
+                               ("改成寒冷时间占七成",None), ("寒冷时命中次数占四成呢？",None),
+                               ("寒冷期间基准伤害占比未知",None), ("改成三成和五成各算一次",None)):
+            trial = ConversionTrials(text or q, (q,) if text else ())
+            self.assertEqual(trial.conditions.get("cold_damage_share"),expected,text)
+        for text in ("新问题，改成三成呢？", "转谢和转维打领袖的整场伤害谁高？", "改成装备加攻也算进去"):
+            self.assertFalse(ConversionTrials(text,(q,)).conditions, text)
+
+    def test_conversion_chart_and_margin_use_the_supplied_damage_share(self):
+        from stronghold.report_data import capture_charts,record_calculation
+        for share, count, margin in ((.5,3,"8.00%"), (1,2,"89.00%"), (.64,3,"持平")):
+            result=compare_secondary_conversion(primary_layers=380,kjerag_layers=90,victoria_layers=80,
+                                                kjerag_members=count,victoria_output_multiplier=1,cold_damage_share=share)
+            table=build_components("compare_secondary_conversion",result)[0]
+            self.assertIn(margin,table["note"])
+            with capture_charts() as charts:
+                record_calculation("compare_secondary_conversion",result)
+                self.assertIn("伤害占比",charts[0].x_label)
+                self.assertNotIn("覆盖率",charts[0].x_label)
+            self.assertIn(margin,boundary_text(result))
+
+    def test_short_roster_corrections_and_new_topics(self):
+        q = "六叙380层，转谢后3谢90层，转维后3维80层且已装备。只比盟约倍率，寒冷期间的基准伤害占一半。"
+        for suffix in ("只有2谢，装备不变。","谢拉格只有两人，维还是80层。","转完只剩两名谢拉格，维仍是80层。"):
+            args = ConversionTrials(suffix,(q,)).arguments()
+            self.assertEqual((args["kjerag_members"],args["kjerag_layers"],args["victoria_layers"]),(2,90,80))
+        for other in ("改成商店三本刷谁？","主C没加入谢拉格","两边改成主C都不是盟约成员",
+                      "改成不同的阵容，3维80层重新跑整场"):
+            self.assertFalse(ConversionTrials(other,(q,)).conditions)
+        for ambiguous in ("如果不是全程寒冷呢？","改成30%的时间是寒冷","寒冷期间基准伤害占比未知",
+                          "寒冷期间伤害占比三成和六成","改成命中次数占七成"):
+            trial = ConversionTrials(ambiguous,(q,))
+            self.assertNotIn("cold_damage_share",trial.conditions)
+            if trial.conditions:
+                self.assertFalse(trial.observe(compare_secondary_conversion(
+                    primary_layers=380,kjerag_layers=90,victoria_layers=80,
+                    cold_damage_share=.5,victoria_output_multiplier=1)))
+        self.assertEqual(ConversionTrials("改成六成呢？",(q,)).arguments()["cold_damage_share"],.6)
+        self.assertEqual(ConversionTrials("现在可受益伤害只有60%",(q,)).arguments()["eligible_damage_share"],.6)
+
+    def test_multi_point_prompts_do_not_lock_one_ratio_or_roster(self):
+        q = "六叙380层，转谢后3谢90层，转维后3维80层。纯倍率，寒冷期间基准伤害占五成，哪边高？"
+        for text in ("已知两名谢拉格和三名谢拉格，哪种更好？","改为三成和五成各算一次",
+                     "谢拉格两人和四人呢？","如果寒冷基准伤害占比在40%到60%之间呢？"):
+            trials = ConversionTrials(text,(q,))
+            self.assertFalse(trials.conditions, text)
+            self.assertEqual(trials.bind("{}"),"{}")
+        for text in ("寒冷期间基准伤害占比120%","寒冷时基准伤害占-30%"):
+            self.assertNotIn("cold_damage_share", ConversionTrials(text,(q,)).conditions,text)
+
+    def test_members_before_a_full_name_preserve_layers_and_validate_new_total(self):
+        question = "六叙380层，转谢后3谢90层，转维后3维80层。寒冷按基准伤害的一半。"
+        before = compare_secondary_conversion(primary_layers=380, kjerag_layers=90, victoria_layers=80)
+        after = compare_secondary_conversion(primary_layers=380, kjerag_layers=90, victoria_layers=80,
+                                             kjerag_members=2)
+        for text in ("转完一共只有两名谢拉格，其他条件不变。", "谢拉格只剩2位。",
+                     "改为两人谢拉格，其他层数照旧。", "谢拉格人数从三人改成两名。",
+                     "那场上有两位谢拉格干员呢？"):
+            with self.subTest(text=text):
+                trial = ConversionTrials(text, (question,))
+                self.assertEqual(trial.requested, {"叙拉古":380, "谢拉格":90, "维多利亚":80})
+                self.assertFalse(trial.observe(before))
+                self.assertIn("谢拉格 2 人", trial.note())
+                self.assertTrue(trial.observe(after))
+                self.assertEqual(trial.note(), "")
+        for text in ("两名谢拉格还是三名谢拉格？", "谢拉格两人还是四人？", "谢拉格2名和4名各算一次"):
+            self.assertNotIn("谢拉格", ConversionTrials(text, (question,)).members)
+
     def test_count_change_keeps_layers_and_distinguishes_exact_count_from_tier(self):
         first = "六叙400层，谢拉格90层，维多利亚80层。"
         def result(n):

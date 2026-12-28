@@ -15,6 +15,20 @@ from stronghold.report_layout import (
 
 
 class ReportLayoutTest(unittest.TestCase):
+    def test_split_condition_lists_preserve_text_and_visible_components(self):
+        from stronghold.report_layout import parse_report_fields
+        raw = ('{"title":"逐轮核对","conditions":["原文 ],[ 不改"], ["第二个条件"],'
+               '"conclusion":"现金足够","blocks":[{"note":"可付"}]}')
+        self.assertEqual(parse_report_fields(raw)["conditions"],["原文 ],[ 不改","第二个条件"])
+        with capture_report(True) as report:
+            visible = accept_report_answer(raw, [])
+        self.assertNotIn('"conditions"',visible)
+        self.assertIn("现金足够",visible)
+        self.assertEqual(report.conclusion,"现金足够")
+        for bad in [raw.replace('conditions','other'),raw.replace('"第二个条件"','42'),
+                    raw.replace('"第二个条件"','{"id":"oops"}'),raw[:-2]]:
+            self.assertEqual(parse_report_fields(bad),{})
+
     def test_round_probe_requires_selection_even_when_it_is_the_only_plan(self):
         for prefix in ("hidden-", "round-progress-", "assault-"):
             key = prefix+"abc"

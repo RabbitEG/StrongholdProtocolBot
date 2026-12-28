@@ -65,13 +65,15 @@ def layer_units(text):
 _CORE_NAMES = {n: n for n, count in ACTIVATION_COUNTS.items() if count == 3 and n != "投资人"}
 _CORE_NAMES.update({name[0]: name for name in tuple(_CORE_NAMES) if name[0] in "叙谢维炎乌阿莱"})
 _CORE = "(?:" + "|".join(sorted(_CORE_NAMES, key=len, reverse=True)) + ")"
+_FULL_CORE = "|".join(re.escape(name) for name in _CORE_NAMES if len(name) > 1)
 _NUMBER = "零一二三四五六七八九"
 _MEMBERS = re.compile(
-    rf"(?<![\d.sS])(?P<tier>[三六36])(?P<people>人)?(?P<short>{_CORE})"
+    rf"(?P<total>[{_NUMBER}两0-9])[名位人](?P<full>{_FULL_CORE})"
+    rf"|(?<![\d.sS])(?P<tier>[三六36])(?P<people>人)?(?P<short>{_CORE})"
     rf"(?=\d|[三六]|{_CORE}|层|转|呢|吗|吧|时|下|和|与|的|还是|或|对比|[，,、。；;？！?!+＋/]|$)"
-    rf"|(?P<name>{_CORE})(?:的人数|人数)?(?:从[{_NUMBER}两0-9]人)?"
-    rf"(?:改成|改为|换成|换为|只有|只剩|恰好|刚好|只要|共|是|按|为)?"
-    rf"(?P<count>[{_NUMBER}两0-9])人(?!数)")
+    rf"|(?P<name>{_CORE})(?:的人数|人数)?(?:从[{_NUMBER}两0-9][人名位])?"
+    rf"(?:改成|改为|换成|换为|只有|只剩|恰好|刚好|只要|一?共(?:有)?|有|是|按|为)?"
+    rf"(?P<count>[{_NUMBER}两0-9])[人名位](?!数|次|置|额)")
 
 
 @dataclass(frozen=True)
@@ -89,16 +91,30 @@ def member_counts(text):
     """Keep bare core tiers distinct from explicit numbers of members."""
     text = re.sub(r"\s+", "", text)
     found = {}
+    alternatives = set()
     for m in _MEMBERS.finditer(text):
-        if re.search(r"(?:不(?:要|用|是)?|别|排除|取消|至少|至多|超过|少于|原先|之前)(?:改成|换成|算)?$",
-                     text[max(0, m.start()-6):m.start()]):
+        before = text[max(0, m.start()-12):m.start()]
+        if re.search(r"(?:不(?:要|用|是)?|别|排除|取消|至少|至多|超过|少于|原先|原来|之前|此前)"
+                     r"(?:改成|换成|改为|换为|算|一共|共有|只有|只剩|有)?$", before):
             continue
-        name = _CORE_NAMES[m["short"] or m["name"]]
-        token = (m["tier"] or m["count"]).replace("两", "二")
+        if m["total"]:
+            # A stated roster size is not the number to recruit, replace or remove.
+            if not re.search(r"(?:^有?|[，,、。；;？！?!]有?|只有|仅有|只剩|一共|共有|一共有|恰好|刚好|"
+                             r"改成|改为|换成|换为|转完|转后|场上有|队里有|现有|现在有|还是|或者|或|对比|和|与)$", before):
+                continue
+        if re.match(r"(?:干员)?(?:以上|以下|起步|起算|及以上|及以下)", text[m.end():]):
+            continue
+        name = _CORE_NAMES[m["short"] or m["name"] or m["full"]]
+        if m["count"] and re.match(rf"(?:还是|或者?|和|对比|/|、)[{_NUMBER}两0-9][名位人](?!{_FULL_CORE})", text[m.end():]):
+            alternatives.add(name)
+            continue
+        token = (m["tier"] or m["count"] or m["total"]).replace("两", "二")
         count = int(token) if token.isdecimal() else _NUMBER.index(token)
-        found.setdefault(name, set()).add(MemberCount(count, bool(m["people"] or m["count"])))
+        found.setdefault(name, set()).add(MemberCount(count, bool(m["people"] or m["count"] or m["total"])))
     # A new comparison removes the old single tier without selecting one of its alternatives.
-    return {name: next(iter(counts)) if len(counts) == 1 else None for name, counts in found.items()}
+    result = {name: next(iter(counts)) if len(counts) == 1 else None for name, counts in found.items()}
+    result.update(dict.fromkeys(alternatives))
+    return result
 
 
 _DELTA = re.compile(

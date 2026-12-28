@@ -265,6 +265,8 @@ class Plan:
             row = dict(round_no=r, carried=cash if r != self.start else 0, income=income, reward=g.cash,
                        opening=hand, due=due, late=late, spend=s.get("spend", 0), optional=optional,
                        free_start=free + s.get("free", 0) + g.free, rolls=s.get("rolls", 0) + rolls)
+            if s.get("reserve"):
+                row["reserve"] = s["reserve"]
             if self.has_level:
                 row.update(before=level, quote=quote if self.target > level else None)
             if hand < due:
@@ -329,13 +331,17 @@ def plan_round_budget(*, reward=None, **kwargs):
     result = dict(version="1.0.1", **plan.income_details(), round_no=plan.start, deadline=plan.end, budget=plan.budget, economy=plan.economy,
                   initial_free=plan.free, refresh_price=plan.fee,
                   scope="终极模拟。按题给条件覆盖基础收入，未列额外收支及连免不计。当前余额已入账。"
-                        "先付due再领late。免费手刷优先且跨轮，不能抵买价。普通余钱清零，利滚利留满5多1，只结转无息。"
+                        "先付due再领late。免费手刷强制先扣且能跨轮，想留免时不能付钱刷，不能抵买价。普通余钱清零，利滚利留满5多1，只结转无息。"
                         "自然排先于升级，换轮下档面板价减1。第15轮以进隐藏为前提。"
                         "plan只做必需操作并尽早升本。spend_now与extra_rolls分别是额外现金和额外手刷上限，不能相加。"
                         "不可行时failure是所列路线断点，shortfall才是当前最少应补金额，空值表示仅加当前现金也无解。")
+    if extra_free := {str(r): step["free"] for r, step in plan.turns.items() if step.get("free")}:
+        result["free_grants"] = extra_free
     if not kind:
         return {**result, **plan.evaluate(grants)}
     result.update(reward_round=when, kind=kind, alternatives=[])
+    if fixed := plan.turns.get(plan.start, {}).get("rolls"):
+        result["required_rolls_now"] = fixed
     for g in grants:
         detail = plan.evaluate((g,))
         # Keep the conditional witnesses compact. Results before the reward are conditional, not a policy.
@@ -345,7 +351,7 @@ def plan_round_budget(*, reward=None, **kwargs):
             branch["at_roll_limit"] = rows
         result["alternatives"].append(dict(option=g.__dict__, **branch))
     if kind == "任选":
-        result["decision"] = "各路线只能选一项。分别比较可行性、现在能花的钱或能先刷的次数。"
+        result["decision"] = "各路线只能选一项。比较各项可行性。extra_rolls含免费及付费，看at_roll_limit第一行，不能在此基础上再加付费次数。"
         return result
     result["decision"] = ("alternatives是假如已知结果的条件上限。随机结果揭晓前须走同一路线。"
                           "guarantee为所有可能结果都能达成的共同上限，未知概率不加权。")

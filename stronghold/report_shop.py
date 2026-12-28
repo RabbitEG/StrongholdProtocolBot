@@ -50,6 +50,7 @@ class WaitGroup:
     copies: int = 1
     note: str = ""
     metrics: tuple = ()
+    table_metrics: tuple = ()
 
     def add(self, result):
         shop = result["equipment_shop"]
@@ -67,8 +68,11 @@ class WaitGroup:
         if self.copies > 1:
             self.note += "假设每次刷出都买走，库存不回补。"
         self.note += "只算刷出机会，未核购买预算。"
-        metric = shop.get("plot") or shop["table"]
-        self.metrics = ("cdf", "pmf") if metric == "both" else (metric,)
+        def metrics(key):
+            value = shop.get(key)
+            return ("cdf", "pmf") if value == "both" else (value,) if value else ()
+        self.metrics = metrics("plot")
+        self.table_metrics = tuple(dict.fromkeys(self.metrics + metrics("table")))
 
     def event(self, metric):
         if metric == "cdf":
@@ -108,7 +112,7 @@ class WaitGroup:
         yield dict(id=key, kind="table", title=self.title + "｜还要刷几次",
                    headers=["本数", "下一刷出现", "平均刷数", "50%", "90%"], rows=rows,
                    note=self.note + note)
-        for metric in self.metrics:
+        for metric in self.table_metrics:
             if not self.budgets:
                 continue
             levels = sorted(self.samples)
@@ -126,5 +130,6 @@ class WaitGroup:
                         row.append(_percent(point[metric]))
                 values.append(row)
             yield dict(id=key + "-" + metric, kind="table", appendix=True,
+                       wait_distribution=metric not in self.metrics,
                        title=self.title + "｜" + self.event(metric),
                        headers=["再刷次数", *(f"{level} 本" for level in levels)], rows=values, note=self.note)

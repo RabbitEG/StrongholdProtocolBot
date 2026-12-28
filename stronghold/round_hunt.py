@@ -3,6 +3,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 from math import inf, log1p, expm1, nextafter
 
+from . import round_clear, round_clear_pair, round_choice, round_gift, round_merge, round_paid, round_paid_goal, round_sale, round_spares, round_share, round_spend, round_timing, round_value
 from .cancellation import check_cancelled
 from .level_route import _integer
 from .match_pool import MATCH_FIELDS, match_pool
@@ -19,6 +20,15 @@ _GROUP["purchase_limit"] = {"type":"integer", "minimum":1, "maximum":4,
                             "description":"全程最多买几张不同名。默认补两张。允许买错后再转另一组可放宽到3或4。"}
 _GROUP["empty_slots"] = dict(_CAP, maximum=5, description="当前排已售或空的干员格，锁店时下轮补。")
 _GROUP["on_gain"] = {"type": "boolean", "description": "默认计入已核对的获得时刷新效果。只算普通排填假。"}
+_GROUP["missed_rows"] = dict(_CAP,minimum=1,maximum=201,
+    description="仅相邻两轮、不升本，已按played买下共同缺的一人后直接过轮。下一轮从开店起连续没见到任何搭档的排数，含开店，不含接下来想刷的一排。只缺某一个名字不算全空。")
+_GROUP["played"] = {
+    "type":"array", "minItems":1, "maxItems":209,
+    "description":"本轮已实际执行的顺序，买一张填 buy 姓名，升一级填 to 升完的本数，手刷一次填 roll 刷后该排出现的不同目标名，没来填空数组。budget、level、upgrade_price、offers、initial_free、caps、taken 一律填第一次操作之前的值。不可把猜测的来牌填入。",
+    "items":{"type":"object","additionalProperties":False,"properties":{
+        "left":{"type":"integer","minimum":0,"description":"玩家明确报出的本步操作后余额，仅用于核对。"},
+        "to":dict(_LEVEL,minimum=2),"used_free":{"type":"boolean","description":"玩家明确说明这次手刷是否免费时填，只核对，不改变扣费规则。"},
+        "buy":{"type":"string"},"roll":{"type":"array","items":{"type":"string"},"maxItems":5}}}}
 TOOL = {
     "name": NAME, "type": "function", "strict": False,
     "description": "跨轮买齐与补位。完整局给 routes，组内都要、组间任选，或按 owned 和 targets 找补法。"
@@ -34,12 +44,41 @@ TOOL = {
         "row_chance": {"type": "number", "minimum": 0, "maximum": 1,
                        "description": "只用于玩家给定的固定独立整排概率，不能和operator或指定卡池同时使用。"},
         "buy_price": dict(_CASH, description="题设目标的单张实际买价，指定干员时默认按常规价。"),
+        "compare_pair": {"type":"boolean","description":"同两人从买齐改成任一或反过来。routes填现在的目标，other_goal按同一排、同一实况和收支重算另一目标。"},
+        "promotion": round_gift.PROMOTION,
+        "merge_now": round_merge.MERGE,
+        "clear_offer": round_clear.OFFER,
+        "clear_offers": round_clear_pair.OFFERS,
+        "spare": round_sale.SPARE,
+        "spares": round_spares.SPARES,
+        "max_sales": round_spares.MAX_SALES,
+        "route_scores": round_value.SCORES,
+        "compare_timing": round_timing.CHECKPOINT,
+        "paid_limit": round_paid.PAID_LIMIT,
+        "paid_confidence": round_paid_goal.CONFIDENCE,
+        "choose_next": round_choice.CHOICE,
+        "occupancy_limit": {"type":"object","additionalProperties":False,"required":["operator","confidence"],
+            "description":"固定本数只剩一格，倒推同池其他人合计能占多少份某个候选。当前总占用填taken。填owned与targets或每组一人的routes。",
+            "properties":{"operator":{"type":"string"},"confidence":{"type":"number","exclusiveMinimum":0,"maximum":1}}},
+        "spend_confidence": {"type":"number","exclusiveMinimum":0,"maximum":1,
+            "description":"反推为了保住指定买到率，现在最多能额外花几块。八成填0.8。按本轮固定收支与实况之后的余额，只扣一次，不改排面或库存。budget和steps不预扣这笔钱。"},
+        "funding_times": {"type":"boolean","description":"两张目标已在眼前，可锁到下轮且不升本。比较只补一次钱时，本轮起手、下轮先交前、下轮交完后各最少要补多少。仍按未补钱的条件填写预算和收支。"},
+        "compare_next": {
+            "type":"object", "additionalProperties":False,
+            "description":"多人买齐，比较下一轮多发现金、送免刷或放宽手刷上限。填增量，原条件仍填steps和caps。各项独立试算，允许同时获得时再设combine=true，另算全部合用。",
+            "properties":{
+                "cash":{"type":"integer","minimum":1,"maximum":200,"description":"先付前额外到账的块数。"},
+                "free":{"type":"integer","minimum":1,"maximum":200,"description":"新送免费手刷次数，仍受上限约束。"},
+                "cap":{"type":"integer","minimum":1,"maximum":200,"description":"在明确的手刷上限上加几次，不送钱或免费刷。"},
+                "combine":{"type":"boolean","description":"题目另问各项同时增加时才填真。"},
+            },
+        },
         "buy_by": dict(FIELDS["deadline"], description="仅追一张时，最晚哪轮休整内付清。deadline 仍填最后要核账的轮次，含之后的升本和支出。"),
         "shown": {"type": "boolean", "description": "当前排明确已见目标填真，未见填假。从下一排起算。"},
         "allow_freeze": {"type": "boolean", "description": "默认允许锁到下轮，另算不锁对照。明确禁止时填假。"},
         "max_level": dict(_LEVEL, description="允许但非必须升到几本。默认只升到刚好满足题设目标。"),
         "caps": {"anyOf": [_CAP, {"type": "array", "items": _CAP, "maxItems": 15, "minItems": 1}],
-                 "description": "每轮手刷次数上限，从本轮起，标量表示各轮相同。不含自然开店。没有额外上限可省略。"},
+                 "description": "只填玩家明确给的每轮手刷上限，含免费，不含自然排。从本轮起，标量表示各轮相同。没给请省略，按资金自动求解，可锁后再买。"},
     }},
 }
 
@@ -89,7 +128,7 @@ def _distribution(plan, store, operator, ban_code, banned_covenants, picks, take
         operator=name, ban_code=pool.code, taken=occupied, picks=pool.picks, ordinary_price=row["price"])
 
 
-def _solve(p, price, weights, caps, freeze, shown, buy_by=None, *, brief=False):
+def _solve(p, price, weights, caps, freeze, shown, buy_by=None, *, brief=False, spend_confidence=None):
     # Plan.floor still covers all spending after the last shop we can use.
     stop = p.end if buy_by is None else buy_by
     # All future incomes are deterministic in this solver. After a hit, either buy
@@ -168,6 +207,14 @@ def _solve(p, price, weights, caps, freeze, shown, buy_by=None, *, brief=False):
         raise RuntimeError("最后一轮无法锁到下一轮。")
 
     def finish(result):
+        if spend_confidence is not None:
+            def evaluate(cash):
+                if opening(p.start,p.level,p.quote,cash):
+                    return 1.,hit_plan(p.start,p.level,p.quote,cash)[0]["action"]
+                route = best(p.start,p.level,p.quote,cash,free_start,caps[p.start])
+                return _chance(route),"手刷" if route.count else "升本" if route.upgrade else "过轮"
+            result["spend_limit"] = round_spend.limit(spend_confidence,p.start,wallet,
+                                                       required(p.start,p.level,p.quote,False)[0],evaluate)
         if buy_by is None or brief:
             return result
         # The last usable opportunity illustrates the tightest timing. A hit
@@ -268,6 +315,7 @@ def _solve(p, price, weights, caps, freeze, shown, buy_by=None, *, brief=False):
             if minimum != inf:
                 result.update(minimum_budget=minimum, shortfall=minimum - p.budget)
         return result
+    wallet,free_start = money,free
     if shown and opening(r, lv, quote, money):
         return finish(dict(feasible=True, probability=1, shown_plan=hit_plan(r, lv, quote, money), first=[], miss_route=[]))
     path = best(r, lv, quote, money, free, caps[r])
@@ -326,9 +374,84 @@ def _solve(p, price, weights, caps, freeze, shown, buy_by=None, *, brief=False):
 
 def plan_round_hunt(store=None, *, operator=None, ban_code=None, banned_covenants=None, picks=None, taken=None,
                     row_chance=None, buy_price=None, shown=False, allow_freeze=True, max_level=None, caps=None,
-                    buy_by=None, **kwargs):
+                    buy_by=None, compare_next=None, funding_times=False, compare_pair=False,
+                    spend_confidence=None, occupancy_limit=None, route_scores=None, promotion=None, merge_now=None, spare=None,
+                    spares=None, max_sales=None, clear_offer=None, clear_offers=None, compare_timing=None, paid_limit=None,
+                    paid_confidence=None, choose_next=None, **kwargs):
+    if spend_confidence is not None:
+        round_spend.validate(spend_confidence)
+        if compare_next is not None or funding_times or compare_pair:
+            raise ValueError("反推本轮能另花多少钱时，请单独计算各种收入或购买目标。")
     group = {k:kwargs.pop(k) for k in _GROUP if k in kwargs}
+    if choose_next is not None and (not (group.get("routes") or group.get("targets")) or funding_times or compare_pair
+            or any(v is not None for v in (promotion,merge_now,route_scores,compare_next,spend_confidence,occupancy_limit,
+                                           group.get("missed_rows"),spare,spares,clear_offer,clear_offers,
+                                           compare_timing,paid_limit,paid_confidence))):
+        raise ValueError("下轮奖励二选一请给 routes 或阵容目标，实况用 played，合用或其他对照请另算。")
+    if paid_limit is not None or paid_confidence is not None:
+        if paid_confidence is not None:
+            round_paid_goal.validate(paid_confidence)
+            if paid_limit is not None:
+                raise ValueError("反推付费次数用 paid_confidence，指定上限用 paid_limit，分开计算。")
+        else:
+            _integer(paid_limit,0,200,"全程付费手刷上限")
+        if (not (group.get("routes") or group.get("targets")) or funding_times or compare_pair
+                or any(v is not None for v in (promotion,merge_now,route_scores,compare_next,spend_confidence,
+                                               occupancy_limit,group.get("missed_rows"),spare,spares,clear_offer,
+                                               clear_offers,compare_timing))):
+            raise ValueError("全程付费次数请配合 routes 或阵容目标，另行计算其他对照。")
+        group.update(paid_limit=paid_limit,paid_confidence=paid_confidence)
+    if compare_timing is not None and (not (group.get("routes") or group.get("targets")) or funding_times or compare_pair
+            or any(v is not None for v in (promotion,merge_now,route_scores,compare_next,spend_confidence,occupancy_limit,
+                                           group.get("played"),group.get("missed_rows"),spare,spares,clear_offer,clear_offers))):
+        raise ValueError("时点比较请给原排、routes 或阵容目标，其他对照和已执行的实况另算。")
+    if clear_offer is not None and clear_offers is not None:
+        raise ValueError("腾一格用 clear_offer，比较两张用 clear_offers，不能同时填。")
+    if (clear_offer is not None or clear_offers is not None) and (not group.get("routes") or funding_times or compare_pair
+            or any(v is not None for v in (promotion,merge_now,route_scores,compare_next,spend_confidence,
+                                           occupancy_limit,group.get("played"),group.get("missed_rows"),spare,spares))):
+        raise ValueError("腾格只比较当前排指定的杂牌，请用 routes 和操作前条件，其他对照另算。")
+    if max_sales is not None and spares is None:
+        raise ValueError("max_sales 只用于两张闲牌 spares。")
+    if spares is not None and spare is not None:
+        raise ValueError("一张可卖手牌用 spare，两张用 spares，不能同时填。")
+    if spare is not None or spares is not None:
+        if (not (group.get("routes") or group.get("targets")) or funding_times or compare_pair
+                or any(v is not None for v in (promotion,merge_now,route_scores,compare_next,spend_confidence,
+                                                occupancy_limit,group.get("played"),group.get("missed_rows")))):
+            raise ValueError("出售闲牌请给卖前 routes 或阵容和目标。已卖请直接更新余额和占用，其他对照另算。")
+        group.setdefault("on_gain",False)
+        group.update(spare=spare,spares=spares,max_sales=max_sales)
+    if merge_now is not None and (not group.get("routes") or funding_times or compare_pair
+            or any(v is not None for v in (promotion,route_scores,compare_next,spend_confidence,
+                                           occupancy_limit,group.get("played"),group.get("missed_rows")))):
+        raise ValueError("碰精前比较请列 routes 和原排，其他对照另算。奖励已亮时只传 promotion。")
+    if promotion is not None and (not (group.get("routes") or group.get("targets"))
+            or any(v is not None for v in (route_scores,compare_next,spend_confidence,occupancy_limit,
+                                           group.get("played"),group.get("missed_rows"))) or funding_times or compare_pair):
+        raise ValueError("晋升补位请给 routes 或阵容目标。已选定用 promotion.chosen，买后实况和其他对照另算。")
+    if route_scores is not None and (not group.get("routes") or compare_next is not None or funding_times
+            or compare_pair or spend_confidence is not None or occupancy_limit is not None or group.get("missed_rows") is not None):
+        raise ValueError("请用 routes 列两组双人搭配并给出分值，其他条件对照另算。")
+    if occupancy_limit is not None:
+        round_share.validate(occupancy_limit)
+        if (not group or group.get("played") is not None or compare_next is not None or funding_times
+                or compare_pair or spend_confidence is not None or group.get("missed_rows") is not None):
+            raise ValueError("倒推占用请用只缺一人的当前阵容或单人组，实况请先结清，其他对照另算。")
+    if row_chance is not None and (group or operator is not None):
+        raise ValueError("若是单张题设整排概率，保留row_chance和buy_price，删除operator、routes、offers、"
+                         "purchase_prices及其他组队参数，不填占位人名。若是实际卡池，请删row_chance。")
+    if type(funding_times) is not bool or (funding_times and not group):
+        raise ValueError("比较补钱时点请填布尔值并提供两张明牌和购买目标。")
+    if compare_next is not None and not group:
+        raise ValueError("下轮资源对照用于多人买齐，请提供 routes 或现有阵容和补位目标。")
+    if type(compare_pair) is not bool or compare_pair and (
+            not group.get("routes") or funding_times or compare_next is not None):
+        raise ValueError("比较买齐和任一请直接列两人，其他对照请另算。")
     p = Plan(**kwargs)
+    if compare_timing is not None:
+        _integer(compare_timing,p.start,p.end-1,"较早的买齐轮次")
+        group["compare_timing"] = compare_timing
     if buy_by is not None:
         _integer(buy_by, p.start, p.end, "最晚买下轮次")
         if group:
@@ -342,6 +465,17 @@ def plan_round_hunt(store=None, *, operator=None, ban_code=None, banned_covenant
         if not p.has_level or max_level != p.level and kwargs.get("upgrade_price") is None:
             raise ValueError("允许升本时请给出当前本数与面板价。")
         p.target = _integer(max_level, p.target, 6, "可升最高本数")
+    if isinstance(merge_now,dict):
+        compare = merge_now.get("compare_upgrade",False)
+        if type(compare) is not bool:
+            raise ValueError("请明确是否要对照先升一级再碰精。")
+        if compare:
+            if not p.has_level or p.level>=6 or kwargs.get("upgrade_price") is None:
+                raise ValueError("比较先升本再碰精，需要当前一至五本和升一级的面板价。免费请填0。")
+            if max_level is not None and p.target<=p.level:
+                raise ValueError("可升最高本数不允许先升一级。请核对本数上限。")
+            # Expand optional actions without adding a mandatory level goal.
+            p.target = max(p.target,p.level+1)
     if caps is None:
         # This is an upper bound on all resources, not a rule limiting the number of attempts.
         count = p.free + p.budget + sum(p.credited(r) + p.turns.get(r, {}).get("free", 0) +
@@ -356,9 +490,50 @@ def plan_round_hunt(store=None, *, operator=None, ban_code=None, banned_covenant
         if operator is not None or row_chance is not None or buy_price is not None or shown:
             raise ValueError("多目标请用 routes 或阵容，当前排填 offers，固定价格用 purchase_prices。勿混用单人参数。")
         from .round_finish import plan_finish
-        return plan_finish(p, limits, store, ban_code, banned_covenants, picks, taken, allow_freeze, goal, caps=caps, **group)
+        from .round_funding import next_trials
+        trials = next_trials(p, kwargs, limits, caps, compare_next) if compare_next is not None else ()
+        if choose_next is not None:
+            group["choice"] = round_choice.prepare(p,kwargs,limits,caps,choose_next)
+        def solve(options, occupied=taken, wallet=None):
+            plan, bounds = p, limits
+            if wallet is not None:
+                plan = Plan(**kwargs)
+                plan.budget = wallet
+                if caps is None and wallet>p.budget:
+                    bounds = {r:n+wallet-p.budget for r,n in limits.items()}
+            return plan_finish(plan, bounds, store, ban_code, banned_covenants, picks, occupied, allow_freeze, goal,
+                               caps=caps, next_trials=trials, funding_times=funding_times,
+                               compare_pair=compare_pair, spend_confidence=spend_confidence, occupancy_limit=occupancy_limit,
+                               route_scores=route_scores, **options)
+
+        if clear_offers is not None:
+            return round_clear_pair.compare(store,ban_code,banned_covenants,picks,p,group,clear_offers,allow_freeze,solve)
+        if clear_offer is not None:
+            return round_clear.compare(store,ban_code,banned_covenants,picks,p,group,clear_offer,allow_freeze,solve)
+        if merge_now is not None:
+            return round_merge.compare(store,ban_code,banned_covenants,p.level if p.has_level else None,
+                                       picks,taken,allow_freeze,group,merge_now,solve)
+        if promotion is not None:
+            return round_gift.compare(store,ban_code,banned_covenants,p.level if p.has_level else None,
+                                      picks,group,promotion,solve)
+        result = solve(group)
+        if compare_pair:
+            routes = result.get("requested_routes",result["routes"])
+            names = sorted(set().union(*routes))
+            if len(names)!=2 or routes not in ([names],[[n] for n in names]) or len(group["routes"])!=len(routes):
+                raise ValueError("比较买齐和任一时，填一组两人或两个不同的单人组。")
+            check_cancelled()
+            alt = [names] if len(routes)==2 else [[n] for n in names]
+            other = solve(dict(group,routes=alt))
+            if "probability" in other:
+                result["other_goal"] = dict(routes=alt,probability=other["probability"],
+                                            best_first=other.get("best_first","无可行组合"),
+                                            already_met=bool(other.get("already_met")),
+                                            first=[dict(action=a["action"],probability=a["probability"])
+                                                   for a in other.get("first",[])])
+        return result
     price, weights, info = _distribution(p, store, operator, ban_code, banned_covenants, picks, taken, row_chance, buy_price)
-    main = _solve(p, price, weights, limits, allow_freeze, shown, buy_by)
+    main = _solve(p, price, weights, limits, allow_freeze, shown, buy_by, spend_confidence=spend_confidence)
     result = dict(version="1.0.1", **p.income_details(), economy=p.economy, round_no=p.start, deadline=p.end, budget=p.budget,
                   target=goal if p.has_level else None, max_level=p.target if p.has_level else None,
                   buy_price=price, shown=shown, allow_freeze=allow_freeze, caps=caps,
@@ -372,8 +547,10 @@ def plan_round_hunt(store=None, *, operator=None, ban_code=None, banned_covenant
                 action = trial["shown_plan"][0]["action"] if "shown_plan" in trial else trial["best_first"]
                 windows.append(dict(buy_by=end, probability=trial["probability"], first=action))
             result["windows"] = windows
+    if extra_free := {str(r): step["free"] for r, step in p.turns.items() if step.get("free")}:
+        result["free_grants"] = extra_free
     if allow_freeze and main["feasible"]:
-        control = _solve(p, price, weights, limits, False, shown, buy_by)
+        control = _solve(p, price, weights, limits, False, shown, buy_by, spend_confidence=spend_confidence)
         result["without_freeze"] = {k: v for k, v in control.items() if k not in {"miss_route", "after_miss", "purchase_example"} or
                                     control["probability"] != main["probability"]}
     result["scope"] = ("按题设各新排独立。" if row_chance is not None else

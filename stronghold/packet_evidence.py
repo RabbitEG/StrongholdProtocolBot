@@ -10,7 +10,7 @@ import unicodedata
 from .battle_standings import MeasuredTables
 from .case_conditions import condition_key
 from .case_details import TABLE_ID
-from .round15_bosses import _HIT_DAMAGE_CAP
+from .round15_bosses import _BOSSES, _HIT_DAMAGE_CAP
 
 _DIGITS = str.maketrans("零一二两三四五六七八九", "01223456789")
 _LAYER_LIST = re.compile(r"(?<![\d.])\d{1,4}(?:层?(?:、|,|/|和|与|及)\d{1,4})+层")
@@ -32,7 +32,7 @@ _SWITCHES = rf"(?:{_ON}{_JOIN}{_OFF}|{_OFF}{_JOIN}{_ON})"
 _LIMIT_COMPARISON = re.compile(
     rf"(?:{_ON}{_LIMIT}时?{_JOIN}{_OFF}{_LIMIT}|{_OFF}{_LIMIT}时?{_JOIN}{_ON}{_LIMIT}"
     rf"|{_SWITCHES}{_LIMIT}|{_LIMIT}(?:各自)?{_SWITCHES}"
-    rf"|(?:{_LIMIT}开关|开关{_LIMIT})(?=两种|两组|各自|都算|都测|各算|前后))")
+    rf"|(?:{_LIMIT}开关|开关{_LIMIT})(?=[,、]?(?:两[种组边]|各自|[都各](?:算|测|列|给)|前后)))")
 
 
 def _limit_text(text):
@@ -48,6 +48,42 @@ def compares_limits(question):
     text = _limit_text(question)
     return any(not re.search(r"(?:不要|不看|不用|无需|不算|不比较|忽略|(?<![分特级])别算)(?:对比|比较)?$", text[:m.start()])
                for m in _LIMIT_COMPARISON.finditer(text))
+
+
+def repeats_fixed_limit(question):
+    """A single, explicit switch with no new target, layer or attack."""
+    text = _limit_text(question)
+    return stated_limit(text) is not None and bool(re.fullmatch(
+        rf"(?:这次|原样|同一段|沿用原题|保持原样)?[,]?(?:请|只|只算|仅算)?(?:{_ON}|{_OFF}){_LIMIT}"
+        r"(?:再算|重算|再测|算|的)?(?:一次|一遍|一下)?(?:实伤|实际扣血|实扣)?[。!]*", text))
+
+
+def replay_question(question, prior):
+    # Preserve the named hit and points, but retire a previous two-way request.
+    if repeats_fixed_limit(question) and compares_limits(prior):
+        prior = _LIMIT_COMPARISON.sub("", _limit_text(prior))
+    return prior + "。" + question
+
+
+def repeats_limit_pair(question, prior):
+    """A continuation that only changes the cap settings, not a new attack."""
+    if not compares_limits(question):
+        return False
+    # Leave unfamiliar material (an actor, a new layer value, a different
+    # target or an old-report question) to normal reference resolution.
+    rest = _LIMIT_COMPARISON.sub("", _limit_text(question))
+    if ref := re.search(r"同一段(物理|法术|真实|元素)?", rest):
+        if ref[1] and ref[1] not in _normalized(prior):
+            return False
+        rest = rest[:ref.start()] + rest[ref.end():]
+    return not re.sub(
+        r"沿用|保持|照旧|不变|同样|相同|同一个?|刚才|原来|上一[题问]|原题|这(?:[招段次]|(?=[一二两三四五六七八九十\d]+档))|"
+        r"原样|(?:别的|其他|其余)(?:都)?一样|[各每]段|"
+        r"[一二两三四五六七八九十\d]+档|档位|各档|每档|逐档|领袖|目标|条件|参数|面板|"
+        r"判定(?:前|值)?|实际|实扣|实伤|扣血|伤害|(?:同一|一)?张表|表格?|同时|并列|分栏|对照|对比|比较|只改(?=,|$)|给我|"
+        r"两[种组次边](?:情况)?|各自|分别|一次|一遍|一下|列出|结果|[，,。；;、!?？！]|"
+        r"[请再也那就按的把给都各算测看做和与及列放里呢吧下]",
+        "", rest)
 
 
 def limit_label(enabled):
@@ -161,6 +197,42 @@ def _static_key(inputs, sampled):
                           if k != "hit_limit" and not (sampled and k == "max_x")})
 
 
+def _one_boss(text):
+    """Only a named recipient of the hit can narrow a default six-boss scan."""
+    if re.search(r"不打|别打|不算|排除|除去|忽略|以外|之外|(?:各|每|所有|全部|[六6]个?)领袖|其[他余]目标", text):
+        return ""
+    names = [boss.alias for boss in _BOSSES if boss.alias in text]
+    if len(names) != 1:
+        return ""
+    name = names[0]
+    if re.search(r"(?:打|命中|攻击|目标(?:是|为)?|对|领袖|假想敌:)[「“]?" + name
+                 + r"(?=$|[」”,。?!、]|的|时|受到|每|一段|单段|真伤|物理|法术|元素|残血|外甲|协护|盾|\d+层)", text):
+        return name
+    return ""
+
+
+def _boss_rows(result, boss):
+    """Project every relevant state. Keep custom targets and original trials intact."""
+    def selected(names):
+        return "/".join(n for n in names.split("/") if n.startswith(boss))
+
+    cases = []
+    for case in result.get("cases", ()):
+        if case.get("calculation_inputs", {}).get("custom_target"):
+            cases.append(case)
+            continue
+        rows = [[target, *values] for label, *values in case.get("rows", ())
+                if (target := selected(label))]
+        if rows:
+            case = dict(case, rows=rows)
+            if "samples_by_target" in case:
+                case["samples_by_target"] = [
+                    dict(group, target=target) for group in case["samples_by_target"]
+                    if (target := selected(group["target"]))]
+        cases.append(case)
+    return dict(result, cases=cases)
+
+
 @dataclass
 class PacketGrid:
     layers: tuple = ()
@@ -172,6 +244,8 @@ class PacketGrid:
     limits: tuple = ()
     inputs: dict = field(default_factory=dict)
     python_hits: dict = field(default_factory=dict)
+    boss: str = ""
+    show_raw: bool = False
 
     @classmethod
     def requested(cls, question, *, metric="hit"):
@@ -183,6 +257,8 @@ class PacketGrid:
             _forms(text),
             bool(segments and segments[0].startswith("第") and re.search("合计|加起来|相加", text)),
             limits=(False, True) if metric == "hit" and compares_limits(text) else (),
+            boss=_one_boss(text),
+            show_raw=bool(re.search(r"判定(?:伤害|值)|取消前伤害|限伤前伤害", text)),
         )
 
     def __bool__(self):
@@ -349,6 +425,8 @@ class PacketGrid:
 
 def paired_scans(results, grids):
     """Project a completed comparison without changing saved attempts or diagnostics."""
+    if grids and grids[0].boss and all(g.boss == grids[0].boss for g in grids):
+        results = [_boss_rows(r, grids[0].boss) for r in results]
     if not grids or any(not grid.limits or grid.missing() for grid in grids):
         return results
     allowed = {}
@@ -371,16 +449,17 @@ def paired_scans(results, grids):
                 row = dict(row, samples_by_target=groups)
             cases.append(row)
         if cases:
-            matched.append(dict(result, cases=cases))
+            matched.append(dict(result, cases=cases, limit_pair=True))
     return matched
 
 
 def _number(value):
     if value is None:
         return "—"
-    if 0 < _HIT_DAMAGE_CAP - value < 0.0005:
-        return "<300,000"
-    return f"{value:,.3f}".rstrip("0").rstrip(".")
+    shown = f"{value:,.3f}".rstrip("0").rstrip(".")
+    if value != _HIT_DAMAGE_CAP and shown == f"{_HIT_DAMAGE_CAP:,}":
+        return ("<" if value < _HIT_DAMAGE_CAP else ">") + shown
+    return shown
 
 
 def packet_details(measures):
@@ -393,6 +472,13 @@ def packet_details(measures):
     if rest:
         first["more_pages"] = rest
     return first
+
+
+def _packet_label(label, enabled):
+    """Drop only a trailing switch annotation agreeing with the tool's flag."""
+    switch = r"(?:开启?限伤|限伤开启?|有限伤)" if enabled else r"(?:关闭?限伤|限伤关闭?|无限伤|不限伤)"
+    match = re.fullmatch(r"(.+?)(?:\s*[(（]\s*|\s*[·｜|]\s*|\s+)" + switch + r"\s*[)）]?", label)
+    return match[1].strip() if match and match[1].strip() else label
 
 
 def measured_tables(results, grid, metric):
@@ -431,7 +517,8 @@ def measured_tables(results, grid, metric):
                 for x, raw, hp in g["x_before_cap_actual"]:
                     samples.append([label + " · " + g["target"], str(x), _number(raw), _number(hp)])
                     if grid.limits and grid.layers:
-                        identity = (case["label"], g["target"], x, key, raw)
+                        base = _packet_label(case["label"], result.get("hit_limit", True))
+                        identity = (base, g["target"], x, key, raw)
                         comparisons.setdefault(identity, {})[result.get("hit_limit", True)] = hp
             if metric == "cap" and case.get("varies") and result.get("hit_limit", True):
                 for target, x, before, at in case["rows"]:
@@ -460,12 +547,14 @@ def measured_tables(results, grid, metric):
 
     if comparisons and not grid.missing() and all(
             key[3] and len(values) == 2 for key, values in comparisons.items()):
-        rows = [[label + " · " + target, str(x), _number(values[False]), _number(values[True])]
-                for (label, target, x, _, _), values in comparisons.items()]
-        table("sample", "逐档单段实伤", ["伤害段与目标", "层数", "关闭限伤", "开启限伤"], rows,
+        columns = ["判定伤害", "关闭实扣", "开启实扣"] if grid.show_raw else ["关闭限伤", "开启限伤"]
+        rows = [[label + " · " + target, str(x), *([_number(raw)] if grid.show_raw else []),
+                 _number(values[False]), _number(values[True])]
+                for (label, target, x, _, raw), values in comparisons.items()]
+        table("sample", "逐档单段实伤", ["伤害段与目标", "层数", *columns], rows,
               "关闭限伤时的扣血量就是判定伤害。开启后，单段达到 300,000 就会整段取消。")
     elif samples:
-        table("sample", "逐档单段伤害", ["伤害段与目标", "输入值", "判定伤害", "实际扣血"], samples, note)
+        table("sample", "逐档单段伤害", ["伤害段与目标", "层数" if grid.layers else "输入值", "判定伤害", "实际扣血"], samples, note)
     pairs = grid.python_pairs()
     if pairs:
         columns = ["伤害段"] + (["层数"] if grid.layers else []) + ["关闭限伤", "开启限伤"]

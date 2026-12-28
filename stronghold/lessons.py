@@ -186,6 +186,147 @@ def indirect_notes(report, text):
     return "\n".join(lines)
 
 
+def _copy_limits(sources, bonds):
+    """Only additive, explicitly named recipients. Do not multiply neighbor effects blindly."""
+    from .lineup_search import CAP
+    rows = []
+    for row in sources:
+        for form, trait in zip(("初始", "精锐"), row["特质"]):
+            match = re.search(r"已激活的((?:【[^】]+】)+)层数\+(\d+)$", trait)
+            if not match or not any(f"【{b}】" in match[1] for b in bonds):
+                continue
+            scale = "常数"
+            if "同一行" in trait:
+                scale = "两人各自所在行人数之和，不能默认整队同行"
+            elif "携带装备的干员" in trait:
+                scale = "场上带装备人数的两倍，一人多件只算一人"
+            elif not trait.startswith("<休整期结束时>使已激活"):
+                continue
+            n = int(match[2])
+            rows.append(dict(来源=form+row["干员"], 作用于=match[1],
+                             单位层数=n, 原持有者与复制者合计乘数=2 if scale == "常数" else scale,
+                             常规人数下两人每次合计的算术上界=2*n*(1 if scale == "常数" else CAP)))
+    rows.sort(key=lambda r: -r["常规人数下两人每次合计的算术上界"])
+    examples = []
+    for row in rows:
+        gain = row["常规人数下两人每次合计的算术上界"]
+        examples.append([row["来源"], *(gain * n for n in (1, 2, 4))])
+    return dict(常规部署上限=CAP, 点名加层=rows,
+                条件成立后剩余一二四次时两人贡献的理论层数=examples,
+                条件="只算这两人的贡献。同行取决于站位、朝向、格子，上界不保证可摆。扩人口、转职、额外来源另算。"
+                   "此处点名的休整结束特质按社区引擎各自结算，不能套战斗中持续叠加的每轮上限。"
+                   "加到自身和身前的特质要逐人判断盟约和邻格，非点名加层。"
+                   "战斗前层数取 min(999, 成型前已有层数+各次实得之和)。"
+                   "若第r轮休整结束前才凑齐，第t轮开战前有 max(0,t-r+1) 次。"
+                   "未给r时可列最后1、2、4次的贡献，不要丢掉较高收益的方案。即使本次增加很少，也可能从高起点封顶。"
+                   "请勿默认高阶干员从开局就已上场、所有位置或装备都已齐备。")
+
+
+def layer_comparison(question, bonds):
+    """Supply marginal quantities from the same live formulas used by evaluate_covenant."""
+    from .covenants import evaluate_covenant
+
+    if {"谢拉格", "维多利亚"} <= set(bonds) and re.search(r"反超|反过来|占优|追平|几层|多少层|交点|临界", question):
+        def multipliers(n):
+            k = evaluate_covenant(covenant="谢拉格", layers=n)["base"]
+            v = evaluate_covenant(covenant="维多利亚", layers=n)["base"]
+            return [k["damage_multiplier_percent"], k["damage_multiplier_against_cold_or_frozen_percent"],
+                    v["damage_multiplier_with_equipment_percent"]]
+        base, next_ = multipliers(0), multipliers(1)
+        examples = []
+        for weight in (0, .5, .75, .8, 1):
+            def difference(row):
+                return row[2] - (1-weight)*row[0] - weight*row[1]
+            start = difference(base)
+            slope = round(difference(next_)-start, 10)
+            first = 0 if start > 0 else int(round(-start/slope, 9))+1 if slope > 0 else None
+            examples.append([weight, round(start, 8), slope, first])
+        return dict(条件="同层数，仅盟约增伤，双方均有对应身份，维多利亚带装。另有加攻、装备换装或不同层数需另算。",
+                    算法="权重为享受冷冻加成的基准伤害份额，不是时间占比。维减谢的百分点差=截距+斜率×层数。",
+                    依次为权重_截距_斜率_首次严格领先层数=examples, 空值="此条件下不会反超。覆盖率未知时保留部分覆盖的交点。")
+    if {"乌萨斯", "奥术"} <= set(bonds) and re.search(r"叠|增量|多打|那部分|层数", question):
+        # Compare like for like before resistance, using the base attack as unit.
+        def damage(n, arc):
+            u = evaluate_covenant(covenant="乌萨斯", layers=n, member_count=6)
+            a = evaluate_covenant(covenant="奥术", layers=arc, member_count=2)
+            atk = 1 + u["base"]["attack_increase_percent"] / 100
+            return (atk*u["threshold"]["arts_damage_per_second_to_blocked_enemy_attack_percent"],
+                    atk*a["base"]["additional_arts_damage_attack_percent"])
+        sample = []
+        for layers in (0, 40, 100):
+            low, high = damage(0, layers), damage(1, layers)
+            sample.append([layers, *(round(b-a, 6) for a,b in zip(low, high))])
+        return dict(单位="基础攻击力的百分比，六乌从0到1层的差分示例。无其他加攻，阻挡者兼奥术成员，敌人存活，忽略法抗和其他增减伤。",
+                    列为奥术层数_阻挡主跳增量_奥术附跳增量=sample,
+                    算法="六乌同时提升阻挡者攻击和主跳系数。每档分别用当档攻击乘主跳系数和奥术系数，再各自作差。"
+                         "只看同一跳，非奥术成员没有附跳。若题给的是已结算面板不要再叠一次加攻。固定最终面板时的差分与固定基础攻击不同。")
+
+
+def related_traits(store, question, actors, bonds):
+    """Retrieve actual triggered effects before comparing a lineup's contributions."""
+    stack = re.search(r"叠|涨层|层数|几层|加层", question)
+    economy = re.search(r"经济|免刷|免费刷新|省钱", question)
+    if not ((stack and actors) or (economy and bonds)):
+        return {}
+    roster = store.roster()
+    def traits(row):
+        return list(dict.fromkeys(t for t in (row.get("initial_trait"), row.get("elite_trait")) if t))
+
+    def label(row):
+        return dict(干员=row["names"][0], 盟约=row["covenants"], 特质=traits(row))
+
+    result = {}
+    if stack:
+        for row in roster:
+            if row["names"][0] not in actors:
+                continue
+            if any("特质与其相同" in t and "休整期结束时" in t for t in traits(row)):
+                # Self and neighbor grants can apply to the copy even if the
+                # original has different covenants. Keep both memberships.
+                result["休整结束可复制的加层来源"] = [
+                    label(other) for other in roster
+                    if any("<休整期结束时>" in t and "层数" in t and (
+                        "自身" in t or any(f"【{b}】" in t for b in bonds)
+                    ) for t in traits(other))
+                ]
+                result["复制的结算口径"] = _copy_limits(result["休整结束可复制的加层来源"], bonds)
+                if row.get("tier", 1) > 1:
+                    from .level_route import ordinary_access
+                    acquisition = ordinary_access(row["names"][0], row["tier"])
+                    result["复制者的取得限制"] = acquisition
+                    if acquisition:
+                        first = acquisition["能买下的最早条件轮次"]
+                        limits = result["复制的结算口径"]["点名加层"]
+                        gains = [v["常规人数下两人每次合计的算术上界"] for v in limits]
+                        if gains:
+                            result["同一假设下的终局示例"] = dict(
+                                仅比较上列点名普通人口上界=[v["来源"] for v,n in zip(limits,gains) if n==max(gains)],
+                                假设其他条件已具备且首次能买就买=first, 到第十五轮开战含末次共结算=16-first,
+                                每次两人合计=max(gains), 从零计算的合计贡献=max(gains)*(16-first),
+                                提醒="同行和带装备是两项独立假设，可能并列。无转职、扩人口和其他来源，示例不代表全局最高。")
+                break
+    if stack and actors and re.search(r"开技|技能|连发|几段|命中", question):
+        granted = [label(row) for row in roster if any("获得特质" in t and "开启技能" in t for t in traits(row))]
+        if granted:
+            result["能授予开技效果的干员，未确认上场"] = granted
+            result["授予方向"] = [
+                dict(朝向的起点=r["干员"], 身前一格应站="接受特质的开技者", 时机="战斗开始时")
+                for r in granted if all(t.startswith("<战斗开始时>使身前一格干员获得特质") for t in r["特质"])]
+            result["开技者的资格，未计装备或队友"] = [
+                dict(干员=row["names"][0], 原有盟约=row["covenants"],
+                     不属于该干员的所问盟约=sorted(set(bonds).difference(row["covenants"])),
+                     本人特质=traits(row)) for row in roster if row["names"][0] in actors
+            ]
+            result["自身已激活的盟约"] = ("只给开技者本人已加入且已激活的盟约加层。站位授予不增加盟约身份。"
+                                   "缺少身份时先说本次给该盟约加零，再说明授予、转职和开约都具备时如何按次算。")
+    if economy:
+        selected = [label(row) for row in roster if set(bonds).intersection(row["covenants"])
+                    and any(re.search(r"免费刷新|获得时.*效果|刷新.*层数|获得.*资金", t) for t in traits(row))]
+        if selected:
+            result["同盟约干员的经营效果，未确认实际上场"] = selected
+    return result
+
+
 def source_evidence(store, question, bonds):
     """Join sources for a multi-bond question without implying equal triggers."""
     roster = store.roster()

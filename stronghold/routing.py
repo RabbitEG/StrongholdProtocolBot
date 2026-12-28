@@ -383,6 +383,7 @@ followup：explicit_reference 为真时接指定原题。否则，只有明确�
 对象和所求指标已说清，未指定的技能、装备、领袖、层数等可以按常规默认或分情况计算，就按独立新题处理。用词重复、同一盟约、同一个人连续发问都不足以判定承接。
 例如上题是某干员打大体型领袖的配装排名，本题换了干员、给了盟约层数并问单段限伤，选 false，不继承体型或阵容。「如果会，降到多少」指本句内的条件，仍属于同一新题。
 相反，「同一阵容换成另一人呢」「那单段会超吗」「只降第一项」需要原题，选 true。
+复盘某一场异常但缺棋盘、战报或引用时，先用 lookup 或 direct 核对已有材料和缺项，objectives 留空，不默认要求重打一场。明确给出可复现实验或要求情景对比时再选 battle。
 需要填写 plan 时，用简短中文补全本次任务，写清对象、指标和必要的已知条件。追问只补入本次依赖的旧条件，独立题不要把前题的条件补进来。不要把默认值写成玩家指定值。
 previous_question / previous_answer 是当前玩家的最近一问，或 explicit_reference 指定的问答。玩家切题就用 false。
 有上一题时，单独说「法抗改成65」「那换成防御1500呢」是在修改原题条件。沿用未改的求解目标和条件，以本轮明确要求为准。
@@ -428,12 +429,13 @@ direct 表示模型自行推导或解释。它可与工具路径并列，也可�
 问几轮能升本、要给以后升本和买牌留几块、现在还能刷几下，走 shop 的 plan_level_route。不涉及出货概率时无需卡池。
 本轮到下轮追同名牌、比较买和锁店、利滚利留钱对买齐概率的影响，走 shop 的 plan_shop_freeze。
 一轮买齐不同干员或多组任选一组，比较当前排买谁、先刷还是先升本、何时用免费刷对买齐率的影响，走 shop 的 plan_shop_finish。
+问阵营从某轮至某轮的额外经济，按 shop 或 calculation 查现金和免刷收益，先别代入未指定的策略。比较升本和留钱买人用 shop，升本不会重抽本排。
 固定本数最后一格先追首选再收替补、眼下要不要拿替补、刷到任一人即买、要留多少买价、多少预算够几成，用 shop 的 plan_shop_budget。可先用 pool 查最后一格能补谁。
 纠正上一答的机制、候选或假设时，除非明确只问机制，否则保留原题的指标和对照组，按追问重算。刷装备本身的出现概率、期望与分布走 pool 的 equipment_shop。简易通讯机（电话）、寻呼模块、人事部记录（刷新一页同类干员）、紧急调度券、拟态物质和信标的装备获牌概率及禁用条件用 pool，可结合 shop 或 calculation。
 真实卡池及抽取问题可结合 pool、shop、draw 和 calculation，先查真实规则与数据，再决定模型和计算方法。不要凭记忆手写卡池。
 先区分已知输入、结算规则和未知量。背景提到某个数值或机制，不代表要反求它。以下列出的类别是路径建议，不限制其他路径的使用。
 - panel：只算攻击力面板、出手攻击或其变化。
-- hit：固定条件下每段打多少、是否取消。即使要判断是否超过上限，仍用 hit。
+- hit：固定条件下每段打多少、是否取消。即使要判断是否超过上限，仍用 hit。接着上一题只比较开关限伤时，保留相同的目标、伤害段和各档层数，followup 选 true。
 - hit_threshold：未知量是首次触发单段限伤的层数、攻击或其他临界输入，需要反解。单纯问规则用 lookup。
 只问单段、不同段的合计、倍率后数值或开技能前后的面板时，objectives 填 []。分多档列单段扣血再求限伤临界点，可考虑 hit_threshold，一个扫描可同时给出各档结果。
 把一件装备或一个增益折成多少层、几份或多少百分点，先看能否按相同触发的一次效果换算。能换算的用 lookup 和 calculation，objectives 留空。问实际一场的替代收益或配置推荐，再按对应的战斗指标比较。
@@ -454,7 +456,7 @@ paths 和 objectives 都是多选数组，例如 {"paths":["timing","calculation
 - shop：商店看到、刷到、买到干员或通过晋升奖励获得。比较不同本数平均刷几面、连续没出再刷、被同行买走后再抽均属于 shop。禁用名单未知或同时问留池时，可结合 pool 和 shop，objectives 按需求填写。
 - draw：题目另给候选数、抽取次数、独立或放回条件的抽象抽样。真实的战前禁用可结合 pool。
 - 开放的输出投资选择先核对三点。是否在选择不同投入？是否没有限定只算单击、倍率、时间、资源或其他指标？是否需要看典型输出位在同一战斗窗口的表现才能推荐？三项都符合就选 battle，勾 battle_damage、compare，如主约转不同副约、升精锐还是补层。即使玩家只问「哪个好」也要按实测比较。单问规则或某个局部量按该量分类。
-- conversion：只求转职的理论倍率、单击增益或条件阈值。实际选择副盟约、问转哪边更强，可考虑 battle。
+- conversion：只求转职的理论倍率、单击增益或条件阈值。给定寒冷时的伤害占比，反求两种转职倍率打平的条件也用 conversion，objectives 留空。问整场实际输出再考虑 battle。
 判断要算什么，别按手头工具或实现难度选类别。
 compare 表示本次要求比较两种及以上方案（例如干员、配装不同）。要求同一阵容对比两个敌人、体型或领袖状态时，compare=false，compare_targets=true。追问只是修改上题参数时，按新条件计算，不把修改前后擅自当成两组。只改一次防御、法抗、体型或靶级不要求对照时 compare_targets=false。逐领袖常规展示本身不用 compare_targets。
 单套配置只改变防御或法抗，哪怕有多种组合，仍然只勾 compare_targets。只改变观察时间或抽样种子，两项均不勾。每个靶子都要比较不同干员、技能或配装才同时勾两项。
@@ -578,6 +580,16 @@ def answer_references(question: str) -> set[int]:
 def is_fresh_question(question: str, context_mode: str = "auto") -> bool:
     """An explicit new question cannot revise a pending discussion."""
     return context_mode == "fresh" or (context_mode == "auto" and bool(_FRESH_SCOPE.match(_text(question))))
+
+
+def _continues_economy(question: str, state: dict) -> bool:
+    """A demonstrative with no local referent can point to the preceding economy result."""
+    if not re.search(r"(?:[这那](?:些|笔|项|部分)|上述|刚才的?|上面(?:的)?)(?:额外|预期|经济)?(?:收益|收入|省下的|节省|余钱|免刷|次数)", question):
+        return False
+    if re.search(r"另问|换个|不接|无关|新的问题|这局改|说的是|指的是|来自|带来|提供|产生|给的|开出的", question):
+        return False
+    previous = (state.get("previous_question") or "") + " " + (state.get("previous_answer") or "")
+    return bool(re.search(r"经济|收入|免刷|免费刷新|省[下了钱]|刷新费|余额|留钱|资金", previous))
 
 
 def is_condition_followup(question: str) -> bool:
@@ -851,6 +863,17 @@ class TopicRouter:
                 state.update(previous_question=_excerpt(previous_question, 1000),
                              previous_topic=previous_topic.value if previous_topic else None,
                              previous_answer=_excerpt(previous_answer, 1000), explicit_reference=explicit_reference)
+            from .round_context import shop_schedule_hint
+            if hint := shop_schedule_hint(question):
+                state["stronghold_shop_hint"] = hint
+            from .round_rewards import draft_sample_hint
+            if sample_hint := draft_sample_hint(question):
+                state["stronghold_draft_hint"] = sample_hint
+            if (previous_question and previous_topic == Topic.STRONGHOLD and not is_fresh_question(question)
+                    and len(question) <= 80):
+                from .round_rewards import draft_hint
+                if hint := draft_hint(question, previous_question):
+                    state["stronghold_draft_hint"] = hint
             if references and not explicit_reference:
                 state["references"] = [{"id": ident, "question": _excerpt(text, 280)} for ident, text in references]
             return await self._route_with_primary(state)
@@ -1041,7 +1064,8 @@ class TopicRouter:
         declared_legacy = bool(payload["followup"] and state.get("previous_question")
                                and "previous_topic" not in state)
         explicit_edit = (same_topic_previous and topic in {Topic.STRONGHOLD, Topic.ARKNIGHTS_NUMERIC}
-                         and (is_condition_followup(question) or is_chart_followup(question)))
+                         and (is_condition_followup(question) or is_chart_followup(question)
+                              or topic is Topic.STRONGHOLD and _continues_economy(question, state)))
         payload["followup"] = bool(not _FRESH_SCOPE.match(question) and (
             same_topic_previous and (state.get("explicit_reference") or payload["followup"] or explicit_edit)
             or operator_change or declared_legacy or payload["reference_id"] is not None

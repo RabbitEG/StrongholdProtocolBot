@@ -13,6 +13,25 @@ def battle():
 
 
 class BattleInputTests(unittest.TestCase):
+    def test_explicit_headcounts_match_both_word_orders_but_not_limits_or_purchases(self):
+        from stronghold.question_edits import MemberCount, member_counts
+        for text in ("三名叙拉古", "有3人叙拉古", "场上有3位叙拉古干员", "叙拉古一共三名",
+                     "换成三人叙拉古", "现在有3位叙拉古", "现有三名叙拉古", "叙拉古人数为3人",
+                     "叙拉古改成3人", "叙拉古改为3名", "叙拉古换成3位"):
+            self.assertEqual(member_counts(text), {"叙拉古":MemberCount(3,True)}, text)
+            got = BattleInputs.parse(text, previous_question="六叙400层，固定靶打150秒", followup=True)
+            self.assertEqual(got.layers, {"叙拉古":(400,3)}, text)
+            self.assertTrue(got.members["叙拉古"].exact)
+        for text in ("三维图", "至少有两名叙拉古", "再买两位叙拉古", "替下三名叙拉古",
+                     "拆除两名叙拉古", "第三名叙拉古", "换掉一名谢拉格", "维多利亚两名额",
+                     "叙拉古两人以上", "队里有两名叙拉古以上", "谢拉格三人以下",
+                     "尚缺两位维多利亚", "别改成两名叙拉古", "谢拉格第二名", "原先只有三名谢拉格",
+                     "之前有两名谢拉格", "不要只有两名谢拉格"):
+            self.assertFalse(member_counts(text),text)
+        self.assertEqual(member_counts("三叙"), {"叙拉古":MemberCount(3,False)})
+        self.assertEqual(member_counts("场上有3位叙拉古和两名谢拉格"),
+                         {"叙拉古":MemberCount(3,True), "谢拉格":MemberCount(2,True)})
+
     def test_tier_followup_keeps_level_and_honors_explicit_headcount(self):
         first = "六叙拉古400层，固定靶打150秒"
         tier = BattleInputs.parse("那改成三叙，层数不变呢？", previous_question=first, followup=True)

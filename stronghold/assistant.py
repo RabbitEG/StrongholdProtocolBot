@@ -55,9 +55,11 @@ from .battle_shares import SHARE_QUERY, combined_requested, requested_bases
 from .answer_receipt import answer_incomplete, record_answer_event, record_answer_exchange, record_answer_failure, record_recovered_answer
 from .ban_codes import current_bans
 from .ban_pool import BAN_POOL_TOOL, describe_ban_pool, lookup_ban_pool
-from . import collection, peer_tools, layer_deadline, round_budget, round_hunt, round_rewards
+from . import collection, peer_tools, layer_deadline, round_budget, round_context, round_hunt, round_rewards
 from . import cash_items, coupon, gear_recovery, hammer_rewards, level_route, pair_promotion, refresh_income, sale_plan, smith_upgrades
-from . import beacon_gift, board_codes, board_contrast, board_transfer, coop_assault, facing_defense, gear_picks, hidden_swaps, joint_shops, lane_boards, lane_defense, lane_gear, lane_purchase, lane_summons, lane_waves, lineup_search, normal_defense, pair_lineups, reward_buys, reward_chain, roster_coverage, round_progress, shop_budget, shop_finish, shop_freeze
+from . import equipment_fit
+from . import joint_relay_context
+from . import beacon_gift, board_codes, board_contrast, board_transfer, coop_assault, facing_defense, gear_picks, hidden_swaps, joint_shops, lane_boards, lane_defense, lane_gear, lane_purchase, lane_summons, lane_waves, lineup_search, normal_defense, pair_lineups, reward_buys, reward_chain, roster_coverage, round_progress, shop_budget, shop_finish, shop_freeze, shop_funds
 from . import roster_identity
 from . import equipment_shop, item_draws, pool_brief, pool_delivery
 from .ban_questions import ban_arguments, is_ban_code_query, is_ban_query, is_shop_acquisition_query, shop_acquisition_request, uses_hypothetical_pool
@@ -79,12 +81,13 @@ from .damage_windows import WINDOW_TOOL, compare_damage_windows
 from .lookup_history import CatalogHistory, RoundHistory, tool_output_chars
 from .decision_context import PROMOTION_GUIDE, battle_detail, battle_detail_index, compact_tool_result, promotion_review
 from .decision_flow import (
-    open_build_choice,
+    conversion_ratio, open_build_choice,
     single_training_target, edited_single_target, damage_model, decision_level, is_battle_damage_comparison, is_damage_crossover, is_secondary_conversion_comparison,
     is_equal_damage_scan, requests_both_models, requests_ideal_only, requests_leader_average, requires_event_experiment,
 )
 from .domain_priors import decision_priors, read_decision_skill
-from .equipment_rules import EQUIPMENT_TOOL, equipment_hint, evaluate_equipment, _find_reference as find_equipment_reference
+from .equipment_rules import (EQUIPMENT_TOOL, equipment_hint, evaluate_equipment, consumed_on_equip,
+                              _find_reference as find_equipment_reference)
 from .skill_stacks import (STACK_INSTRUCTIONS, STACK_NAME, STACK_TOOL, asks_for_skill_stacks,
                            calculate_skill_stacks)
 from .group_memory import ALIAS_CONFIRM_MINUTES, AnswerFeedback, ContextSummary, Exchange, GroupMemory, MemoryNote, local_note, validate_note
@@ -104,7 +107,7 @@ from .report_data import current_charts, record_calculation, update_case_charts,
 from .report_layout import (
     selected_experiments, accept_report_answer, citations_visible, parse_report_fields, layout_instructions, record_local_report, record_report_version,
     record_operator_sheet,
-    report_memory_text, record_measured_tables, record_components, record_rates, record_case_details, record_trial_table, report_enabled,
+    report_memory_text, record_measured_tables, record_components, record_finish_change, record_rates, record_case_details, record_trial_table, report_enabled,
 )
 from .round15_bosses import (
     ROUND15_BOSS_TOOL,
@@ -1662,11 +1665,24 @@ class Assistant:
         compare_sizes = (core and not analytical and not (intent and intent.hit_metric)
                          and (not paths or intent.work is Work.BATTLE and intent.compare_targets)
                          and _compare_body_sizes(question))
+        repeat_hit = bool(core and preceding and preceding[0] == topic and not fresh
+                          and not is_fresh_question(question) and static_hits.repeat_packet(question, prior.questions))
+        if (core and not followup and preceding and preceding[0] == topic and not fresh
+                and not is_fresh_question(question) and (repeat_hit or round_context.refers_to_plan(question, prior.questions)
+                    or round_rewards.draft_followup(question, prior.questions)
+                    or joint_relay_context.read(question, prior.questions)
+                    or shop_funds.follows(question, prior.questions)
+                    or equipment_fit.read(question, prior.questions, aliases)
+                    or (not conversion_ratio(question) and any(conversion_ratio(s) for s in prior.questions)
+                        and ConversionTrials(question, prior.questions).conditions))):
+            followup = True
+            recent = [(preceding[1], preceding[2])]
         if compare_sizes and not followup and preceding and preceding[0] == topic and not aliases.mentioned(question):
             followup = True
         followup = bool(followup and prior.questions and preceding and preceding[0] == topic)
         bridge = (not core and preceding and preceding[0] == Topic.STRONGHOLD and prior.questions and not fresh
-                  and (reference or (intent and intent.followup)))
+                  and (reference or (intent and intent.followup) or
+                       (self.operator_file and operator_book.refers_to_actor(question))))
         # Conversation lineage is scoped to one ruleset. A cross-mode lookup
         # starts a new branch and sees just the selected identity, never a parent ID.
         prior.used = followup
@@ -1848,6 +1864,9 @@ class Assistant:
         hit_metric = intent.hit_metric if core and intent is not None else None
         if core and intent is None and not (shop_query or ban_query or stack_request or stock_request or compare_sizes or stat_request):
             hit_metric = static_hits.metric(question, actor=bool(named_operators))
+        if repeat_hit and followup and not (objectives or analytical or battle_comparison or stat_request):
+            if intent is None or intent.work is Work.CALCULATION:
+                hit_metric = "hit"
         hit_scope = (static_hits.ComparisonScope.requested(current_query, named_operators, player_skills or {},
                                                           metric=hit_metric, previous=previous_questions)
                      if hit_metric else None)
@@ -1885,6 +1904,14 @@ class Assistant:
         gear_gift = gear_question and equipment_shop.operator_gift(analysis_question)
         gear_shop = gear_question and equipment_shop.relevant(analysis_question)
         draw_item = gear_question and (gear_shop or item_draws.relevant(analysis_question))
+        budget_shop = (shop_funds.read(current_query,expanded_history,board_history=previous_questions)
+                       if core and not (battle_comparison or damage_goal or analytical or draw_item or gear_gift or conversion_tradeoff) else {})
+        shared_shop = (joint_relay_context.read(question, previous_questions)
+                       if core and not (battle_comparison or damage_goal or analytical or draw_item or gear_gift or conversion_tradeoff) else {})
+        if shared_shop:
+            budget_shop = {}
+        if budget_shop or shared_shop:
+            shop_query,ban_query,numerical_question,fact_request = True,False,True,False
         if ban_query:
             required_calculators = {BAN_TOOL_NAME}
             if not (observed_actor or draw_item):
@@ -1904,7 +1931,25 @@ class Assistant:
         prep_tools = [layer_deadline.TOOL] if layer_timing else []
         cross_round = (core and re.search(r"下[轮回]|下个回合|跨轮|逐轮|每轮|[一二三四五六七八九十0-9](?:轮|回合)", analysis_question)
                        and re.search(r"刷|店|升本|块|利滚利|领钱|开局[一二三四五六1-6]本|[余金]额|到[账帐]|留钱|付钱|买[到下齐]|付清", analysis_question))
-        collecting = core and collection.relevant(analysis_question)
+        schedule_origin = round_context.anchors(question, previous_questions) if core and not battle_comparison else {}
+        collecting = core and not battle_comparison and collection.relevant(analysis_question)
+        finishing = core and not battle_comparison and round_context.multi_round(original_analysis_question)
+        current_shop, opening_plan = (round_context.shop_starts(question, original_analysis_question, schedule_origin)
+                                      if collecting or finishing else (False, False))
+        if opening_plan and not current_shop:
+            schedule_origin = {}
+        if schedule_origin and (previous_questions or current_shop or re.search(r"下轮|下回合|两轮|开店|升本|刷|付|花|留", question)):
+            cross_round = True
+        else:
+            schedule_origin = {}
+        if budget_shop.get("receipt"):
+            # Only the new row is undecided. The previous board is already paid for.
+            cross_round = collecting = finishing = current_shop = opening_plan = False
+            schedule_origin = {}
+        collecting = collecting and (not current_shop or opening_plan)
+        shop_only = current_shop and not collecting
+        if shop_only:
+            cross_round = True
         if collecting:
             cross_round = True
             prep_tools.extend((collection.TOOL, reward_chain.TOOL, BAN_POOL_TOOL))
@@ -1914,6 +1959,8 @@ class Assistant:
             prep_tools.append(round_rewards.TOOL)
         if cross_round:
             prep_tools.extend((round_budget.TOOL, round_hunt.TOOL))
+            if finishing and (not collecting or current_shop):
+                required_calculators = required_calculators | {round_hunt.NAME}
         if core and re.search(r"晋升|升精奖励|三选一|免费领|先领|先拿|腾.{0,3}手牌|手牌.{0,4}(?:空|剩|满)",analysis_question):
             prep_tools.append(reward_buys.TOOL)
         if recover_gear:
@@ -2115,10 +2162,6 @@ class Assistant:
         instructions = NUMERIC_INSTRUCTIONS
         cn_book = (await asyncio.to_thread(operator_book.catalog, self.operator_file)
                    if self.operator_file and (not core or operator_book.mixed(question)) else None)
-        if cn_book:
-            instructions += operator_book.GUIDE
-            if core:
-                instructions += "混合题分开查本篇资料与卫戍规则。只有卫戍身份和本篇资料可以同列在资料卡。"
         promotion_question = core and "进阶" in original_analysis_question
         if core:
             plan = "lookup" if lookup_only else decision or "mechanics"
@@ -2173,8 +2216,11 @@ class Assistant:
                 "若已知整局，问任一替补的购入预算、刷新和买价一起算，用 plan_shop_budget，别把各人命中率直接相加。"
                 "最后一格有首选和替补，问第几排开始将就，用 plan_shop_budget。alternatives 含首选和全部替补，"
                 "preferred 是首选子集，offers 只填本排亮出的候选，给 budget 和所需补齐率 confidence。"
+                "手刷有上限时，max_refreshes 填从下一排起还能刷的总次数，含免刷。"
+                "问最少再接受哪些替补才够，填 minimum_backups=true。shortlist 从下一排起算，另说眼前能否直接拿。"
                 "本轮同一人用一笔钱凑齐不同名的两张，或有多组可选，比较眼前买谁和刷掉，用 plan_shop_finish。"
-                "若玩家明确指定买价，用 plan_shop_finish 的 purchase_prices 按姓名传入，单张目标也适用。不要按默认价另出表，不要再扣一次或用保留额代替。"
+                "固定本数算买入门槛用 plan_shop_budget，比较升本或眼前来牌用 plan_shop_finish。玩家指定买价时两工具都用 purchase_prices 按姓名传入，追问保留。"
+                "保持每份报告和门槛同价，不要另算原价对照，不要再扣一次或用保留额代替。"
                 "当轮买到任一人或一组，比较先刷还是先升本，用同工具加 upgrade_price 当前升本价，若未给按可能的报价分别核算或追问。"
                 "晋升三选一和普通商店都已亮出，问拿齐、留格或先买谁，用 plan_reward_buys，不需要禁用。"
                 "买第三张前要不要升本，或晋升三选一能接对子升精，用 plan_reward_chain，别预先指定奖励次数。问升本但没给价格，传 compare_upgrade=true。"
@@ -2187,23 +2233,66 @@ class Assistant:
                 "不同阶、阶级不明、后续动态买卖不能直接代入。说明库存不变和禁用组合可行性筛选假设。"
                 "直接取 mean_rows_if_obtainable，不要从平均命中率反推权重。晋升奖励取决于升精当时的本数，和商店本数分别填。"
                 "区分实际看到的次数与可获得的机会，未知次数用条件举例。先前未中必须传给 missed_rows 或 missed_offers。"
-                "普通排 rows 只填未来要看的排数。禁用未知时 rows_only、next_row 已计入出池的可能，"
+                "普通排 rows 只填未来要看的排数。每个累计概率要和实算的 rows 对应，不能套到其他排数。只问均值或单排时不用补猜别的排数和分位数。"
+                "禁用未知时 rows_only、next_row 已计入出池的可能，"
                 "不要再乘留池率。额外确定留池才用 rows_only_if_retained、next_row_if_retained。"
                 "不可用留池率替代获牌概率，不可假定被拿走的库存仍然满额。"
             )
+        if cn_book:
+            instructions += operator_book.GUIDE
+            if core:
+                instructions += "混合题分开查本篇资料与卫戍规则。只有卫戍身份和本篇资料可以同列在资料卡。"
         retrieval_limit = 4 if core and not lookup_only and not unsupported_battle else 2
         retrieval_query = f"{question} {previous_question}" if followup else question
         if inherited_actor:
             retrieval_query = inherited_actor + " " + retrieval_query
         if fish_context:
             retrieval_query += " 阿戈尔 吞噬 其他干员"
-        evidence = await self._evidence(aliases.skill_subjects(retrieval_query)[0], limit=retrieval_limit,
-                                        core=core, aliases=aliases)
+        identity_history = prior.questions if bridge else previous_questions
+        form_choices = (await asyncio.to_thread(
+            cn_book.form_index, question, identity_history, aliases)
+            if cn_book else [])
+        # A fuzzy full-text match can refer to a different character or time-limited
+        # actor with the same role. Keep manual lookup available for other mechanics.
+        if form_choices and not core and (bridge or followup or operator_book.hint(cn_book, question, aliases)):
+            evidence = {"matches": []}
+        else:
+            evidence = await self._evidence(aliases.skill_subjects(retrieval_query)[0], limit=retrieval_limit,
+                                            core=core, aliases=aliases)
         initial_references = {"matches": evidence.get("matches", [])}
         version = evidence.get("reference_version", {})
         checks = lessons.match(analysis_question, version) if core else []
         listing = None
         source_lookup = False
+        decision_bonds = lessons.requested_bonds(analysis_question) if core else []
+        if decision_bonds and (layer_evidence := lessons.layer_comparison(analysis_question, decision_bonds)):
+            evidence["同口径的盟约差分参考"] = layer_evidence
+            instructions += "\n核对同口径的盟约差分参考，按题设重新计算。条件不全时保留变量和有代表性的中间档，不能只看极端值。"
+        if core and hasattr(self.store, "roster") and (decision_bonds or named_operators):
+            related = await asyncio.to_thread(lessons.related_traits, self.store, analysis_question,
+                                              named_operators, decision_bonds)
+            if related:
+                evidence["有关特质及持有者"] = related
+                if related.get("授予方向"):
+                    instructions += "\n说站位用授予者面朝接受者，接受者在授予者身前一格。接受者的朝向不决定授予。"
+                if "休整结束可复制的加层来源" in related:
+                    instructions += ("\n计算可带进战斗的盟约总层数。复制不会取消原特质，尤其点名加层时，"
+                                     "先列原持有者与复制者各给同一盟约多少，再用两人合计乘有效次数，最后加现有层数并截断。"
+                                     "按自身、邻格或同行的情况分别重算作用对象。追问不能只乘复制者一人。纯商店核取得限制，升到本数不代表当轮能买。"
+                                     "追问总量时保留原问目标。问最多请按较高方案举例，给人数、装备要求和两人实际合计值。"
+                                     "没给成型回合就用可行的后期成型例，逐项列假设。候选未穷举不称全局最大。")
+                if "同盟约干员的经营效果，未确认实际上场" in related:
+                    members = {r["干员"] for r in related["同盟约干员的经营效果，未确认实际上场"]}
+                    if span := refresh_income.interval_reference(analysis_question, members):
+                        evidence["区间刷新收支实算，数据来自 plan_refresh_income"] = span
+                    instructions += ("\n对于区间经济预期，查完阵营资料还应量化省下的刷新费。plan_refresh_income 可一次比较多组。"
+                                     "反复触发获得效果时每轮均可新领。以实际用掉的次数为准，用中文说清区间合计，"
+                                     "若叠加奇迹，另给关闭奇迹的相同手刷次数作对照。不手刷时省费为零，别把余次当收益。等价经济包含基础收入。")
+        if core and re.search(r"奥斯塔|免费刷新|免刷|刷.{0,6}奇迹|奇迹.{0,8}刷", analysis_question):
+            evidence["免费刷新在社区引擎的计数和先后"] = refresh_income.mechanism_reference()
+        if core and re.search(r"开局|起手|前.{1,3}(?:轮|回合)", analysis_question) and re.search(
+                r"本|商店|升学|升阶|调度中心", analysis_question):
+            evidence["普通开局逐轮表"] = level_route.opening_reference()
         if checks:
             record_answer_event("lesson_matches", lessons=[entry["id"] for entry in checks])
             instructions += lessons.reminders(checks)
@@ -2217,7 +2306,8 @@ class Assistant:
                     evidence["叠层来源核对"] = sources
                     instructions += ("\n先看叠层来源核对的可叠层字段。不可叠层时解释激活和叠层的区别。"
                                      "可叠层时，按常驻干员的普通和精锐特质及触发条件说明。"
-                                     "限定阵容按题设筛选。仅搜特质字面会漏人，提高上限不能单独加层。")
+                                     "限定阵容按题设筛选。仅搜特质字面会漏人，提高上限不能单独加层。"
+                                     "问特定干员的触发时先核对本人和授予条件，其他持有者不会因他开技就结算自己的开技特质。不要抄整份无关名单。")
                     if source_lookup:
                         instructions += ("本轮已逐行查询普通和精锐特质，名单与原文可直接用。不要逐个重复查表。"
                                          "同时叠多个盟约要核对受益者和触发条件的交集，最高层效果不能假设同时作用于所有盟约。")
@@ -2385,6 +2475,18 @@ class Assistant:
                              "场景数不是技能次数。已提供的实测首开、状态胜负可以直接引用，无需用 Python 重抄。")
         if conversion_tradeoff and not general_battle:
             instructions += "\n\n" + _CONVERSION_INSTRUCTIONS
+        conversion_trials = None
+        if core and not (analytical or hit_metric or general_battle) and (
+                conversion_ratio(question) or any(conversion_ratio(t) for t in previous_questions)):
+            trial = ConversionTrials(question, previous_questions)
+            if trial.conditions:
+                conversion_trials = trial
+                instructions += "\n" + trial.guide()
+        if core and (conversion_trials or conversion_ratio(original_analysis_question)) and not (analytical or hit_metric):
+            prep_tools.append(CONVERSION_ANALYSIS_TOOL)
+            instructions += ("\n仅比较盟约倍率时，compare_secondary_conversion 的 cold_damage_share 是寒冷期间打出的可受益基准伤害占比。"
+                             "按转职后人数和各自层数算。题目明确抵消装备收益时，两边的额外输出倍率均填 1。"
+                             "若还要求整场输出，条件倍率不能代替实战计算。")
         if self.group_memory is not None and conversation.group_id is not None:
             instructions += "\n\n" + _GROUP_CONTEXT_INSTRUCTIONS
             recent = []
@@ -2399,7 +2501,6 @@ class Assistant:
         )
         completed: dict[str, set[str]] = {}
         tool_results: list[tuple[str, dict]] = []
-        conversion_trials = None
         verified_battle = False
         battle_gap = ""
         verified_sensitivity = False
@@ -2496,10 +2597,10 @@ class Assistant:
                 evidence["上题的干员和其他形态，仅沿用身份，数值须重新查"] = operator_book.previous_forms(
                     cn_book, prior.questions, aliases)
                 instructions += "玩家跨玩法追问。原题若无法唯一识别干员，请求确认，不得拿相似检索结果作上题干员。"
-            if note := operator_book.hint(cn_book, question, aliases):
-                evidence["国服资料候选，需核对题意"] = note
+            if form_choices:
+                evidence["国服形态索引，按题意选取，关联形态不可擅自替换题中干员"] = form_choices
             if followup and preceding and not group_context:
-                evidence["本轮承接的问答"] = {"问题": previous_question, "回答": preceding[2][:1800]}
+                evidence["本轮承接的问答"] = {"问题": previous_question, "当时回复": preceding[2][:1800]}
         if pool_proposal:
             evidence["按本轮题干拟定的 lookup_ban_pool.query（核对后使用，可调整）"] = pool_proposal
         if intent is not None and not followup:
@@ -2519,11 +2620,33 @@ class Assistant:
         if followup:
             instructions += ("\n追问沿用玩家未修改的条件，同一条件按最后一次明确改动。"
                              "玩家此前的题干只用来核对本题条件，旧答复里的假设和数字不能替代本轮查算。")
+        if reward_query and (enemy_cards := round_rewards.named_bounties(analysis_question)):
+            evidence["按敌人名核对卡面和15局实见，采用题目指定轮次"] = enemy_cards
+        if reward_query and (reward_facts := await asyncio.to_thread(
+                round_rewards.equipment_evidence, analysis_question, self.store)):
+            evidence["轮选与本人策略，按题意只用相关项"] = reward_facts
+            instructions += ("\n第11轮的悬赏、商店和战术是不同屏。机密商店不是普通商店，不附普通店本数要求。"
+                             "物品按装备表归类，包括经济用途。按局数和格数分别报，不能把各物品出现的局数相加。"
+                             "缺少领取统计时，报实见频数并解释不能推算入手率就是完整回答。问本数时区分规则文字、社区实现和实测边界即可。题目只问展示统计就不加物品效果或售价。"
+                             "样本来自规程初版，未列局序就不能说第几局。选择策略后直接按策略生效计算。账号解锁条件不能当作局内门槛，回答不附解锁条件。奥达只给本人严格同阶。没有给策略时分条件说。")
+        if schedule_origin:
+            evidence["逐轮资金起点和题设收款，结合最新更正核对"] = schedule_origin
+            instructions += round_context.guide(schedule_origin)
         if shop_query:
             shop_history = expanded_history
             for old in shop_history:
                 named_operators.update(n for n in aliases.mentioned(old) if aliases.kind(n) == "operator")
-            shop_context = shop_followup_context(current_query, shop_history, named_operators)
+            shop_context = (shop_followup_context("", (), set()) if shared_shop else
+                            shop_followup_context(current_query, shop_history, named_operators))
+            if shared_shop:
+                instructions += joint_relay_context.guide(shared_shop)
+            if budget_shop:
+                instructions += "\n" + shop_funds.guide(budget_shop)
+                if "operator" in budget_shop:
+                    shop_context.update(operator=budget_shop["operator"],levels={budget_shop["level"]},
+                                        taken_copies=budget_shop["taken"].get(budget_shop["operator"],0),rows=None)
+                else:
+                    shop_context.update(operator=None,levels={budget_shop["level"]},rows=None)
             if "offers" in shop_context:
                 instructions += (
                     "\n本题按晋升奖励计算。若玩家用「碰」指代奖励，请明示这一假设。核对简称后用常驻全名调用 calculate_shop_odds，"
@@ -2675,7 +2798,7 @@ class Assistant:
                     evidence["本题静态数据"] = packet_inputs
                     record_answer_event("static_inputs", count=len(packet_inputs["干员"]), bonds=list(packet_inputs["盟约"]))
             instructions += "\n" + static_hits.GUIDE + "\n只补查本题静态数据尚未给出的字段。"
-            instructions += "\n" + static_hits.OBJECTIVES[hit_metric]
+            instructions += "\n" + hit_scope.objective(hit_metric)
             if hit_scope.tiers:
                 instructions += "\n" + hit_scope.tiers.guidance()
         elif (configured_battle and named_operators and "天赋" in analysis_question
@@ -2687,11 +2810,11 @@ class Assistant:
                 lookup_preferences, player_skills or {},
             )
             keys = ("干员", "精锐", "自带盟约", "卫戍特质", "潜能", "模组", "模组等级", "配置待核验",
-                    "满潜天赋及已计潜能参数", "当前潜能天赋及已计潜能参数")
+                    "满潜天赋及已计潜能参数", "当前潜能天赋及已计潜能参数", "技能")
             if units := resolved.get("干员"):
                 evidence["卫戍当前配置下的天赋和特质"] = [{k: u[k] for k in keys if k in u} for u in units]
                 instructions += ("\n天赋与卫戍特质分别核对。按当前配置的天赋原文看作用对象和限制，"
-                                 "给具体数值时注明精锐、潜能和模组条件。未记录的目标免疫或实机例外不要推定。")
+                                 "技能明确改写天赋的，分别给常态和技能期间的条件与数值。给具体数值时注明精锐、潜能和模组条件。未记录的目标免疫或实机例外不要推定。")
         if priors:
             evidence["相关领域先验（按证据类型使用）"] = priors
         seen_references: dict = {}
@@ -2903,9 +3026,15 @@ class Assistant:
                              "未知击倒率不平均，不保证第11轮有悬赏。按本数决定何时碰精，实付最后一张，免费三选一补缺后更新后续集齐率。"
                              "不能只在末尾附单次命中率。若自写程序也要把这些事件并入同一条路径。")
         if reward_query:
+            instructions += "\n" + round_rewards.reward_guide(analysis_question)
             instructions += ("\n涉及联合终极各轮收入、奖励敌人、机变和装备轮选，先用 lookup_round_rewards 查轮次和卡面，"
-                             "不用普通抽池概率。后续逐轮规划可原样带入 bounties，已计赏金不可再填 extra。")
-        if cross_round:
+                             "不用普通抽池概率。后续逐轮规划可原样带入 bounties，已计赏金不可再填 extra。未提策略时不另加额外触发。")
+        if collecting and current_shop:
+            instructions += "\n分开回答两种起点。开局路线用 plan_collection，眼前这排和剩余现金另用 plan_round_hunt。"
+        elif shop_only:
+            instructions += "\n按玩家当前商店和余额起算。跨轮购买用 plan_round_hunt，不重置到首轮，不另加题目没给的奖励。"
+        if cross_round and (not collecting or current_shop):
+            instructions += round_context.finish_guide(original_analysis_question)
             instructions += ("\n若买一张的期限早于后续必付、留钱或升本期限，plan_round_hunt 用 buy_by 指最晚付款轮，"
                              "deadline 保留到最后一笔要求，不能截掉后面的支出。只锁住不算买到。")
             if layer_timing:
@@ -2916,6 +3045,14 @@ class Assistant:
                              "先看原阵容是否达标。按时上与晚一轮分别报开战值和缺口，次数未知只报条件与上界。"
                              "几场合计最多开几次填 cast_budget，各场上限填 cast_limits，已经确定的次数才填来源 count。"
                              "区分每战相同与全程最少，给逐轮分配时从当前轮开始列，别漏掉缺战和截止轮。")
+        slot_request = (equipment_fit.read(current_query, expanded_history, aliases)
+                        if core and not (battle_comparison or hit_metric or shop_query or draw_item or analytical
+                                         or conversion_tradeoff or stack_request or ban_query or recover_gear) else {})
+        if slot_request:
+            instructions += "\n" + equipment_fit.guide(slot_request)
+            required_calculators = {EQUIPMENT_TOOL_NAME}
+            if not any(t["name"] == EQUIPMENT_TOOL_NAME for t in available_tools):
+                available_tools.append(EQUIPMENT_TOOL)
         if prep_tools:
             present = {t["name"] for t in available_tools}
             available_tools = [*available_tools, *(t for t in prep_tools if t["name"] not in present)]
@@ -2925,6 +3062,8 @@ class Assistant:
             present = {t["name"] for t in available_tools}
             additions = [t for t in (lineup_search.TOOL, pair_lineups.TOOL, roster_coverage.TOOL, shop_budget.TOOL, shop_finish.TOOL, joint_shops.TOOL, shop_freeze.TOOL, reward_chain.TOOL, reward_buys.TOOL, beacon_gift.TOOL) if t["name"] not in present]
             available_tools = [*available_tools, *additions]
+        if shop_only:
+            available_tools = [t for t in available_tools if t["name"] != collection.NAME]
         if cn_book:
             available_tools = [operator_book.TOOL, *available_tools]
         if core and not lookup_only:
@@ -3277,7 +3416,7 @@ class Assistant:
                                  "横轴在每行条件中用数值填写，result.x_axis 可指定该字段名。其余变化条件区分系列。"
                                  "图由程序按执行值生成，以工具返回和组件清单为准。")
         if core:
-            instructions += _DELIVERY_GUIDE
+            instructions += _DELIVERY_GUIDE + model_paths.decision_checks(analysis_question)
         if match_bans := current_bans():
             instructions += "\n\n" + match_bans.guide()
             record_answer_event("match_bans", ban_code=match_bans.code, banned=list(match_bans.names))
@@ -3430,7 +3569,9 @@ class Assistant:
                     if promotion_question:
                         turn_instructions += PROMOTION_GUIDE
                 else:
-                    turn_instructions = instructions + layout_instructions(current_charts())
+                    turn_instructions = instructions + layout_instructions(
+                        current_charts(), dossier=bool(cn_book and not core and (form_choices or any(
+                            name == operator_book.TOOL_NAME for name, _ in tool_results))))
                     if board_transfer.NAME in completed:
                         turn_instructions += ("\n换图或腾格先给谁从哪挪到哪、并列几种。先换格人数最少，再横纵偏移总和最少。"
                                               "未试打不能推断强度。试打后按 best 给出从1开始的摆法编号、各场漏数和可复制棋盘码，"
@@ -3528,14 +3669,14 @@ class Assistant:
                                               "拿到基础件不代表穿齐。wearers 未给时按 targets 判拿到一组即可。确认合掉的现装和留下的空格。"
                                               "一次只算一张券，未计合券成本和再次开券。")
                     if cash_items.NAME in completed:
-                        turn_instructions += ("\n纯收益 payout_only 比 means 和各门槛 at_least，exact 只指恰好该金额。说明能否分开、抽样依据及假设，不推定购买条件。"
+                        turn_instructions += ("\n纯收益 payout_only 比 means 和各门槛 at_least，exact 只指恰好该金额。逐项核 thresholds 中分开减合金的差，不预设差距单调。说明能否分开、抽样依据及假设，不推定购买条件。"
                                               "有实际支付计划时先报 best.steps，按开出金额读 outcomes，再说下一步。"
                                               "now 是本轮付得起的机会，both 要付齐指定的所有支出。只看本轮时只报一次。"
                                               "跳过、分开、合金是预先固定的路线，择机可以先看金额再决定买不买。"
                                               "有 unavailable 就照实说明拿第二只前缺钱或缺格。交代价格、跨轮规则与安全空装备格假设，别保证商店来牌。")
                     if refresh_income.NAME in completed:
-                        turn_instructions += ("\n报每轮实际现金 cash、用掉的免费次数 saved 和等价经济 equivalent，手刷上限和激活假设列清楚。"
-                                              "刷完模式是忽略时间的上限玩法。未花的免费次数不折现，不能把等价经济当成可买牌的余额。"
+                        turn_instructions += ("\n向玩家报区间累计省费和每轮平均。讲清现金、实际用掉的免费次数、等价经济和期末余次。用中文名称，省去程序字段名。手刷上限和激活假设列清楚。"
+                                              "刷完模式是忽略时间的上限玩法。区间发钱总额不能说成都能买人，先扣付费手刷，再按当轮剩余判断。未花的免费次数不能折现。"
                                               "部分禁用只说明这些已禁，不能直接断言奇迹、投资人一定能开。")
                     if sale_plan.NAME in completed:
                         turn_instructions += ("\n按 best.steps 给出能直接照做的顺序、最后人数和留钱。明确卖出的精锐。若有 protect_elite，"
@@ -3552,14 +3693,23 @@ class Assistant:
                                               "未触发的普通投影也会退回。手牌精锐仍在手里。区分本场、下轮和有无晋升奖励，"
                                               "销毁或暂存风险要讲清。按社区引擎和所报库存作答。")
                     if round_rewards.NAME in completed:
-                        turn_instructions += ("\n按相关轮次说何时选、谁击倒、何时能用。问名单时按面额列全，分清同类卡面、"
+                        turn_instructions += round_rewards.payout_note(tool_results)
+                        turn_instructions += ("\n卡面总种数不可标成实见，首句也要把两个数字分开。"
+                                              "问样本去重只给相关局数、件数与能否推断，不引入物品用途。"
+                                              "问收益按battles和paid逐一配对，谁击倒谁领。只问出现次数时不扩写奖励用法。不能在无结算记录的轮次添加上一轮悬赏。问名单时按面额列全，分清同类卡面、"
                                               "实见种类和一屏各几张。15局只描述实见，不能断言现行权重或保底。"
                                               "别把普通商店和机密商店、策略奖励和普发、累计收入和余额混用。"
                                               "逐轮表和六格分布若是题目所问，正文选相应组件。只为核价的试算不插表。")
+                    if schedule_origin:
+                        turn_instructions += round_context.inspect(schedule_origin,tool_results)
                     if round_budget.NAME in completed:
                         turn_instructions += ("\n按问题选plan（只做必需操作）、roll_plan（另加最多手刷）或spend_plan（另花最多现金），"
-                                              "两上限不可相加。写明开局、先后收支、付费和免费、余钱、断点。"
-                                              "随机未揭晓用guarantee，不得提前按好结果行动。不知道概率不取平均。")
+                                              "任选分支也只取该项的extra_rolls，at_roll_limit已含所有付费和免费次数。"
+                                              "有免必扣，留免时不能额外付钱刷。两上限不可相加。写明开局、先后收支、付费和免费、余钱、断点。"
+                                              "随机未揭晓用guarantee，不得提前按好结果行动。不知道概率不取平均。"
+                                              "动作表须含题中的目标轮支出、升本和必刷。缺条件的试算不插入正文。"
+                                              "要付的钱用spend，未花且要留到轮末才用reserve。比较最晚升本时，先考虑保留全部免刷能否少付。"
+                                              "本轮最大支出取spend_now，不是下轮付完以后的结余。按题意单选一张对应的主路线表。")
                     if collection.NAME in completed:
                         turn_instructions += ("\nplan_collection 每组 complete 从第1轮起累计。pursue 只控制是否顺路另买最后一张，"
                                               "search.groups 分赏金条件，verified 才是独立复验。给首个升本点的早晚对照，区分凑对、晋升和最终集齐。"
@@ -3567,15 +3717,24 @@ class Assistant:
                                               "自然合成仍生效。free_target 是至少免费补到一名目标的局占比。赏金是条件对照，不是实战击倒率。"
                                               "用实际过渡开销、保留金和条件集齐率判断值不值得，接近抽样误差的差别不可定胜负。")
                     if round_hunt.NAME in completed:
-                        turn_instructions += ("\n先给首步和按时买到率。若有 routes，任选一整组才算成功。看 first、dry_route 和 next_row。"
-                                              "注明购买上限和 gain_effects 的社区假设。if_third_allowed 是允许多买一张转路的对照，"
-                                              "未限定且会翻转建议时分开报。ordinary_only 不计获得时效果。锁后只重抽空位。"
-                                              "若是单人，miss_route是假如一直没出，actions按顺序执行。"
-                                              "若有buy_by，按该轮付款给结论。windows各自优化，放宽的只作对照。"
-                                              "按purchase_example演示命中后如何留钱，未命中按after_miss收尾。"
-                                              "feasible为假先说必付要求冲突，shortfall是完全不买时的资金缺口。"
-                                              "每段手刷前buy_now_first排见到就买，其后命中按on_last_hit锁店并完成必需升级，"
-                                              "没中才继续刷或等自然排。区分不锁对照，未计战力。")
+                        turn_instructions += round_context.finish_note(tool_results,schedule_origin)
+                        turn_instructions += round_context.wallet_note(tool_results)
+                        turn_instructions += round_context.lock_note(schedule_origin, tool_results)
+                        if any(name == round_hunt.NAME and "routes" in result for name, result in tool_results):
+                            turn_instructions += ("\n按整组目标给出首步与按时买齐率。购买上限是全程累计。"
+                                                  "首步表只固定第一步。多目标看第一次出新牌的单独命中分支，不要无条件见到就买。"
+                                                  "每个分支比较还缺谁、剩多少钱，没出新目标才按空排表走。"
+                                                  "未限制张数且额外买一张会翻转建议时分开报。题设已明确的限制优先。"
+                                                  "社区模型只计买齐，不评战力。正文用自然中文，不写字段名。")
+                        else:
+                            turn_instructions += ("\n先给首步和按时买到率。miss_route是假如一直没出，actions按顺序执行。"
+                                                  "若有buy_by，按该轮付款给结论。windows各自优化，放宽的只作对照。"
+                                                  "按purchase_example演示命中后如何留钱，未命中按after_miss收尾。"
+                                                  "feasible为假先说必付要求冲突，shortfall是完全不买时的资金缺口。"
+                                                  "注意区分开门前和含开门这一排。每段手刷前buy_now_first排见到就买，其后命中按on_last_hit锁店并完成必需升级，"
+                                                  "没中才继续刷或等自然排。区分不锁对照，未计战力。"
+                                                  "只计题目允许的排，caps是总手刷次数上限，含免费。paid为实际花费，免费不能再扣。"
+                                                  "按要求时点必须升级，命中后也一样。题设每排概率时直接用该值，不补造本数。用中文说明走法，正文别写字段名。")
                     if level_route.NAME in completed:
                         turn_instructions += ("\n报本轮必花以外最多还能花几块、要留几块、哪轮升几本。比较 choices 里先不升和立刻升。"
                                               "最快看 earliest 和 rush_spend_now，有 rush 则按该表走。给了 prices 就按面板价分情况。"
@@ -3592,7 +3751,9 @@ class Assistant:
                                               "最多买两人，保留额不动，不能把刷到当买到。"
                                               "只按可花额花钱。one_less、one_more 比较少花或多花一块。若还没刷，next_alone 只指下一排仅见"
                                               "一个相关名字时的选择。说明已扣库存和社区引擎假设。有 reason 先解释，不推荐无效操作。")
-                    if joint_shops.NAME in completed:
+                    if joint_shops.NAME in completed and shared_shop:
+                        turn_instructions += "\n" + joint_relay_context.note(tool_results, shared_shop)
+                    elif joint_shops.NAME in completed:
                         turn_instructions += ("\n对照两种顺序的双方都买到率和百分点差距。列出同时出现时应让给队友的牌。"
                                               "说明轮流刷新、同排选择和已占份数，差距小时别夸大先手优势。"
                                               "有 spare 字段时看 both_buy 与 hold、upfront、between。先说谁先刷，开刷前谁卖，"
@@ -3614,12 +3775,16 @@ class Assistant:
                     if gear_picks.NAME in completed:
                         turn_instructions += ("\n指出先拿哪件、哪件会从谁身上合掉、合成后由谁补穿。"
                                               "只在所有路线可核对时说全局最少，先耗闲置搭档是社区引擎的假设。")
-                    if shop_budget.NAME in completed:
+                    if budget_shop:
+                        turn_instructions += "\n" + (shop_funds.inspect(budget_shop,tool_results)
+                                                     or shop_funds.note(budget_shop,tool_results))
+                    elif shop_budget.NAME in completed:
                         turn_instructions += ("\n先报刷新及购买合计的最低预算、手头的钱是否过线和最后一排能买谁。"
                                               "区分只刷不买和实际买得起。说明本数、已扣占用、免费刷新和社区引擎估算。"
                                               "有 priority 时先说眼下拿不拿和 recommended 从第几排开始收替补。所有概率按放弃本排再刷。"
                                               "报首选、替补、空手和补齐率，对照 limit 与 one_more，达不到就明说。"
-                                              "同排先选首选。最后一次买得起首选时不用拒绝替补。threshold 是见谁都收的预算。")
+                                              "同排先选首选。最后一次买得起首选时不用拒绝替补。threshold 是见谁都收的预算。"
+                                              "有限次时看 refresh_bounds，区分多给钱也不够和有次数但钱不够。")
                     if lineup_search.NAME in completed:
                         turn_instructions += ("\n按本局的补位结果说明够不够、实际买谁、哪些人同时计数和买价。"
                                               "先交代必要的转职或调和，展示的是例子，不把最低代价组合当成唯一可行队伍。")
@@ -3776,6 +3941,8 @@ class Assistant:
                     if comparison_note:
                         turn_instructions += ("\n等待期间可能展示以下试算。请独立核对，终稿要写全条件，说明后续是否改变判断。"
                                               + comparison_note)
+                if cn_book and not core:
+                    turn_instructions += operator_book.answer_guide(tool_results, question, identity_history)
                 request_history = history
                 update = ""
                 if stable_prefix and not gather_inputs and turn_instructions.startswith(base_instructions):
@@ -3999,7 +4166,7 @@ class Assistant:
                     skill_preferences=skill_preferences, lookup_preferences=lookup_preferences,
                     selected_damage_model=selected_damage_model, aggregate_leaders=aggregate_leaders,
                     allow_sensitivity=review_conditions and verified_battle, require_six_leaders=require_six_leaders,
-                    fixed_question=(analysis_question if hit_metric else
+                    fixed_question=((current_query if repeat_hit else analysis_question) if hit_metric else
                                     (current_query if followup else analysis_question) if fixed_target else ""),
                     single_copies=single_copies, board_question=question if call.name in ROUND_TOOLS or call.name in (sale_plan.NAME, shop_finish.NAME, round_hunt.NAME, gear_recovery.NAME) else "",
                     allow_state_selection=bool(_REQUESTED_LEADER_STATE.search(analysis_question)
@@ -4218,6 +4385,17 @@ class Assistant:
                         tool_arguments = call.arguments
                         if collecting and call.name == collection.NAME:
                             save_arguments = tool_arguments = collection.search_arguments(tool_arguments, question, tool_results)
+                        if call.name == CONVERSION_TOOL_NAME and conversion_trials and not general_battle:
+                            save_arguments = tool_arguments = conversion_trials.bind(tool_arguments)
+                        if call.name == EQUIPMENT_TOOL_NAME and slot_request:
+                            save_arguments = tool_arguments = equipment_fit.bind(tool_arguments, slot_request)
+                        if call.name == joint_shops.NAME and shared_shop:
+                            save_arguments = tool_arguments = joint_relay_context.bind(tool_arguments, shared_shop)
+                        if call.name == shop_budget.NAME and budget_shop:
+                            save_arguments = tool_arguments = shop_funds.bind(tool_arguments,budget_shop,aliases)
+                        if call.name == round_hunt.NAME and schedule_origin:
+                            save_arguments = tool_arguments = round_context.with_constraints(
+                                tool_arguments, schedule_origin, aliases)
                         if call.name == BAN_TOOL_NAME:
                             save_arguments = tool_arguments = equipment_shop.with_plot(tool_arguments, question)
                         if call.name == BATTLE_NAME and (training.values or axis_only or scope.conditions.description or item_grades or default_position or support_range
@@ -4529,6 +4707,12 @@ class Assistant:
                             record_components(call.name, report_result)
                     elif call.name in CALCULATOR_NAMES or call.name in {static_hits.NAME, SHOP_NAME, SCAN_TOOL_NAME, PYTHON_NAME}:
                         if not result.get("error"):
+                            if call.name == shop_budget.NAME and budget_shop:
+                                report_result = shop_funds.report(budget_shop,report_result)
+                            if call.name == round_hunt.NAME:
+                                report_result = round_context.report_plan(schedule_origin, report_result)
+                                if "原条件" in schedule_origin or schedule_origin.get("另给待分"):
+                                    record_finish_change(round_context.finish_table(schedule_origin,tool_results))
                             if extra_trial:
                                 record_components(call.name, report_result, extra_trial=True)
                             else:
@@ -4827,6 +5011,20 @@ class Assistant:
                 "启用时按每段结算后未取整值判定，达到30万整段取消。"
                 "核对旧结果时说明两种默认设置，缺原报告要请玩家引用，不能凭默认值认定旧参数或擅自重算。"
             )
+        if version.get("patch") == "1.0.1" and ("奥斯塔" in query or "免费刷新" in query):
+            evidence["refresh_mechanisms"] = refresh_income.mechanism_reference()
+        if version.get("patch") == "1.0.1" and (items := consumed_on_equip(query)):
+            evidence["consume_slots"] = {
+                "适用装备": items, "依据": "社区引擎 8c3c6696 server/match/player/items.js",
+                "装备时销毁": "安全使用先选有空装备格的干员。成功消耗后该格空出，不持续占位。满格强行替换会失去被替换的装备。"
+            }
+        if version.get("patch") == "1.0.1" and any(
+                h.get("kind") == "equipment" and h.get("subject") == "乌萨斯呼吸器" for h in matches):
+            evidence["equipment_stack_rule"] = {
+                "依据": "社区引擎 8c3c6696 server/sim/content/items/battle.js 的 acarm138，初始层为模拟假设",
+                "计数": "实际佩戴按不同部署序号计数，首次在场按一层，至多 layer_max 层。"
+                        "阻挡数和攻击力都按每层值乘当前层数。影子版本只结算一层，不更新计数。"
+            }
         if hint:
             evidence["equipment_hint"] = hint
         if self.live_reference is not None:
@@ -4966,6 +5164,8 @@ class Assistant:
                     elif core and not player_choice and canonical in (lookup_preferences or {}):
                         requested = lookup_preferences[canonical][0]
                 profile = await asyncio.to_thread(self.store.operator_profile, canonical, requested)
+                if core and canonical == "奥斯塔":
+                    profile["refresh_mechanisms"] = refresh_income.mechanism_reference()
                 if core and canonical in LINEUP_SKILLS and requested is None and not player_choice:
                     profile["skills"] = [
                         row for number in LINEUP_SKILLS[canonical].values()
@@ -5180,6 +5380,13 @@ class Assistant:
                     for i,team in enumerate(arguments["rosters"]):
                         if isinstance(team,list):
                             arguments["rosters"][i] = [aliases.name_for_tool(k,kind="operator") if isinstance(k,str) else k for k in team]
+            if name in (shop_finish.NAME, round_hunt.NAME, shop_budget.NAME):
+                if isinstance(arguments.get("purchase_prices"), dict):
+                    prices = arguments["purchase_prices"]
+                    resolved = {aliases.name_for_tool(k, kind="operator"): v for k, v in prices.items()}
+                    if len(resolved) != len(prices):
+                        raise ValueError("同一干员只能给一个本轮固定买价。")
+                    arguments["purchase_prices"] = resolved
             if name in (lineup_search.NAME, pair_lineups.NAME, shop_finish.NAME, round_hunt.NAME):
                 if name not in (shop_finish.NAME, round_hunt.NAME):
                     resolve_list(arguments, "banned_covenants", "alliance")
@@ -5196,12 +5403,6 @@ class Assistant:
                             raise ValueError("同一个盟约请只填一次目标人数。")
                         side["targets"] = targets
                 if name in (shop_finish.NAME, round_hunt.NAME):
-                    if isinstance(arguments.get("purchase_prices"), dict):
-                        prices = arguments["purchase_prices"]
-                        resolved = {aliases.name_for_tool(k, kind="operator"): v for k, v in prices.items()}
-                        if len(resolved) != len(prices):
-                            raise ValueError("同一干员只能给一个本轮固定买价。")
-                        arguments["purchase_prices"] = resolved
                     if isinstance(arguments.get("routes"), list):
                         for i, route in enumerate(arguments["routes"]):
                             if isinstance(route, list):
@@ -5271,6 +5472,8 @@ class Assistant:
                 if name == gear_recovery.NAME:
                     gear_recovery.apply_question(arguments, board_question)
             if name == EQUIPMENT_TOOL_NAME:
+                if arguments.get("check_slots") and arguments.get("wearer") != "大丑":
+                    resolve_field(arguments, "wearer", "operator")
                 for param in ("equipped", "reserve", "acquired", "shadow_equipped"):
                     if isinstance(arguments.get(param), list):
                         for item in arguments[param]:

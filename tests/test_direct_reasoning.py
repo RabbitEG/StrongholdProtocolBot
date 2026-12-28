@@ -119,6 +119,13 @@ class DirectReasoningTest(unittest.TestCase):
         self.assertNotIn("123", messages[0]["content"])
         self.assertNotIn("试算核对", payload)
 
+    def test_differentiates_a_source_limit_from_an_actual_run(self):
+        from stronghold.direct_reasoning import claims_execution
+        self.assertFalse(claims_execution("这是社区口径推断而非实测确认。"))
+        self.assertFalse(claims_execution("引用的录像不是仿真结果。"))
+        self.assertTrue(claims_execution("本次已跑战斗引擎而非实测确认。"))
+        self.assertTrue(claims_execution("实测结果为5。"))
+
     def test_report_to_plain_and_no_fabricated_calls(self):
         report = json.dumps({"title": "计算结果", "conclusion": "条件成立时为 20%", "conditions": ["均匀抽取"],
                              "blocks": [{"id": "not-visible"}, {"note": "推导见正文"}]}, ensure_ascii=False)

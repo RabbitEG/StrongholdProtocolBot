@@ -30,11 +30,35 @@ class RefreshIncome(unittest.TestCase):
         plain, empty, mira = data["plans"]
         self.assertEqual([row["cash"] for row in plain["rows"]],[11]*6)
         self.assertEqual(plain["mean"]["equivalent"],14)
+        self.assertEqual(plain["mean"]["after_refresh"], 9)
+        self.assertEqual(plain["total"]["after_refresh"], 54)
         self.assertEqual(empty["mean"]["equivalent"],11)
         self.assertAlmostEqual(mira["rows"][0]["saved"],3.86)
         self.assertAlmostEqual(mira["rows"][1]["saved"],4.1051)
         self.assertAlmostEqual(mira["mean"]["equivalent"],15.06425)
         self.assertEqual(build_components(NAME,data)[0]["rows"][-1],["百层奇迹","11","5","4.06","15.06"])
+
+    def test_interval_savings_exclude_unused_free_rolls(self):
+        data = plan_refresh_income(start=7, end=9, plans=[case(rolls=[1,2,1])])
+        p, = data["plans"]
+        self.assertEqual(p["total"]["saved"], 4)
+        self.assertEqual(p["remaining"], 5)
+        self.assertEqual(p["total"]["equivalent"], p["total"]["cash"] + 4)
+        summary = build_components(NAME, data)[-1]
+        self.assertEqual(summary["rows"][0][1:], ["1.33", "4", "5", "0"])
+        self.assertIn("合计省", summary["headers"])
+        self.assertEqual(build_components(NAME, data)[1]["rows"][-1], ["合计","9","0","4","5"])
+
+    def test_gain_cap_is_per_trigger_and_first_paid_roll_is_not_reimbursed(self):
+        data = plan_refresh_income(start=5,end=5,plans=[
+            case(rolls=1,prior=23),case("首刷",rolls=1,aosta=0,miracle=999)])
+        source = data["mechanisms"]["奥斯塔的至多三次"]
+        self.assertEqual(source["现在这一次新发的免费次数"], [1,1,2,2,3,3,3])
+        grant, first = data["plans"]
+        self.assertEqual(grant["remaining"], 2)
+        self.assertEqual(first["remaining"], 1)
+        self.assertEqual(first["total"]["paid"], 1)
+        self.assertEqual(first["total"]["saved"], 0)
 
     def test_progression_and_extra_activations_are_sequential(self):
         rows = calculate(rolls=[0,1,2,3,4,5],prior=1,investor=[0,100,100,100,100,100])["rows"]

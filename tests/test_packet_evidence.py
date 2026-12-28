@@ -33,6 +33,102 @@ def sample_args():
 
 
 class PacketEvidenceTest(unittest.TestCase):
+    def test_sampled_boss_switches_keep_the_pre_limit_value_in_the_same_row(self):
+        from copy import deepcopy
+        from stronghold.report_math import packet_working
+        original = "打胄的单段真伤，0、1、2层实际扣血多少？按领袖规则有没有限伤？"
+        followup = "保持这三档，开关限伤各算一次，同时列判定伤害和实扣"
+        args = dict(cases=[dict(label="真伤", kind="true", attack=299999, attack_step=1)], points=[0,1,2])
+        both = [hits.calculate(**args, hit_limit=enabled) for enabled in (True, False)]
+        untouched = deepcopy(both)
+        for trials in (both, both[::-1]):
+            scope = hits.ComparisonScope.requested(followup, set(), {}, previous=(original,))
+            for r in trials:
+                scope.observe(hits.NAME, r, "hit", set())
+            self.assertFalse(scope.missing_text())
+            reports = paired_scans(trials, list(scope.grids.values()))
+            table, = measured_tables(reports, scope.grid, "hit").tables
+            self.assertEqual(table["headers"][-3:], ["判定伤害", "关闭实扣", "开启实扣"])
+            self.assertEqual(table["rows"], [
+                ["真伤 · 胄","0","299,999","299,999","299,999"],
+                ["真伤 · 胄","1","300,000","300,000","0"],
+                ["真伤 · 胄","2","300,001","300,001","0"]])
+            components, chart = packet_working(reports)
+            self.assertIn("本段达到阈值", str(components))
+            self.assertIn("开启限伤", chart.note)
+            self.assertNotIn("械", str(reports[0]["cases"][0]["samples_by_target"]))
+            self.assertEqual(both, untouched)
+
+    def test_named_hit_scans_keep_relevant_states_but_never_relabel_custom_targets(self):
+        args = dict(cases=[dict(label="命中", kind="physical", attack=310000, attack_step=100)], points=[1,2,3])
+        def names(text, **opts):
+            r = hits.calculate(**args, **opts)
+            selected = paired_scans([r], [PacketGrid.requested(text + "，1、2、3层各扣多少血？")])
+            data = selected[0]["cases"][0]
+            return {n for g in data["samples_by_target"] for n in g["target"].split("/")}
+        self.assertEqual(names("单段物理打胄"), {"胄", "胄残血"})
+        self.assertEqual(names("单段物理打械"), {"械", "械外甲"})
+        self.assertEqual(names("单段物理打胄", defense=2000), {"指定目标"})
+        for q in ("打胄和铳", "打管和胄分别算", "不打胄", "打六个领袖，包括胄", "每段独立结算，不管限伤"):
+            self.assertEqual(len(names(q)), 10, q)
+
+    def test_switch_continuations_accept_table_requests_without_reusing_an_unrelated_attack(self):
+        prior = ("按领袖规则，单段物理打胄，3、7、9层实际扣血各是多少？",)
+        for q in ("沿用同一目标，限伤开和关分别给我实扣", "开关限伤各算一次，判定伤害和实扣放同一张表",
+                  "开关限伤都算，判定值和扣血分栏给", "限伤开关各测一次", "开关限伤都列一下",
+                  "保持三档，只改限伤开关，两边都算"):
+            scope = hits.ComparisonScope.requested(q, set(), {}, previous=prior)
+            self.assertEqual(scope.grid.layers, (3,7,9), q)
+            self.assertEqual(scope.grid.limits, (False,True), q)
+        for q in ("开关限伤都测，这次换成打鳍", "上次限伤开关都测了吗？", "限伤开关怎么看",
+                  "开关限伤都算，改成80层", "开关限伤都算，换成真伤", "开关限伤各算，攻击翻倍"):
+            self.assertFalse(hits.repeat_packet(q, prior), q)
+
+    def test_only_switch_annotations_can_differ_on_matching_samples(self):
+        q = "一段真伤打胄，0、1、2层开关限伤各测一次，表里列判定值和实扣。"
+        def trial(label, limit, step=1):
+            return hits.calculate(cases=[dict(label=label, kind="true", attack=299999, attack_step=step)],
+                                  points=[0,1,2], hit_limit=limit)
+        def compare(a, b):
+            scope = hits.ComparisonScope.requested(q, set(), {})
+            for r in (a, b):
+                scope.observe(hits.NAME, r, "hit", set())
+            scans = paired_scans([a,b], list(scope.grids.values()))
+            return measured_tables(scans, scope.grid, "hit").tables[0]
+        on = trial("追加真伤（开启限伤）", True)
+        off = trial("追加真伤 · 限伤关", False)
+        pair = compare(on,off)
+        self.assertEqual(pair["rows"][1], ["追加真伤 · 胄", "1", "300,000", "300,000", "0"])
+        for other in (trial("另一段 · 限伤关",False), trial("追加真伤 · 限伤关",False,2),
+                      trial("追加真伤",True)):
+            self.assertNotIn("关闭实扣", compare(on,other)["headers"])
+
+    def test_named_switch_replay_accepts_a_single_explicit_correction(self):
+        prior = ("打胄的一段真伤，按领袖规则有没有限伤？0、1、2层实际扣血多少？",)
+        for q, state in (("这次只算关闭限伤的实伤",False), ("打开限伤再算一次。",True),
+                         ("原样关掉限伤重算",False)):
+            self.assertTrue(hits.repeat_packet(q, prior), q)
+            scope = hits.ComparisonScope.requested(q, set(), {}, previous=prior)
+            self.assertEqual(scope.grid.layers,(0,1,2))
+            self.assertEqual(scope.grid.limits, ())
+            self.assertIs(hits.requested_limit(q), state)
+        for q in ("上回关了限伤吗？","关掉限伤，改成200层","关掉限伤重算另一段","没有限伤的木桩是多少？",
+                  "算不算限伤？","有没有关闭限伤？","限伤开关两种情况都算，打铳"):
+            self.assertFalse(hits.repeat_packet(q, prior), q)
+        self.assertTrue(hits.repeat_packet("限伤开关两种情况都算", prior))
+        earlier = (prior[0] + "开启和关闭限伤各算一次。",)
+        scope = hits.ComparisonScope.requested("这次只算关闭限伤的实伤", set(), {}, previous=earlier)
+        self.assertEqual(scope.grid.layers, (0,1,2))
+        self.assertFalse(scope.grid.limits)
+
+    def test_printing_close_to_a_limit_preserves_which_side(self):
+        grid = PacketGrid.requested("单段真伤打胄，0、1、2层实扣多少？")
+        r = hits.calculate(cases=[dict(label="真伤",kind="true", attack=299999.9999, attack_step=.0001)],
+                           points=[0,1,2])
+        rows = measured_tables(paired_scans([r], [grid]), grid, "hit").tables[0]["rows"]
+        self.assertEqual([row[2:] for row in rows], [
+            ["<300,000","<300,000"], ["300,000","0"], [">300,000","0"]])
+
     def test_limit_questions_do_not_state_a_switch_setting(self):
         for question in ("这套转职有没有限伤", "打领袖有没单段限伤？", "有无 30W 限伤",
                          "有没有开启领袖的30万限伤", "有没有关闭限伤", "开不开限伤",

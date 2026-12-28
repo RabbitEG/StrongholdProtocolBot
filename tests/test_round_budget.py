@@ -59,6 +59,14 @@ class RoundBudget(TestCase):
             self.assertEqual(x["spend_now"], 11 - keep)
             self.assertEqual(x["spend_plan"][0]["interest"], int(keep >= 5))
 
+    def test_show_reserved_cash_separately_from_a_payment(self):
+        k = dict(round_no=9, deadline=10, budget=9, economy="利滚利")
+        before = plan(**k, steps=[dict(round_no=10, reserve=16)])
+        after = plan(**k, steps=[dict(round_no=10, spend=16)])
+        self.assertIn("至少留16块", str(build_components(NAME, before)))
+        self.assertNotIn("至少留16块", str(build_components(NAME, after)))
+        self.assertEqual(before["spend_plan"][-1]["closing"] - after["spend_plan"][-1]["closing"], 16)
+
     def test_choices_do_not_create_money(self):
         offer = dict(round_no=6, kind="任选", options=[dict(label="给钱", cash=2), dict(label="给次数", free=3)])
         x = plan(round_no=6, deadline=7, budget=4, steps=[dict(round_no=7, rolls=2, spend=9)], reward=offer)
@@ -67,6 +75,10 @@ class RoundBudget(TestCase):
         self.assertEqual(b["extra_rolls"], 2)
         self.assertNotIn("guarantee", x)
         self.assertEqual(len(build_components(NAME, x)[0]["rows"]), 2)
+        fixed = plan(round_no=6, deadline=7, budget=4, reward=offer,
+                     steps=[dict(round_no=6,rolls=2),dict(round_no=7, rolls=2, spend=9)])
+        self.assertEqual(fixed["alternatives"][1]["extra_rolls"], 0)
+        self.assertIn("已按手刷2次", str(build_components(NAME, fixed)))
 
     def test_unknown_odds_and_shared_prefix(self):
         args = dict(round_no=5, deadline=7, budget=8, economy="只结转",

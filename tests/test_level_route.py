@@ -4,7 +4,7 @@ import json
 import unittest
 
 from stronghold.assistant import Assistant, run_local_tool
-from stronghold.level_route import NAME, plan_level_route as plan
+from stronghold.level_route import NAME, opening_reference, plan_level_route as plan
 from stronghold.report_components import build_components
 from stronghold.routing import TopicRouter
 from stronghold.store import KnowledgeStore
@@ -20,6 +20,25 @@ def scenario(**changes):
 
 
 class LevelRoute(unittest.TestCase):
+    def test_level_alone_is_not_a_purchase_and_tier_is_not_the_price(self):
+        from stronghold.level_route import ordinary_access
+        info = opening_reference()
+        self.assertEqual(info["按干员阶数查常规买价"]["1"], 2)
+        self.assertEqual(info["晋升时按当前商店本数查奖励优先阶"], {1:2, 2:3, 3:4, 4:5, 5:6, 6:6})
+        self.assertEqual(info["例外干员及其阶数和买价"], {"真理": [2, 1], "至简": [3, 1]})
+        self.assertEqual(ordinary_access("真理", 2)["当轮手刷见到后买下还差"], 1)
+        self.assertEqual(ordinary_access("雪猎", 2)["当轮手刷见到后买下还差"], 3)
+        self.assertEqual(ordinary_access("蛇屠箱", 1)["能买下的最早条件轮次"], 1)
+
+    def test_opening_uses_the_first_price_and_separate_wallets(self):
+        trace = opening_reference()["逐轮"]
+        self.assertEqual([r["自然开店本数"] for r in trace[:4]], [1, 1, 2, 2])
+        self.assertEqual([r["首次升本价"] for r in trace[:4]], [5, 4, 7, 6])
+        self.assertEqual([r["扣升本后余额"] for r in trace[:4]], [4, 1, 6, 1])
+        for target in range(2, 7):
+            fastest = plan(round_no=1, budget=4, level=1, upgrade_price=5, target=target)
+            self.assertEqual(next(r["轮"] for r in trace if r["升后本数"] >= target), fastest["earliest"])
+
     def test_buy_on_ninth_and_free_row(self):
         r = run_local_tool(NAME, scenario(by_opening=True))
         self.assertEqual((r["minimum"], r["paid_refreshes"], r["spend_now"]), (7, 3, 3))

@@ -8,7 +8,7 @@ from math import fsum
 from .cancellation import check_cancelled
 from .lineup_search import BOARD, CAP, _counts
 from .match_pool import MATCH_FIELDS, NAMES, match_pool
-from .shop_budget import Window, shop_window
+from .shop_budget import Window, quoted_prices, shop_window
 
 
 NAME = "plan_shop_finish"
@@ -207,7 +207,8 @@ def _policy(window, details, routes, offers, funds):
 
 
 def prepare_routes(pool, *, routes=None, owned=None, targets=None, slots=None, candidates=None,
-                   offers=None, elite=None, taken=None, purchase_prices=None, free_refreshes=0, max_level=None):
+                   offers=None, elite=None, taken=None, purchase_prices=None, free_refreshes=0, max_level=None,
+                   purchase_limit=None):
     """Resolve the same board, current offers and reachable pool for both horizons."""
     level = pool.level
     possible, board = _routes(pool, routes, owned, targets, slots, candidates)
@@ -236,16 +237,9 @@ def prepare_routes(pool, *, routes=None, owned=None, targets=None, slots=None, c
         # offers and the opening inventory above still use the current level.
         _, details, _ = shop_window(replace(pool, level=max_level), names, defaults, free_refreshes,
                                      allow_empty=True)
-    quoted = {}
-    if purchase_prices is not None:
-        if not isinstance(purchase_prices, dict) or not all(
-                type(value) is int and 0 <= value <= 60 for value in purchase_prices.values()):
-            raise ValueError("请按目标干员姓名给出固定买价，每人零至六十块整数。")
-        quoted = dict(zip(pool.names(list(purchase_prices)), purchase_prices.values(), strict=True))
-        if not quoted.keys() <= details.keys():
-            raise ValueError("只能给补位目标指定买价。")
-        for n, price in quoted.items():
-            details[n] = dict(details[n], base_price=details[n]["price"], price=price)
+    quoted = quoted_prices(pool, details, purchase_prices)
+    for n, price in quoted.items():
+        details[n] = dict(details[n], base_price=details[n]["price"], price=price)
     unavailable = {n: d["reason"] for n, d in details.items() if d["reason"] and n not in offers}
     valid = sorted(r for r in possible if not unavailable.keys() & set(r))
     singles = {r[0] for r in valid if len(r) == 1}
@@ -254,6 +248,13 @@ def prepare_routes(pool, *, routes=None, owned=None, targets=None, slots=None, c
     info = dict(**board, elite=list(elite), offers=offers, taken=occupied, unavailable=unavailable,
                 owned_out_of_pool=[n for n in board.get("owned", []) if blocked[n] == "本局出池"],
                 details={n: details[n] for n in relevant}, routes=[list(r) for r in valid])
+    if board and purchase_limit is not None and not any(len(group) <= purchase_limit for group in valid):
+        # Count minimal completions before stock and tier filtering. A missing
+        # member of one sample pair need not be essential to the whole board.
+        within = [group for group in possible if len(group) <= purchase_limit]
+        coverage = Counter(name for group in within for name in group if name in unavailable)
+        info["blocked_lineup"] = dict(minimum=min(map(len,possible),default=None),
+                                      count=len(within), coverage=dict(sorted(coverage.items())))
     if quoted:
         info["purchase_prices"] = quoted
     return window, valid, info

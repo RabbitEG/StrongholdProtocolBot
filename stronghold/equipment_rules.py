@@ -79,6 +79,7 @@ _EQUIPMENT_PROPERTIES["shadow_equipped"]["description"] = "已由其他明确的
 _EQUIPMENT_PROPERTIES.update({
     "wearer": {"type": "string", "description": "干员名。暴躁铁皮必填，其他默认两格。"},
     "elite": {"type": "boolean", "description": "默认精锐。暴躁铁皮普通四格，精锐六格。"},
+    "check_slots": {"type": "boolean", "description": "只核对一套配装能否穿下。超格也保留整套，返回缺口，不结算任何效果。不能同时推演库存或影子装备。"},
     "transfer_covenants": {"type": "array", "maxItems": 5, "items": {"type": "string", "enum": list(BASE_PARTNERS)},
                            "description": "同一人同时转入的盟约，自动补一颗球和缺少的基础搭档。指定装备或品质用 equipped。"},
     "wearer_covenants": {
@@ -150,7 +151,7 @@ def _read_items(value: list[dict] | None, field: str) -> list[_Gear]:
     return items
 
 
-def resolve_loadout(*, equipped=None, wearer=None, elite=True, transfer_covenants=None):
+def _requested_loadout(equipped, transfer_covenants):
     worn = _read_items(equipped, "equipped")
     if transfer_covenants is not None:
         if not isinstance(transfer_covenants, list) or len(transfer_covenants) > 5 or any(
@@ -162,6 +163,11 @@ def resolve_loadout(*, equipped=None, wearer=None, elite=True, transfer_covenant
         for bond in dict.fromkeys(transfer_covenants):
             if bond not in supplied:
                 worn.append(_Gear(BASE_PARTNERS[bond], "基础"))
+    return worn
+
+
+def resolve_loadout(*, equipped=None, wearer=None, elite=True, transfer_covenants=None):
+    worn = _requested_loadout(equipped, transfer_covenants)
     capacity = slot_capacity(wearer, elite)
     if len(worn) > capacity:
         raise ValueError(f"equipped 需占 {len(worn)} 格，最多 {capacity} 件。请核对干员和精锐档位。")
@@ -172,6 +178,11 @@ _SHORT_ITEM = re.compile(
     r"^(?:请问\s*)?(?:装备[\s:]*|带上?|佩戴)?(?:(?:基础|普通|进阶|金色|金)版?)?\s*"
     r"([\u3400-\u9fff]{2,4}?)(?=$|[\s,。?!、]|的?(?:效果|属性|作用)|怎么|能否|可以|多少|要多少|相当于|等于|装备)"
 )
+
+
+def consumed_on_equip(query: str) -> list[str]:
+    """Items consumed on equip regardless of grade. Projection has its own rule."""
+    return sorted(name for name in _CONSUMED_ON_EQUIP if name in query)
 
 
 def equipment_hint(query: str, aliases: OperatorAliases) -> dict | None:
@@ -288,16 +299,49 @@ def _bounded(value, name: str, maximum: int, *, integer: bool = False) -> None:
         raise ValueError(f"{name}必须在 0 到 {maximum} 之间，并符合参数类型。")
 
 
+def _slot_check(worn, wearer, elite, capacity):
+    """Validate a single proposed set without simulating a shop or equipment changes."""
+    if not worn:
+        raise ValueError("请给出要试穿的装备或目标盟约。")
+    names = {gear.name for gear in worn}
+    if any(pair <= names for pair in _FUSIONS):
+        raise ValueError("装备会自动合成，请先核对合成产物再试穿。")
+    for gear in worn:
+        if gear.advanced and gear.name in _NONMERGEABLE and gear.name not in _FUSIONS.values():
+            raise ValueError(f"{gear.name}没有进阶件，请核对品质。")
+        if gear.name not in _MERGEABLE and gear.name not in _NONMERGEABLE:
+            raise ValueError(f"未核实装备「{gear.name}」，请先查证全名。")
+        if gear.name in _CONSUMED_ON_EQUIP or (gear.name == "博士投影" and gear.advanced):
+            raise ValueError(f"{gear.name}穿戴后销毁，不能按常驻占格核算。")
+        if gear.name in _MERGEABLE and not gear.advanced and worn.count(gear) > 1:
+            raise ValueError(f"同名基础{gear.name}会自动合并，请先核对合并后的装备。")
+    morphs = sum(g.name == _MORPH for g in worn)
+    if morphs > 1:
+        raise ValueError("同一人多转只需一件变形同构体，请核对是否重复填写。")
+    return {
+        "wearer": wearer, "elite": elite, "needed": len(worn), "fits": len(worn) <= capacity,
+        "short_by": max(0, len(worn) - capacity), "spare_slots": max(0, capacity - len(worn)),
+        "items": [{**asdict(g), "partner_for": _COVENANT_PARTNERS.get(g.name) if morphs else None}
+                  for g in worn],
+    }
+
+
 def evaluate_equipment(
     *, equipped: list[dict] | None = None, reserve: list[dict] | None = None,
     wearer: str | None = None, elite: bool = True, transfer_covenants: list[str] | None = None,
     acquired: list[dict] | None = None, shadow_equipped: list[dict] | None = None,
     wearer_covenants: list[str] | None = None, target_center_distance: float | None = None,
     same_covenant_allies: int | None = None, seconds_since_actual_deploy: float | None = None,
-    wearer_lost_hp_since_deploy: bool | None = None,
+    wearer_lost_hp_since_deploy: bool | None = None, check_slots: bool = False,
 ) -> dict:
     """Resolve verified inventory updates and conditional effects for one wearer."""
-    worn = resolve_loadout(equipped=equipped, wearer=wearer, elite=elite, transfer_covenants=transfer_covenants)
+    if type(check_slots) is not bool:
+        raise ValueError("check_slots 须为布尔值。")
+    capacity = slot_capacity(wearer, elite)
+    if check_slots:
+        worn = _requested_loadout(equipped, transfer_covenants)
+    else:
+        worn = resolve_loadout(equipped=equipped, wearer=wearer, elite=elite, transfer_covenants=transfer_covenants)
     storage = _read_items(reserve, "reserve")
     incoming = _read_items(acquired, "acquired")
     shadows = _read_items(shadow_equipped, "shadow_equipped")
@@ -309,6 +353,16 @@ def evaluate_equipment(
     if wearer_covenants is not None and (not isinstance(wearer_covenants, list) or len(wearer_covenants) > 8
             or not all(isinstance(name, str) and 1 <= len(name.strip()) <= 20 for name in wearer_covenants)):
         raise ValueError("原有盟约需为最多 8 项的盟约名列表。")
+
+    preview = {}
+    if check_slots:
+        if storage or incoming or shadows:
+            raise ValueError("请把试穿与库存、获得顺序及影子装备分开核对。")
+        check = _slot_check(worn, wearer, elite, capacity)
+        preview["slot_check"] = check
+        if not check["fits"]:
+            return {**preview, "slot_capacity": capacity, "sources": [EQUIPMENT_SOURCE, HELP_SOURCE, CLIENT_SOURCE],
+                    "warnings": ["整套放不下，所列装备只用于核对格数，未结算转职和属性。"]}
 
     transitions = _apply_acquisitions(worn, storage, incoming)
     store = KnowledgeStore()
@@ -345,7 +399,7 @@ def evaluate_equipment(
     return {
         "equipped": [asdict(gear) for gear in worn],
         "reserve": [asdict(gear) for gear in storage],
-        "slot_capacity": slot_capacity(wearer, elite),
+        **preview, "slot_capacity": capacity,
         "slots_used": len(worn),
         "acquisitions": transitions,
         "item_effects": item_effects,

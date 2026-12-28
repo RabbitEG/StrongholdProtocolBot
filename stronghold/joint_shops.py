@@ -3,6 +3,7 @@ from dataclasses import dataclass, replace
 from math import fsum, isclose
 
 from .joint_display import OFFERS, display_routes, stock_from_remaining
+from . import joint_relay
 from .joint_sales import SPARE, sale_routes
 from .match_pool import MATCH_FIELDS, NAMES, match_pool
 from .shop_budget import TOOL as BUDGET_TOOL, Window, _hit, shop_window, validate_funds
@@ -25,10 +26,11 @@ TOOL = {
     "type": "function", "name": NAME, "strict": False,
     "description": "已知整局，比较两人共池时谁先刷、同排先拿谁更容易都买到。两人分别有固定本数、预算和替补名单。"
                    "默认前一人买完下一人才开始刷。填当前排 offers 可保留原排，比较先买、等队友刷和拿替补。"
-                   "另可各给一张待售手牌 spare 比较卖牌时机。不含自选或交替刷。",
+                   "另可各给一张待售手牌 spare 比较卖牌时机。两人合计能刷几次给 shared_refreshes。",
     "parameters": {
         "type": "object", "additionalProperties": False, "required": ["a", "b"],
         "properties": {
+            **joint_relay.FIELDS,
             "a": dict(_PLAYER, description="甲，通常是提问者。"),
             "b": dict(_PLAYER, description="乙，通常是队友。"),
             "remaining": dict(_FUND_FIELDS["taken"], description="已知池里还剩几份直接填，按人给可刷新份数。同名不再填 taken。卖牌时库存为零请给实际占用。"),
@@ -127,12 +129,13 @@ def _buyer(pool, values, taken):
     return Buyer(level, budget, window, details), occupied
 
 
-def plan_joint_shops(store=None, *, a, b, ban_code=None, banned_covenants=None, taken=None, remaining=None):
+def plan_joint_shops(store=None, *, a, b, ban_code=None, banned_covenants=None, taken=None, remaining=None,
+                     shared_refreshes=None, missed=None):
     pool = match_pool(store, ban_code, banned_covenants, 6, None)
     if remaining is not None:
         selling = any(isinstance(p,dict) and "spare" in p for p in (a,b))
         taken, stock = stock_from_remaining(pool,taken,remaining,selling)
-    result = _compare(pool,a,b,taken)
+    result = _compare(pool, a, b, taken, shared_refreshes, missed)
     if remaining is not None:
         result["reported_remaining"] = stock
         if 0 in stock.values():
@@ -140,9 +143,15 @@ def plan_joint_shops(store=None, *, a, b, ban_code=None, banned_covenants=None, 
     return result
 
 
-def _compare(pool,a,b,taken):
+def _compare(pool, a, b, taken, shared_refreshes, missed):
     left, occupied = _buyer(pool, a, taken)
     right, _ = _buyer(pool, b, taken)
+    if shared_refreshes is not None:
+        if any(k in p for k in ("offers", "spare", "one_away") for p in (a, b)):
+            raise ValueError("共用次数只算从下一排起各买一张，不合算当前亮牌、卖牌或合成。")
+        return joint_relay.compare(pool, left, right, occupied, shared_refreshes, missed)
+    if missed is not None:
+        raise ValueError("扣除双方已刷空的排数时，请给两人最初合计的刷新上限。")
     if "offers" in a or "offers" in b:
         return display_routes(pool, {"a":a,"b":b}, occupied, _buyer)
     if any(k in player for k in ("spare", "one_away") for player in (a,b)):

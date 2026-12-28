@@ -117,7 +117,7 @@ _EVENTS = {
 _BANDS = {
     "优等生": "调和特殊干员一名", "集结指示": "寻呼模块一个", "协力共进": "信标一个",
     "人才盲盒": "不超过本数的维多利亚干员一名", "变形同构": "变形同构体一件",
-    "全力熔铸": "与调度中心同阶的随机装备一件", "暴躁铁皮": "特殊干员暴躁铁皮一名",
+    "全力熔铸": "仅选此策略的玩家本人在指定轮进入休整时随机获得一件装备。装备阶数等于当时调度中心等级，没有盟约要求", "暴躁铁皮": "特殊干员暴躁铁皮一名",
     "不融信念": "耶拉一名",
 }
 
@@ -133,6 +133,12 @@ def _event(r, details):
         result["tiers"] = {c: dict(**v, observed_types=len(v["seen"]),
                                    card_types=len(v["seen"]) + len(v["additional"])) for c, v in cards.items()}
         result["screens"] = rules["distribution"][key]
+        for idx, price in enumerate(result["coin_order"]):
+            counts = [(s["counts"][idx], s["times"]) for s in result["screens"]]
+            tier = result["tiers"][str(price)]
+            tier["screens_missing"] = sum(n for count,n in counts if not count)
+            tier["per_screen_range"] = [min(v for v,n in counts), max(v for v,n in counts)]
+        result["screen_key"] = "六格指六个选项，counts是每档几张。screens_missing是完全没出这档的悬赏屏数。"
     if r == 11:
         gear = rules["team_gear_screens"]
         shops = result["observed"]["shop"]
@@ -142,9 +148,11 @@ def _event(r, details):
                            "战术列装给全队每人两件随机一阶装备，整备仅让本人下一次买的一件变进阶，财富给全队各1资金。"
                            "机变获得的现金按实际到账计入当轮，不能重复计入下轮。")
         if details:
-            result.update(shop_seen_by_tier=rules["shop"], repeated=rules["repeated"], tactics_seen=rules["tactics"],
+            result.update(shop_total_slots=sum(rules["shop_slots"].values()),
+                          shop_tier_screens=rules["shop_tier_screens"], shop_tier_slots=rules["shop_tier_slots"],
+                          shop_seen_by_tier=rules["shop"], repeated=rules["repeated"], tactics_seen=rules["tactics"],
                           shop_screens=rules["shop_screens"], shop_slots=rules["shop_slots"],
-                          shop_note="shop_screens是四次商店里见过该物品的屏数，shop_slots是展示总件数。没有实际领取统计。")
+                          shop_note="每次机密商店展示6格，含经济用途的装备。screens按局去重，slots数格子，tier按阶去重统计。未记实际领取。不能套普通商店本数或权重。")
     return result
 
 
@@ -195,8 +203,214 @@ def lookup_round_rewards(*, rounds=None, details=None, bounties=None, deferred=F
     return deepcopy(result)
 
 
+def _full_list(text):
+    return (re.search("哪[些几]个?(?:敌人|怪)|分别是谁|各是谁|全名单|列全|全部名单", text)
+            and re.search("悬赏|面额|奖励怪|轮选|六选|各档|每档",text)
+            and not re.search("只问|只看|只列|只要|没出现|未见|未实见|没见|没有见",text))
+
+
+def with_bounty_names(question, results, fields, original):
+    """Render confirmed names missing from an otherwise complete requested list."""
+    if not _full_list(question) or not isinstance(fields.get("blocks"), list):
+        return original
+    notes = []
+    printed = _key(original)
+    for name, data in results:
+        if name != NAME:
+            continue
+        for event in data.get("events", ()):
+            turn = event["round_no"]
+            chinese = {3:"三", 9:"九", 11:"十一"}.get(turn)
+            if len(data["events"]) > 1 and not re.search(
+                    rf"(?<![0-9])(?:{turn}|{chinese})(?:轮|回合)", question):
+                continue
+            for coin, row in event.get("tiers",{}).items():
+                for key, label in (("seen","样本实见"),("additional","仅在卡面，样本未见")):
+                    names = row[key]
+                    if not names or all(_key(x) in printed for x in names):
+                        continue
+                    notes.append({"note": f"第{turn}轮每只{coin}块，{label}{len(names)}种。"+"、".join(names)+"。"})
+                    printed += _key("".join(names))
+    if not notes:
+        return original
+    result = json.dumps(dict(fields,blocks=fields["blocks"]+notes),ensure_ascii=False,separators=(",",":"))
+    return result if len(result)<=20000 else original
+
+
+def named_bounties(text):
+    keys = _key(text)
+    facts = []
+    for r, groups in _rules()["bounties"].items():
+        for coin, row in groups.items():
+            for tag in ("seen","additional"):
+                for name in row[tag]:
+                    if len(name) >= 2 and _key(name) in keys:
+                        facts.append(dict(轮选=int(r),敌人=name,每只资金=int(coin),战数=2 if r=="3" else 1,
+                                          录像="15局实见" if tag=="seen" else "卡面有，15局未实见"))
+    return facts
+
+
+def draft_sample_hint(question):
+    """Disambiguate a six-slot draft sample from the permanent store."""
+    if re.search(r"普通店|普通商店|干员|调度中心|本数|刷店|卡池",question):
+        return ""
+    if (re.search(r"(?:[六6]格|[六6]选)",question)
+            and re.search(r"实见|样本|录像|看过|几局|[一二三四五六七八九十\d]+局",question)
+            and re.search(r"面额|悬赏|奖励怪|块|几张|几档",question)):
+        return (f"本地有{_rules()['sample_size']}局机变六选的录像统计。这里可能问悬赏的面额和同屏张数，"
+                "请区分普通商店干员的阶数。可查lookup_round_rewards的相应轮次，details=true。只问分布时聚焦样本，不展开击倒收益和玩法。")
+    return ""
+
+
+def draft_review(question, results, answer):
+    if draft_sample_hint(question) and not any(n == NAME for n, _ in results):
+        return draft_sample_hint(question)
+    if re.search(r"其中一场|只(?:在|有|让|影响|添加).{0,10}一场|仅一场",answer):
+        for name, data in results:
+            if name != NAME:
+                continue
+            for choice in data.get("events", ()):
+                if len(choice.get("battles", ())) > 1:
+                    return f"请核对附文的生效场数。第{choice['round_no']}轮规则为{choice['note']}区分生效和实际击倒次数。"
+    if (any(n == NAME for n, _ in results)
+            and re.search(r"\b(?:seen|additional|counts|coin_order|screens(?:_missing)?|observed_types|card_types)\b|档\s*\d+\s*[?？]", answer)):
+        return "请复查名单和计数，用实见、只在卡面上有、分档张数和局数解释，检查是否留下程序字段或带问号的草稿数字。"
+    return ""
+
+
+def reward_guide(text):
+    if not relevant(text):
+        return ""
+    note = draft_sample_hint(text) + "用玩家的话解释几个选项、几局实见，不向读者引用程序字段名。"
+    if re.search("机密商店|机密店",text):
+        note += "分清现有本数和询问门槛。问是否须升到某本，不代表本人已到该本。"
+    if re.search("组合|漏看|保底|分布",text):
+        note += ("各档能否缺席按screens_missing以及counts的零值核对。六格合计6张卡，不能称6块钱。"
+                 "问漏看时先指出有无反例，对人数或局数不做额外假设。")
+    if _full_list(text):
+        note += "玩家要完整名单，按问题指定轮次查details=true。报告会按实见和卡面两组列名字，正文讲清分布即可。"
+    if re.search(r"六选|六格|面额|奖励怪|几种|卡面|样本",text):
+        note += ("按题目轮次用lookup_round_rewards，details=true 查轮选样本。"
+                 "seen才是实见，additional是卡面有而样本未见，问分档时结论、表、名单都按这两组写。")
+    if re.search(r"逐轮|逐回合|每轮|累计|拿钱表",text):
+        note += ("算账只列给出的奖励和各轮收入，不加别的选项。选了悬赏就没有同轮机密商店或战术。"
+                 "按实际击倒和到账次数叙述，优先用带本人悬赏的完整时间表。")
+    if re.search(r"队友|联防|自己收|补刀|谁收",text) and re.search(r"买到|买一张|手刷|每排",text):
+        note += ("把各个击倒归属分别算给提问人。队友收到赏金不增加本人的钱、代购和刷店机会。"
+                 "若未给共同商店，不添加队友的排。禁止手刷用plan_round_hunt的caps=0，"
+                 "当前已无货，只看到下轮结束时最多一次自然排，买不起就算0。")
+    return note
+
+
+def draft_hint(question, earlier):
+    if not draft_followup(question, [earlier]):
+        return ""
+    cards = named_bounties(question)
+    if cards:
+        return "在卫戍规程机变悬赏资料中匹配到敌人名：" + "、".join(dict.fromkeys(c["敌人"] for c in cards))
+    return "追问中的装备全名见于卫戍机密商店的样本展示统计。"
+
+
+def draft_followup(question, earlier):
+    """An abbreviated equipment name change can retain a draft-count question."""
+    if not earlier or len(question) > 80:
+        return False
+    if re.search(r"样本|卡面|两次|击倒", question) and relevant(earlier[-1]) and named_bounties(question):
+        return True
+    if not re.search(r"那|换成|换作|换为|呢|也是|改成",question):
+        return False
+    if not re.search(r"机密商店|机密店|轮选|机变", "".join(earlier[-2:])):
+        return False
+    if not re.search(r"几局|几件|出现|展示|几次|多少局|多少格|重复|实见|去重",earlier[-1]):
+        return False
+    return bool(any(name in question for name in _rules()["shop_slots"])
+                and not re.search(r"效果|价格|怎么用|给谁|售价|伤害|合成",question))
+
+
+def payout_note(results):
+    """Read actual zero-bonus receipts separately from the base wallet."""
+    for name, data in reversed(results):
+        if name != NAME or not data.get("settlements"):
+            continue
+        rows = {v["round_no"]:v for v in data["timeline"]}
+        lines = []
+        for payment in data["settlements"]:
+            if payment["payee"] not in ("队友","未击倒"):
+                continue
+            row = rows.get(payment["credit"])
+            if row is not None:
+                lines.append(f"第{row['round_no']}轮本人悬赏为零，仍到账基础{row['base']}块。")
+        if lines:
+            return "\n最近这组结算只用于对应条件。" + "".join(lines)
+    return ""
+
+
+def tier_review(results, conclusion):
+    """A count of printed variants is not the number seen in the sample."""
+    if not isinstance(conclusion,str):
+        return ""
+    for name, data in results:
+        if name != NAME:
+            continue
+        for ev in data.get("events", ()):
+            if screens := ev.get("screens"):
+                top = max(x["times"] for x in screens)
+                total = sum(x["times"] for x in screens)
+                split = re.search(rf"(?<!\d){top}局[^。；\n]{{0,34}}?(?:其余|另外|剩下)(\d+)局", conclusion)
+                missing = {k:v["screens_missing"] for k,v in ev["tiers"].items() if v.get("screens_missing")}
+                if missing and re.search(r"漏看了|不可能|每屏都有|每局都有|没有出现只|每一屏都是\d+块|共\d+块[＝=]",conclusion):
+                    counts = "、".join(f"{k}块档有{v}屏为零张" for k,v in missing.items())
+                    return f"请核对零张档位。六格指6个选项，不是6块钱。第{ev['round_no']}轮样本中{counts}。"
+                if split and int(split[1]) != total - top:
+                    return f"核对样本总数。共{total}局，最多的一种组合出现{top}局，其余合计{total-top}局。"
+            for coin, info in ev.get("tiers", {}).items():
+                count = info["card_types"]
+                seen = info["observed_types"]
+                if count == seen:
+                    continue
+                price = rf"(?<!\d){coin}(?:块|元|资金)档?"
+                observed = r"(?:实见|实录|见过|见到|出现过)"
+                if re.search(rf"(?:{price}{observed}|{observed}{price})(?:有|共)?{count}种",conclusion):
+                    return (f"核对结论的统计口径。第{ev['round_no']}轮{coin}块档卡面共{count}种，"
+                            f"样本中只见到{seen}种。逐档检查，范围要与正文和表格一致。")
+    return ""
+
+
+def equipment_evidence(question, store=None):
+    """Describe the denominator, not a prediction for the next draft."""
+    text = _key(question)
+    info = _rules()
+    facts = {}
+    for who, item in info["timed"].items():
+        if (who in text or item["name"] in text) and "装备" in _BANDS.get(item["name"], ""):
+            facts[who] = dict(**item, gain=_BANDS[item["name"]])
+    if not re.search("机密商店|机密店|列装|整备|领装|出装|白拿|装备|轮选|机变", text):
+        return facts
+    shops = info["families"]["11"]["shop"]
+    items = {}
+    for tier, names in info["shop"].items():
+        for item in names:
+            if _key(item) in text:
+                items[item] = dict(阶=tier, 实见局数=info["shop_screens"][item], 展示件数=info["shop_slots"][item])
+    if items and hasattr(store, "search"):
+        for name, item in list(items.items())[:8]:
+            for row in store.search(name, limit=4):
+                if row.get("kind") == "equipment" and row.get("subject") == name:
+                    item["同名装备资料"] = row["text"][:420]
+                    break
+    if items or re.search("机密|11轮|十一轮|列装|整备|出装备|白拿", text):
+        facts["第11轮机变实见"] = dict(
+            总局数=info["sample_size"], 机密商店局数=shops, 每屏格数=6, 商店展示总格数=sum(info["shop_slots"].values()),
+            各阶出现局数=info["shop_tier_screens"], 各阶展示件数=info["shop_tier_slots"],
+            另有列装选项局数=info["team_gear_screens"], 各阶实见名称=info["shop"], 所问物品=items,
+            范围="六格轮选，每人免费选剩余中的一件。展示不代表拿到，无法推断玩家领取率或服务器权重。",
+            领取条件="客户端定义免费装备轮选，未写本数限制。社区引擎按轮到本人、选项未被拿走且仍有库存校验，"
+                   "不查本人调度中心等级。可按此口径回答，无官服逐本实测；15局记录本身不能证明门槛。")
+    return deepcopy(facts)
+
+
 def relevant(question):
     """Offer the ledger on economics questions even if the first path is reference only."""
-    return bool(re.search(r"机变|悬赏|赏金|奖励怪|奖励敌人|机密商店|得闲饮茶|基础收入|轮选|列装|何时到账|每轮发", question)
+    return bool(draft_sample_hint(question) or re.search(r"机变|悬赏|赏金|奖励怪|奖励敌人|机密商店|机密店|样本.{0,8}出现|卡面.{0,10}击倒|得闲饮茶|全力熔铸|领装|基础收入|轮选|列装|何时到账|每轮发", question)
                 or (re.search(r"轮|回合|开局|休整期|联防|隐藏|隐秘核心", question)
-                    and re.search(r"奖励|补给|装备|资金|收入|经济|领钱|给钱|掉钱|几块|块钱|发钱|余钱|结算|到账|白拿|白给", question)))
+                    and re.search(r"奖励|补给|六选|六格|队友收|自己收|装备|资金|收入|经济|领钱|给钱|掉钱|几块|块钱|发钱|余钱|结算|到账|白拿|白给", question)))

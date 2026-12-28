@@ -28,17 +28,48 @@ class Hunt(TestCase):
         table, = build_components(NAME, v)
         self.assertIn("刷5次付5块", str(table))
         self.assertIn("自然排", str(table))
+        self.assertIn("可锁时62.29%，不能锁时38.59%", str(table))
         k = hypothetical()
         k["steps"][1]["reserve"] = 0
         later = hunt(**k)
         self.assertAlmostEqual(later["probability"], 1-.85**7)
         self.assertAlmostEqual(later["without_freeze"]["probability"], 1-.85**4)
 
+    def test_both_locking_variants_remain_named(self):
+        from stronghold.round_context import anchors, lock_note
+        args = hypothetical()
+        first = "第6轮手上6块，手刷一块，每排一成出货，买到率多少？"
+        ctx = anchors("还可以刷几次？", [first])
+        self.assertNotIn("有手刷限制线索",ctx)
+        rows = [(NAME,hunt(**args)),(NAME,hunt(**args,allow_freeze=False))]
+        text = lock_note(ctx,rows)
+        self.assertIn("可锁店买到率62.29%",text)
+        self.assertIn("本轮手刷5次",text)
+        self.assertIn("禁止锁店才是38.59%",text)
+        self.assertFalse(lock_note(anchors("禁止锁店。",[first]),rows))
+
+    def test_hypothesis_with_placeholder_operator_gives_repair_hint(self):
+        for bad in (dict(operator="目标"), dict(routes=[["目标"]]),dict(offers=[])):
+            with self.assertRaisesRegex(ValueError,"保留row_chance和buy_price"):
+                hunt(**hypothetical(),**bad)
+
+    def test_no_assumed_tier_for_fixed_chance(self):
+        v = hunt(**hypothetical(level=4))
+        self.assertNotIn("4本", str(build_components(NAME,v)))
+
     def test_keep_frozen_until_third_round(self):
         v = hunt(round_no=8, deadline=10, budget=3, buy_price=4, row_chance=.2, caps=[1,0,0],
                  steps=[dict(round_no=9, income=2), dict(round_no=10, income=4)])
         self.assertAlmostEqual(v["probability"], 1-.8**3)
         self.assertAlmostEqual(v["without_freeze"]["probability"], .2)
+        from stronghold.round_context import wallet_note, wallet_conflict
+        note = wallet_note([(NAME,v)])
+        self.assertIn("第9轮开店时只有2块",note)
+        self.assertIn("第10轮才买",note)
+        self.assertIn("第8轮锁店，第9轮锁店，第10轮买",note)
+        self.assertTrue(wallet_conflict([(NAME,v)], "第9轮拿两块后正好4块，可以买。"))
+        self.assertFalse(wallet_conflict([(NAME,v)], "第9轮只有2块不够买，第10轮可以买。"))
+        self.assertIn("锁到第10轮买",str(build_components(NAME,v)))
         self.assertEqual([s["action"] for s in v["miss_route"][0]["actions"][0]["on_last_hit"]],
                          ["锁店", "锁店", "买"])
 
@@ -51,6 +82,9 @@ class Hunt(TestCase):
         self.assertAlmostEqual(odds["手刷"], float(1-Fraction(1252,1288)**8*Fraction(1700,1736)**15))
         self.assertAlmostEqual(odds["升本"], float(1-Fraction(1700,1736)**25))
         self.assertNotIn("过轮", odds)
+        shown = str(build_components(NAME, v))
+        self.assertIn("先手刷41.79%", shown)
+        self.assertIn("先升本40.78%", shown)
         m = v["miss_route"][0]["actions"][0]
         self.assertEqual(m["on_last_hit"][0]["after"], 4)
         self.assertEqual(m["on_last_hit"][0]["closing"], 1)

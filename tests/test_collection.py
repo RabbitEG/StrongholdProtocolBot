@@ -144,3 +144,88 @@ class WorkflowTest(IsolatedAsyncioTestCase):
         self.assertIn("free_target",result["output"])
         self.assertIn("verified",result["output"])
         self.assertEqual(len(provider.requests),2)
+
+
+class ShopStartingPointTest(IsolatedAsyncioTestCase):
+    async def test_estimate_after_actual_shop_tool_ends_the_turn(self):
+        from stronghold.answer_receipt import capture_answer_receipt
+        from stronghold.report_layout import capture_report
+        from stronghold.round_hunt import NAME as hunt
+
+        question = "MATK，第9轮五本有3块，眼前有蓝毒，下轮给6块。到第10轮买齐蓝毒、角峰，先买还是先过？"
+        args = dict(round_no=9, deadline=10, budget=3, level=5, ban_code="MATK",
+                    routes=[["蓝毒", "角峰"]], offers=["蓝毒"], steps=[dict(round_no=10, income=6)],
+                    caps=[0, 1], on_gain=False)
+        conclusion = "按下轮到账六块、没有额外支出估算，可以先买蓝毒。"
+        for status in ("partial", "answered", None):
+            with self.subTest(status=status):
+                report = dict(title="买齐条件", conclusion=conclusion, blocks=[])
+                if status:
+                    report["completion"] = status
+                provider = TracingProvider([
+                    ModelTurn("", [ToolCall(hunt, json.dumps(args), "shop")], []),
+                    ModelTurn(json.dumps(report, ensure_ascii=False), [], []),
+                ])
+                bot = Assistant(provider, KnowledgeStore(), require_numeric_workflow=True,
+                                allow_python=True, public_search=False)
+                with capture_answer_receipt() as receipt, capture_report(True) as visible:
+                    reply = await bot.answer(question, "test", "local")
+                self.assertEqual(len(provider.requests), 2)
+                tool_reply = next(row for row in provider.requests[1]["history"] if row.get("call_id") == "shop")
+                self.assertIn("probability", tool_reply["output"])
+                self.assertEqual(visible.conclusion, conclusion)
+                self.assertIn(conclusion, reply)
+                self.assertIsNone(receipt.failure)
+                self.assertNotIn("partial_answer", {row["stage"] for row in receipt.trace})
+
+    async def prepared(self, question):
+        # Observe the public request before any model response or transport.
+        class Prepared(BaseException):
+            pass
+
+        class Capture(TracingProvider):
+            async def request(self, instructions, history, tools, **kwargs):
+                self.requests.append((instructions, [t["name"] for t in tools]))
+                raise Prepared
+
+        provider = Capture([])
+        bot = Assistant(provider, KnowledgeStore(), require_numeric_workflow=True,
+                        allow_python=True, public_search=False)
+        with self.assertRaises(Prepared):
+            await bot.answer(question, "test", "local")
+        (instructions, names), = provider.requests
+        self.assertEqual(len(names), len(set(names)))
+        return instructions, names
+
+    async def test_in_progress_does_not_force_an_opening_simulation(self):
+        for q in ("第7轮五本手里6块，下轮给5块。这排有铃兰，到第8轮买齐铃兰和华法琳，先锁还是先刷？",
+                  "第七轮五本，手里6块，满池，怎么能尽快买齐铃兰和华法琳？",
+                  "我现在六本，这排有妮芙，GCSF。到第12轮能凑齐妮芙和魔王吗？"):
+            prompt, names = await self.prepared(q)
+            self.assertIn("plan_round_hunt", names)
+            self.assertNotIn(NAME, names)
+            self.assertIn("按玩家当前商店", prompt)
+            self.assertNotIn("从开局尽早拿齐干员", prompt)
+
+    async def test_opening_only_or_both_starts(self):
+        for q in ("从开局到第10轮怎么凑齐铃兰和华法琳？每轮升本和过渡战力怎么分？",
+                  "从第1轮手里4块开始，怎么逐轮升本，尽快买齐铃兰和华法琳？"):
+            prompt, names = await self.prepared(q)
+            self.assertIn(NAME, names)
+            self.assertIn("从开局尽早拿齐干员", prompt)
+            self.assertNotIn("首选一次 plan_round_hunt", prompt)
+            self.assertNotIn("分开回答两种起点", prompt)
+        prompt, names = await self.prepared(
+            "从开局逐轮怎么运营尽快买齐铃兰和华法琳？也算一下现在第7轮五本手里6块，下轮给5块，眼前有铃兰，先锁还是先刷？")
+        self.assertIn("分开回答两种起点", prompt)
+        self.assertIn(NAME, names)
+        self.assertIn("plan_round_hunt", names)
+
+    def test_switching_to_the_opening_drops_the_old_wallet(self):
+        from stronghold import round_context
+        prior = "第7轮五本手里6块，下轮给5块。这排有铃兰，怎么买齐两人？"
+        for q, expected in (("改成从开局逐轮算。", (False, True)),
+                            ("不要从开局算，禁锁如何？", (True, False)),
+                            ("要是手里只有3块呢？", (True, False))):
+            context = round_context.anchors(q, [prior])
+            self.assertEqual(round_context.shop_starts(q, prior + q, context), expected)

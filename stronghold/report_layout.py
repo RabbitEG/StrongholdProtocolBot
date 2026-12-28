@@ -78,6 +78,13 @@ def _visible_components(report: Report) -> dict[str, dict]:
                 _primary_tree(report) is not None or any(visible.get(key, {}).get("plan_group") for key in chosen))
         if supplemental:
             visible[pool_key] = dict(prior, appendix=True)
+    change = visible.get("finish-change",{})
+    if change.get("goal_change") or change.get("summarizes_prior"):
+        # The comparison already gives both chances and opening actions.
+        # Leave the old ledger available for explicit selection.
+        for key, component in visible.items():
+            if component.get("prior_goal"):
+                visible[key] = dict(component, selection_required=True)
     return visible
 
 
@@ -101,6 +108,8 @@ def record_components(name: str, result: dict, *, extra_trial=False) -> None:
             component_id = component["id"]
             if name.startswith("plan_") or name in {"run_round_progress", "run_coop_assault"}:
                 component = dict(component, plan_group=components[0]["id"])
+                if result.get("_prior_goal"):
+                    component["prior_goal"] = True
             previous = report.components.get(component_id)
             # Keep the requested calculation under the short ID. Every
             # supplemental table can still be selected for comparison.
@@ -121,6 +130,32 @@ def record_components(name: str, result: dict, *, extra_trial=False) -> None:
             report.components[component_id] = component
     except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
         _LOG.info("Could not compose report component from %s (%s)", name, type(exc).__name__)
+
+
+def record_finish_change(change):
+    """Remove a stale comparison if a later trial makes the baseline ambiguous."""
+    report = _ACTIVE_REPORT.get()
+    if report is None:
+        return
+    key = "finish-change"
+    if not change:
+        report.components.pop(key, None)
+        return
+    if change.get("income_options"):
+        report.components[key] = dict(id=key, kind="table", title=f"第{change['round_no']}轮另给的钱算不算基础收入 · 买齐率",
+                                      headers=change["headers"],rows=change["rows"],note=change["note"])
+        return
+    if change.get("income_split"):
+        report.components[key] = dict(id=key, kind="table", title="另给的钱有两种算法",
+                                      headers=["理解",f"第{change['round_no']}轮到账","买齐率","变化"],
+                                      rows=change["rows"], summarizes_prior=True, note=change["note"])
+        return
+    rate = "成功率" if change.get("goal_change") else "买齐率"
+    title = change["delta"] if change["delta"] == rate+"不变" else rate + "变化 · " + change["delta"]
+    report.components[key] = dict(id=key, kind="table", title=title,
+                                  headers=["条件", "改动项", "最优首步", rate], rows=change["rows"],
+                                  goal_change=bool(change.get("goal_change")), summarizes_prior=bool(change.get("note")),
+                                  note=change.get("note","")+"两次都按各自最优走法算。先用未舍入值相减，再把差值保留到小数点后两位。")
 
 
 def record_working(components, *, packets=False):
@@ -272,11 +307,19 @@ def _chart_components(charts: Sequence[Chart]) -> dict[str, dict]:
     return components
 
 
-def layout_instructions(charts: Sequence[Chart]) -> str:
+def layout_instructions(charts: Sequence[Chart], *, dossier=False) -> str:
     report = _ACTIVE_REPORT.get()
     if report is None:
         return ""
     catalog = {**_visible_components(report), **_chart_components(charts)}
+    if dossier and not catalog:
+        return (
+            '\n本篇干员查询最终答复使用紧凑 JSON：{"title":"所问项目",'
+            '"conditions":[],"conclusion":"直接回答问题","blocks":[]}。'
+            "只列必要信息，卡片自动排版，勿再复述卡片。消歧时只用 conclusion 请玩家选人。"
+            '问具体数据时，conditions 可放共用练度，blocks 可用 {"note":"必要的核对过程"}。'
+            "局外面板不扩展到天赋或场内推算，缺少依据的推论不要写。"
+        )
     choices = {key: value["title"] for key, value in catalog.items()}
     policy = ""
     if any(c["kind"] == "decision_tree" for c in catalog.values()):
@@ -287,6 +330,7 @@ def layout_instructions(charts: Sequence[Chart]) -> str:
         '"conclusion":"直接回答问题，给出核心结果",'
         '"blocks":[{"id":"已有组件标识","note":"可选解释"},{"note":"其余必要解释"}]}。'
         "完整的装备排名会自动附表。只解释影响选择的条件，勿在 note 逐行抄写已有名次和伤害。"
+        "问等待分布时选对应图或表。恰好第几刷看 pmf，多少刷内看 cdf。没有图时在 blocks 选需要展示的分布表。"
         "结论之后优先选直接回答所问指标的图、对照或短表，条件和指标对不上就只写解释。"
         "辅助验算不必放进正文，尤其不要用整场累计曲线解释某一跳的增量。多组固定靶时间线中，请用组件标识选出正文需要的图。"
         "限伤先给临界两侧实际扣血和哪一段消失，追平先给两条曲线的交点区间，技能轴先给起止时刻和重叠时间，"
@@ -307,7 +351,7 @@ def layout_instructions(charts: Sequence[Chart]) -> str:
 
 
 def parse_report_fields(text: str) -> dict:
-    """Allow one stray closing delimiter at a parser-reported boundary, never modify prose."""
+    """Recover specific delimiter errors at parser boundaries without editing prose."""
     raw = text.strip()
     if len(raw) > 20_000:
         return {}
@@ -317,10 +361,27 @@ def parse_report_fields(text: str) -> dict:
         try:
             data = json.loads(raw)
         except json.JSONDecodeError as exc:
-            if (not raw.startswith("{") or exc.msg != "Expecting ',' delimiter"
-                    or raw[exc.pos:exc.pos + 1] not in ("}", "]")):
+            if not raw.startswith("{"):
                 return {}
-            data = json.loads(raw[:exc.pos] + raw[exc.pos + 1:])
+            found = raw[exc.pos:exc.pos + 1]
+            if exc.msg == "Expecting ',' delimiter" and found in ("}", "]"):
+                data = json.loads(raw[:exc.pos] + raw[exc.pos + 1:])
+            elif found == "[" and exc.msg.startswith("Expecting property name"):
+                # A second unkeyed list immediately following top-level conditions.
+                left = raw[:exc.pos].rstrip()
+                if not left.endswith(","):
+                    return {}
+                left = left[:-1].rstrip()
+                prefix = json.loads(left + "}")
+                extra, end = json.JSONDecoder().raw_decode(raw, exc.pos)
+                if (not prefix or next(reversed(prefix)) != "conditions"
+                        or not isinstance(prefix["conditions"], list) or not isinstance(extra, list)
+                        or not all(isinstance(x, str) for x in prefix["conditions"] + extra)):
+                    return {}
+                more = "," if extra and prefix["conditions"] else ""
+                data = json.loads(left[:-1] + more + raw[exc.pos+1:end] + raw[end:])
+            else:
+                return {}
         return data if isinstance(data, dict) else {}
     except (ValueError, RecursionError):
         return {}
@@ -428,6 +489,8 @@ def accept_report_answer(text: str, charts: Sequence[Chart], *, partial=False) -
 
 
 def _component_order(component_id: str, component: dict) -> tuple[int, int, int]:
+    if component_id == "finish-change":
+        return 0, 0, 0
     if layer := _LAYER_ID.fullmatch(component_id):
         return 1, int(layer[2]), int(layer[1] == "chart")
     if "swallow" in component_id:
@@ -488,7 +551,9 @@ def compose_report(report: Report, question: str, answer: str, charts: Sequence[
             if section["id"] not in chosen:
                 section["appendix"] = True
     for key in chosen:
-        if key in catalog and catalog[key].get("trial_id") == key:
+        # A selected distribution can be the only evidence when the author
+        # requested a table without a plot. Keep unselected trials in details.
+        if key in catalog and (catalog[key].get("trial_id") == key or catalog[key].get("wait_distribution")):
             catalog[key] = dict(catalog[key], appendix=False)
     appendix = {key: component for key, component in catalog.items()
                 if (component.get("appendix") or component["kind"] in _CITATION_KINDS)
@@ -606,7 +671,8 @@ def text_report(report: Report | None, answer: str, *, details=False) -> str:
                        or (component_id == "working-lookup_ban_pool" and component.get("appendix"))
                        or (component.get("trial_id") == component_id and component_id not in selected)
                        or ((component_id.startswith("shop-wait-") or component_id == "measured-shop-window")
-                           and component.get("appendix")))
+                           and component.get("appendix")
+                           and not (component.get("wait_distribution") and component_id in selected)))
         if ((detail_only and not details) or (component.get("selection_required") and component_id not in selected)):
             continue
         if component["kind"] == "metrics":

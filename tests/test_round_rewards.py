@@ -80,6 +80,94 @@ class Ledger(TestCase):
         self.assertIn("购买", eleventh["tactics_seen"]["整备"])
         self.assertEqual(len(eleventh["tactics_seen"]), 11)
 
+    def test_selection_samples_and_ownership_are_in_scope(self):
+        from stronghold.round_rewards import reward_guide
+        self.assertIn("details=true",reward_guide("第九轮六格的面额怎么分？"))
+        self.assertIn("caps=0",reward_guide("第3轮自己收和队友收，禁止手刷时买到几成？"))
+        self.assertFalse(reward_guide("六选二选什么装备"))
+        claims = [pick(9,"泥岩","自己")]
+        self.assertEqual([v["id"] for v in build_components(NAME,lookup(bounties=claims))],
+                         [v["id"] for v in build_components(NAME,lookup(bounties=claims,details=True))])
+
+    def test_distinguish_draft_followups_and_printed_counts(self):
+        from stronghold.round_rewards import draft_followup, tier_review, equipment_evidence
+        previous = ["15局里机密商店盟约之币出现几局？"]
+        self.assertTrue(draft_followup("那驮兽储蓄罐呢？",previous))
+        self.assertFalse(draft_followup("那驮兽储蓄罐的效果呢？",previous))
+        checks = [(NAME,lookup(rounds=[3]))]
+        self.assertIn("17种",tier_review(checks,"实见1块档19种"))
+        self.assertFalse(tier_review(checks,"卡面19种，实见17种。"))
+        class Similar:
+            def search(self, name, limit=4):
+                return [dict(kind="equipment",subject="近似名",text="不相关"),
+                        dict(kind="equipment",subject=name,text="原名")]
+        result = equipment_evidence("机密商店人事部记录有几件",Similar())["第11轮机变实见"]
+        self.assertEqual(result["所问物品"]["人事部记录"]["同名装备资料"],"原名")
+        self.assertIn("汲取者之心",result["各阶实见名称"]["6"])
+
+    def test_bounty_distribution_and_complete_lists(self):
+        from stronghold.round_rewards import draft_followup, tier_review, named_bounties, with_bounty_names
+        subject = "第3轮六选每档悬赏分别是谁？"
+        self.assertTrue(draft_followup("那术师快艇在样本出现过吗？",[subject]))
+        self.assertIn("未实见",named_bounties("术师快艇")[0]["录像"])
+        data = lookup(rounds=[3])
+        totals = [(NAME,data)]
+        self.assertIn("其余合计6",tier_review(totals,"15局里9局都是这种，其余4局不同"))
+        self.assertFalse(tier_review(totals,"15局里9局都是这种，其余6局不同"))
+        out = with_bounty_names(subject,totals*2,{"blocks":[]},"{}")
+        self.assertEqual(len(json.loads(out)["blocks"]),6)
+        for tier in data["events"][0]["tiers"].values():
+            for n in tier["seen"]+tier["additional"]:
+                self.assertIn(n,out)
+        self.assertEqual(with_bounty_names(subject,totals,json.loads(out),out),out)
+        self.assertEqual(with_bounty_names("只列未出现的悬赏",totals,{"blocks":[]},"{}"),"{}")
+
+    def test_zero_tier_and_zero_reward(self):
+        from stronghold.round_rewards import payout_note, tier_review
+        data = lookup(rounds=[3])
+        self.assertEqual(data["events"][0]["tiers"]["3"]["screens_missing"],1)
+        self.assertEqual(data["events"][0]["tiers"]["1"]["per_screen_range"],[2,3])
+        self.assertIn("零张",tier_review([(NAME,data)],"肯定漏看了，每屏都有全部档位。"))
+        p = lookup(bounties=[pick(3,"水遁忍者","自己","未击倒")])
+        self.assertIn("第5轮本人悬赏为零，仍到账基础8块",payout_note([(NAME,p)]))
+
+    def test_draft_hint_is_only_game_evidence(self):
+        from stronghold.round_rewards import draft_hint
+        old = "第3轮六选出现过的怪物都有哪些？"
+        self.assertIn("术师快艇",draft_hint("那术师快艇实见样本中有过吗？",old))
+        self.assertIn("隐形弩手",draft_hint("隐形弩手按卡面两次全杀共多少？",old))
+        self.assertFalse(draft_hint("术师快艇哪里乘坐？",old))
+        self.assertFalse(draft_hint("那术师快艇实见样本中有过吗？","日常出行"))
+        self.assertFalse(draft_hint("今天天气怎么样",old))
+
+    def test_six_slot_evidence_is_not_a_regular_shop(self):
+        from stronghold.round_rewards import draft_sample_hint, draft_review
+        q = "第三轮那几局六格，三块最多几张？"
+        self.assertIn("机变", draft_sample_hint(q))
+        self.assertTrue(relevant(q))
+        self.assertTrue(draft_review(q, [("search_reference", {})], "普通店"))
+        results = [(NAME, lookup(rounds=[3]))]
+        self.assertFalse(draft_review(q, results, "三块档最多两张。"))
+        self.assertTrue(draft_review(q, results, "三块档17? 另有additional"))
+        self.assertIn("两场", draft_review(q, results, "只让其中一场多一只。"))
+        self.assertFalse(draft_review(q, [(NAME, lookup(rounds=[9]))], "仅一场"))
+        for question in ("普通店六格每局能有几张干员", "我六格有5块，刷哪张", "6格样本里干员有几张？"):
+            self.assertFalse(draft_sample_hint(question))
+
+    def test_secret_shop_slots_and_screens(self):
+        from stronghold.round_rewards import equipment_evidence
+        e = equipment_evidence("第11轮的机密商店，人事部记录、人事部文档各见过几局？")["第11轮机变实见"]
+        self.assertEqual((e["总局数"],e["机密商店局数"],e["商店展示总格数"]),(15,4,24))
+        self.assertEqual(e["所问物品"]["人事部记录"],dict(阶="5",实见局数=1,展示件数=1))
+        self.assertEqual(e["所问物品"]["人事部文档"],dict(阶="6",实见局数=2,展示件数=3))
+        self.assertEqual(e["各阶出现局数"],dict(zip("13456",[1,3,3,4,4])))
+        self.assertEqual(e["各阶展示件数"],dict(zip("13456",[2,4,4,7,7])))
+        self.assertEqual(equipment_evidence("第6轮买两个道具"),{})
+        self.assertIn("阶数等于",equipment_evidence("我是奥达，领装备")["奥达"]["gain"])
+        table, = build_components(NAME,lookup(rounds=[11]))
+        self.assertEqual(table["rows"][-1],["6","4","7"])
+        self.assertIn("24格",str(table))
+
     def test_lees_strategy_and_nonuniversal_items(self):
         one = lookup(rounds=[1, 2, 3, 4], deferred=True)
         self.assertEqual([r["base"] for r in one["timeline"]], [0, 0, 15, 7])

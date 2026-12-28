@@ -14,7 +14,8 @@ from .equipment_rules import (BASE_PARTNERS, _COVENANT_PARTNERS, _EQUIPMENT_PROP
 from .round15_bosses import _BOSSES, _HIT_DAMAGE_CAP
 from .static_loadouts import describe as describe_loadout
 from .loadout_evidence import _ranks
-from .packet_evidence import PacketGrid, compares_limits, stated_limit
+from .packet_evidence import (PacketGrid, compares_limits, repeats_fixed_limit, repeats_limit_pair,
+                              replay_question, stated_limit)
 from .skill_modifiers import repeated_hits, repeated_hit_issue
 
 
@@ -70,6 +71,19 @@ def metric(question, *, actor=False):
     if _PANEL.search(text) and not re.search(r"伤害|能打|输出|攻速|攻击速度|技能次数|概率|倍率是多少|叠满要", text):
         return "panel"
     return None
+
+
+def repeat_packet(question, previous):
+    """Only the immediately preceding fixed hit can supply an omitted setup."""
+    if not previous or not (repeats_limit_pair(question, previous[-1]) or repeats_fixed_limit(question)):
+        return False
+    prior = previous[-1]
+    if re.search(r"旧表|上份|上次|报告|关没关", prior):
+        return False
+    if re.search(r"规则|机制|怎么判|如何判", prior) and not re.search(r"\d+层|实伤|实扣|扣血", prior):
+        return False
+    return (explicit_packet(prior) == "hit" or
+            metric(prior) == "hit" and bool(re.search(r"每段|单段|一段|扣血|实伤|\d+层", prior)))
 
 
 def skill_excerpt(skill):
@@ -672,6 +686,9 @@ class ComparisonScope:
 
     @classmethod
     def requested(cls, question, names, skills, *, metric="hit", previous=()):
+        if metric == "hit" and repeat_packet(question, previous):
+            question = replay_question(question, previous[-1])
+            previous = previous[:-1]
         # An ally providing a buff is not necessarily a second attacker.
         # Accept a parallel list of named subjects, not every actor in the text.
         actors = set()
@@ -729,6 +746,15 @@ class ComparisonScope:
                           for name, slots in self.required.items() for n in slots or (None,)}
             if not self.grids:
                 self.grids[""] = self.grid
+
+    def objective(self, metric):
+        text = OBJECTIVES[metric]
+        if metric == "hit" and self.grid.layers:
+            text = (f"计算题中的指定档位，传 points={list(self.grid.layers)}，"
+                    "按题设填入随层数变化的参数，逐段给出判定伤害和实际扣血。")
+        if self.grid.limits:
+            text += " 保持目标、面板、倍率和层数一致，分别传 hit_limit=false 和 true，逐项核对两次结果。"
+        return text
 
     def observe(self, name, result, metric, cases):
         if self.tiers and name == NAME and not result.get("error"):

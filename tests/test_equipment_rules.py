@@ -29,6 +29,104 @@ class EquipmentRulesTest(unittest.TestCase):
         self.assertEqual(mixed["item_effects"][1]["verified_terms"]["attack_percent_add"], 35)
         self.assertEqual(evaluate_equipment(wearer="大丑", equipped=result["equipped"][1:])["conversion"]["granted_covenants"], [])
 
+    def test_slot_preview_never_equips_an_overflow(self):
+        targets = ["谢拉格", "莱塔尼亚", "奥术", "维多利亚"]
+        args = dict(wearer="大丑", elite=False, transfer_covenants=targets)
+        result = evaluate_equipment(check_slots=True, **args)
+        preview = result["slot_check"]
+        self.assertEqual((result["slot_capacity"], preview["needed"], preview["short_by"]), (4, 5, 1))
+        self.assertFalse(preview["fits"])
+        self.assertEqual([g["partner_for"] for g in preview["items"]], [None, *targets])
+        for field in ("equipped", "slots_used", "conversion", "item_effects"):
+            self.assertNotIn(field, result)
+        with self.assertRaisesRegex(ValueError, "最多"):
+            evaluate_equipment(**args)
+
+    def test_slot_preview_respects_existing_pieces_and_partner_grades(self):
+        args = dict(wearer="“暴躁铁皮”", check_slots=True, elite=False,
+                    equipped=[item("蛋"), item("战栗维式重锤", "进阶"), item("可靠怀表")],
+                    transfer_covenants=["维多利亚", "奥术", "奥术"])
+        result = evaluate_equipment(**args)
+        preview = result["slot_check"]
+        self.assertTrue(preview["fits"])
+        self.assertEqual((preview["needed"], preview["spare_slots"]), (4, 0))
+        self.assertEqual(result["item_effects"][1]["verified_terms"]["attack_percent_add"], 35)
+        self.assertEqual([g["name"] for g in preview["items"]], ["变形同构体", "战栗维式重锤", "可靠怀表", "奥术法阵"])
+        self.assertEqual(evaluate_equipment(**dict(args, wearer="锏"))["slot_check"]["short_by"], 2)
+
+    def test_slot_preview_refuses_invalid_loadouts_and_inventory_transitions(self):
+        for changes in (dict(equipped=[item("不存在的装备")]), dict(check_slots="no"),
+                        dict(equipped=[item("变形同构体", "进阶")]), dict(equipped=[item("盟约之币")]),
+                        dict(equipped=[item("奥术法阵")]*2), dict(equipped=[item("蛋")]*2),
+                        dict(acquired=[item("维式重锤")]), dict(shadow_equipped=[item("炎国短刀")])):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                evaluate_equipment(**dict({"check_slots":True, "transfer_covenants":["炎","奥术"]}, **changes))
+
+    def test_slot_report_separates_planned_and_actual_equipment(self):
+        from stronghold.report_components import build_components
+        args = dict(wearer="暴躁铁皮", check_slots=True, transfer_covenants=["奥术","维多利亚","炎","精准"])
+        def table(elite):
+            result = evaluate_equipment(**args, elite=elite)
+            return build_components("evaluate_equipment", result)[0]
+        a, b = table(False), table(True)
+        self.assertNotEqual(a["id"], b["id"])
+        self.assertIn("缺 1 格", a["title"])
+        self.assertIn("剩 1 格", b["title"])
+        self.assertNotIn("15%", str(a))
+        self.assertIn("攻击力 +15%", str(b["rows"]))
+        self.assertNotIn("40%", str(b))
+        self.assertFalse(build_components("evaluate_equipment", evaluate_equipment()))
+
+    def test_transfer_slot_request_tracks_the_same_wearer(self):
+        import json
+        from stronghold import equipment_fit as fit
+        from stronghold.operator_aliases import OperatorAliases
+        from stronghold.store import KnowledgeStore
+        store = KnowledgeStore()
+        aliases = OperatorAliases(store.operator_names(), terms=store.game_term_names(),
+                                  strategy_titles=store.strategy_titles())
+        question = "暴躁铁皮同时转谢、莱、奥、维，普通档装备格够吗？"
+        after = "升到精锐还剩几格？只看基础维式重锤自己的加攻。"
+        first = fit.read(question, (), aliases)
+        second = fit.read(after, (question,), aliases)
+        self.assertEqual(first["wearer"], "“暴躁铁皮”")
+        self.assertFalse(first["elite"])
+        self.assertEqual(second, dict(first, elite=True))
+        self.assertEqual(first["transfer_covenants"], ["谢拉格", "莱塔尼亚", "奥术", "维多利亚"])
+        self.assertEqual(json.loads(fit.bind("{}", second)), second)
+        initial = evaluate_equipment(**first)
+        results = [("evaluate_equipment", initial)]
+        self.assertFalse(fit.inspect(first, results))
+        self.assertTrue(fit.inspect(second, results))
+        self.assertFalse(fit.inspect(second, results + [("evaluate_equipment", evaluate_equipment(**second))]))
+        for change in (dict(elite=False), dict(transfer_covenants=["炎"]), dict(wearer="锏")):
+            self.assertEqual(json.loads(fit.bind(json.dumps(change), second)), change)
+        for text in ("换成锏，精锐够几格？","升精锐后打领袖的伤害是多少？","另问，精锐还能带几件？",
+                     "转谢还是转维，精锐各剩几格？","换进阶战栗维式重锤，普通档够几格？"):
+            self.assertFalse(fit.read(text, (question,), aliases), text)
+        for text in ("暴躁铁皮策略转谢维，普通档几格？","锏和大丑转谢维，普通档几格？",
+                     "大丑转谢维，普通档和精锐各剩几格？","大丑转维奥莱谢和未知，普通档够几格？"):
+            self.assertFalse(fit.read(text, (), aliases), text)
+
+    def test_slot_preview_needs_a_persistent_possible_set(self):
+        for pieces in ([item("终极维式重锤","进阶")], [item("不退者之盾"), item("不退者力场")]):
+            with self.assertRaises(ValueError):
+                evaluate_equipment(check_slots=True, equipped=pieces)
+
+    def test_basic_transfer_autofill_declines_ambiguous_inventory(self):
+        from stronghold import equipment_fit as fit
+        from stronghold.operator_aliases import OperatorAliases
+        from stronghold.store import KnowledgeStore
+        store = KnowledgeStore()
+        aliases = OperatorAliases(store.operator_names(), terms=store.game_term_names(),
+                                  strategy_titles=store.strategy_titles())
+        for text in ("另带一个怀表", "已经穿了个怀表", "带两个变形同构体", "两件球", "不带变形同构体",
+                     "只穿维式重锤", "穿金锤", "额外加一件", "带着一件装备", "拿掉奥术法阵"):
+            self.assertFalse(fit.read("普通档大丑转维奥，格子够吗？" + text, (), aliases), text)
+        first = "锏转奥术和谢拉格，格子够吗？"
+        self.assertEqual(fit.read(first, (), aliases)["transfer_covenants"], ["奥术", "谢拉格"])
+        self.assertFalse(fit.read("升成精锐还剩几格？", (first,"现在是另一个局面。"), aliases))
+
     def test_only_the_partner_can_upgrade_when_converting(self):
         for name in ("变形同构体", "蛋", "转职器"):
             with self.assertRaisesRegex(ValueError, "只有基础件"):

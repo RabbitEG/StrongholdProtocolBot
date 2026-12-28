@@ -9,7 +9,7 @@ import sqlite3
 
 from .operator_aliases import ALIASES, normalize
 from .operator_data import read_form
-from .operator_profile import ProfileError, profile_at
+from .operator_profile import ProfileError, STAT_NAMES, profile_at
 from .reinforcements import reinforcement_profile
 
 # Never add these spellings to the combat simulation or the regular shop.
@@ -46,7 +46,13 @@ class Catalog:
         # This query runs only on the first lookup of a new database generation.
         for item in db.execute(
                 "SELECT f.*,json_extract(g.profile,'$.appellation') AS en,"
-                "json_extract(g.profile,'$.rarity') AS rarity,json_array_length(g.profile,'$.skills') AS slots "
+                "json_extract(g.profile,'$.rarity') AS rarity,json_array_length(g.profile,'$.skills') AS slots,"
+                "json_array_length(g.profile,'$.phases')-1 AS elite_cap,"
+                "json_extract(g.profile,'$.phases[' || (json_array_length(g.profile,'$.phases')-1) || '].maxLevel') "
+                "AS level_cap,"
+                "json_extract(g.profile,'$.phases[' || (json_array_length(g.profile,'$.phases')-1) || "
+                "'].attributesKeyFrames[1].data.atk') AS max_atk,"
+                "json_extract(g.profile,'$.favorKeyFrames[1].data.atk') AS full_atk "
                 "FROM forms f JOIN game_data g USING(char_id) ORDER BY char_id"):
             row = dict(item)
             name = row["name"]
@@ -59,6 +65,9 @@ class Catalog:
                 self.other[key(spelling)].append(ident)
             if row["kind"] == "mode":
                 self.other[key(f"{name}{row['slots']}技能版")].append(ident)
+        for ident, row in self.rows.items():
+            if len(self.names[key(row["name"])]) > 1:
+                self.other[key(self.short(ident))].append(ident)
         for family, members in self.families.items():
             if len(members) > 1 and family in self.rows:
                 aliases = [i for i in members if i != family and self.rows[i]["kind"] == "normal"]
@@ -71,6 +80,10 @@ class Catalog:
                         self.other[key(alias)].append(ident)
                         self.nicknames[ident].append(alias)
         self.tokens = sorted(self.names.keys() | self.other.keys(), key=len, reverse=True)
+        # Only join exact, playable templates. Many regular pieces use a
+        # different actor's prototype, which is not a valid name match.
+        self.roster_templates = {row["name"].partition("(")[0]: row for row in self.rows.values()
+                                 if row["kind"] == "template" and membership(row)["kind"] == "常驻"}
 
     def matches(self, term, aliases=None):
         if term in self.rows:
@@ -111,6 +124,38 @@ class Catalog:
                 break
         return list(dict.fromkeys(found))[:8]
 
+    def form_index(self, question, previous, aliases):
+        """Expose actual form IDs and caps without treating a substring as a selection."""
+        current = self.hints(question, aliases)
+        if not current:
+            current = self.matches(_SINGLE.sub("", question), aliases)
+        prior = []
+        for old in reversed(previous):
+            prior = self.hints(old, aliases) or self.matches(_SINGLE.sub("", old), aliases)
+            if prior:
+                break
+        found = dict.fromkeys([*current, *prior])
+        if re.search(r"形态|职业|版|异格|分支|转职|常驻", question):
+            for i in tuple(found):
+                for alt in self.families[self.rows[i]["family"]]:
+                    found.setdefault(alt)
+        result = []
+        for i in list(found)[:12]:
+            r = self.rows[i]
+            info = dict(id=i, 名称=self.short(i), 职业=r["profession"], 分支=r["branch"],
+                        来源="题中候选" if i in current else "上文候选" if i in prior else "关联形态",
+                        最高练度=f"精{r['elite_cap']} {r['level_cap']}级", 技能数=r["slots"])
+            if re.search(r"满级|满练|基础攻击|面板攻击|比刚才|比之前", question):
+                info["最高等级基础攻击（未加信赖）"] = r["max_atk"]
+                if r["kind"] != "mode":
+                    info["满信赖攻击加成"] = r["full_atk"]
+            if r["kind"] == "mode":
+                info["临时角色"] = "信赖填 null，不套用普通信赖"
+            if _MODE.search(question) or "形态" in question or "版" in question:
+                info["卫戍身份"] = membership(r)
+            result.append(info)
+        return result
+
     def choose(self, term, aliases=None):
         choices = self.matches(term, aliases)
         if len(choices) == 1:
@@ -118,8 +163,11 @@ class Catalog:
         if not choices and len(key(term)) >= 2:
             choices = [i for n, ids in self.names.items() if key(term) in n for i in ids]
         if choices:
-            return {"clarify": "请确认具体形态或版本。", "candidates": [
-                {"label": self.short(i), "id": i, "branch": self.rows[i]["branch"]} for i in choices[:8]]}
+            return {"clarify": "用题目或追问中的限定选 id。仍有多个可能时，候选信息已经核实，"
+                               "直接列候选请玩家选，不先查某张卡。",
+                    "candidates": [dict(label=self.short(i), id=i, branch=self.rows[i]["branch"],
+                                        profession=self.rows[i]["profession"], skills=self.rows[i]["slots"],
+                                        stars=int(self.rows[i]["rarity"][-1])) for i in choices[:8]]}
         raise ProfileError("未查到这个干员名或简称，请补充国服全名或职业。")
 
 
@@ -177,11 +225,20 @@ def lookup(path: Path, aliases, name, **settings):
         if not form or form["name"] != book.rows[ident]["name"]:
             raise ProfileError("资料更新中，请重试。")
         view = profile_at(form, **settings)
+        phases = form["profile"]["phases"]
+        view["level_caps"] = {f"精{n}": stage["maxLevel"] for n, stage in enumerate(phases)}
+        if form["kind"] != "mode":
+            view["effective_trust_percent"] = min(view["trust"], 100) // 2 * 2
+            view["full_trust_bonus"] = {
+                k: form["profile"]["favorKeyFrames"][-1]["data"][k] for k in view["stats"]["trust"]
+            }
         rev = db.execute("SELECT revision FROM cn_version").fetchone() if db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='cn_version'").fetchone() else None
         view["source"] = "国服资料" + (" " + rev[0][:9] if rev else "")
         row = db.execute("SELECT data FROM attack_ranges WHERE range_id=?", (view["range_id"],)).fetchone()
         view["range"] = [[g["row"], g["col"]] for g in json.loads(row[0])["grids"]] if row else []
+    view["form_label"] = book.short(ident)
+    view["potential_by_rank"] = {str(n): text for n, text in enumerate(view["potential_steps"], 2)}
     view["aliases"] = book.nicknames.get(ident, [])[:6]
     view["variants"] = [book.short(x) for x in book.families[form["family"]] if x != ident]
     view["stronghold"] = membership(form)
@@ -191,9 +248,9 @@ def lookup(path: Path, aliases, name, **settings):
 TOOL_NAME = "lookup_cn_operator"
 _FIELDS = {
     "name": {"type": "string", "description": "尽量保留原称呼。收到多个候选时按玩家限定选对应 id，无法区分时询问。"},
-    "elite": {"type": ["integer", "null"], "description": "精英阶段 0、1、2。"},
-    "level": {"type": ["integer", "null"], "description": "当前阶段内的干员等级。"},
-    "trust": {"type": ["integer", "null"], "description": "信赖百分比整数 0 至 200。"},
+    "elite": {"type": ["integer", "null"], "description": "精英阶段 0、1、2。满练传 null，不猜上限。"},
+    "level": {"type": ["integer", "null"], "description": "当前阶段内的干员等级。满级必须传 null，按形态查上限。"},
+    "trust": {"type": ["integer", "null"], "description": "信赖百分比整数 0 至 200。临时角色和未指定时填 null。"},
     "potential": {"type": ["integer", "null"], "description": "潜能 1 至 6，默认1。"},
     "skill": {"type": ["integer", "null"], "description": "技能序号 1 至 3，null 列所有技能。"},
     "rank": {"type": ["integer", "null"], "description": "技能等级 1 至 7，专一至专三分别为 8、9、10。"},
@@ -210,14 +267,20 @@ TOOL = {
 }
 GUIDE = (
     "\n可以用 lookup_cn_operator 查国服干员资料。泛问一名干员什么情况、想看干员卡或整体介绍，请查完整资料，"
-    "skill 留空、card 传 true。系统将展示所选卡片，回复只需一两句指出定位亮点，避免照抄。"
+    "skill 留空、card 传 true。工具成功返回 card=true 后，系统另附完整卡片；你只写一句定位和追问的要点。"
+    "别声称已经发卡。卡上已有技能数值，不重复写，不引申没有核实的实战结论。"
     "单项查询、比较或推算传 false，分别查每种练度。默认数值与条件以工具为准。明确同一问题的追问只改指定条件。"
+    "同名候选用 id 查，临时角色 trust=null。满级给 level=null；满练时 elite、level、rank 都留空，"
+    "按各自上限核对。玩家要求的练度不存在时，解释原因和可达上限，查原对象可达最高档供参考，严禁自行改成异格。"
+    "卫戍问形态要回答对应的本篇职业、分支，区分初始与精锐。连续比较沿用先前所问项目，包括是否常驻。"
     "资料工具自带国服昵称、异格与模式角色消歧。不得用全文检索相似段落猜人。"
-    "若同名或异格有多个候选且没有充分线索，列候选请玩家选择。已核对的消歧提问用 answered，续算无法替玩家选人。"
+    "若同名或异格有多个候选且没有充分线索，列候选请玩家选择。只列可区分版本的关键信息。"
     "有 correction 时按其中的实战边界解释，区分游戏文案。资料卡自带练度和数据，请将卡片的 conditions 留空，不要重复。"
     "stats.total 是局外面板，未计入天赋、技能或关卡，不叠加显示在括号内的潜能增量。"
-    "模组若标注 scope，专属效果只适用于所示范围。summons 按召唤物分别列出变化，持有上限与同时部署上限分开。"
-    "不要把基础值当卫戍数值，是否常驻和是否能模拟是不同问题。"
+    "stats.trust 已按当前信赖折算，满信赖加成见 full_trust_bonus，信赖加成每2%一档，100%达到上限，100%到200%的面板相同。"
+    "module 为空表示没装，options 列可选模组。模组若标注 scope，专属效果只适用于所示范围。"
+    "summons 按召唤物分别列出变化，持有上限与同时部署上限分开。只回答题目所问，不额外估算进场后数值。"
+    "不要把基础值当卫戍数值，是否常驻和是否能模拟是不同问题。卫戍 tier 用‘阶’。"
 )
 _SCOPE = re.compile(r"资料卡|干员卡|图鉴|干员档案|干员资料|干员介绍|什么情况|啥情况|什么定位|简单介绍|介绍一下|"
                     r"精[012零一二](?!锐)|精英[012零一二]|专[123一二三精]|潜能|[一二三四五六1-6满]潜|信赖|模组|"
@@ -265,9 +328,186 @@ def previous_forms(book, questions, aliases):
     return []
 
 
+def refers_to_actor(text):
+    """A change of ruleset can start a new question about the same operator."""
+    return bool(re.search(r"(?<!其)[他她它]|这位|那位|上个干员|上一位|同一(?:位|个)干员", text)
+                and re.search(r"本篇|本体|普通关卡|常规关卡|形态|资料卡|干员卡|信赖|潜能|模组|精[一二12]", text))
+
+
 def mixed(text):
     return bool(re.search(r"本篇|本体|国服干员|资料卡|干员卡|图鉴|干员资料|信赖|满级基础|"
-                          r"(?:什么情况|啥情况).{0,12}(?:分支|职业|常驻)", text))
+                          r"(?:什么情况|啥情况).{0,12}(?:分支|职业|常驻)|(?:哪|什么|啥|对应|用).{0,4}形态", text))
+
+
+def panel_differences(profiles):
+    """Give the writer signed comparisons of two distinct out-of-battle panels."""
+    builds = {}
+    for r in profiles:
+        if not r.get("stats"):
+            continue
+        m = r.get("module")
+        tag = r.get("form_label", r["name"])
+        label = f"{tag} 精{r['elite']} {r['level']}级 {r['potential']}潜 信赖{r['trust']}%"
+        label += f" {m['code']}模组{m['level']}级" if m else " 无模组"
+        builds[(r["id"], label)] = r["stats"]
+    if len(builds) != 2:
+        return {}
+    (_, a), (_, b) = builds
+    left, right = builds.values()
+    changes = {}
+    for field in ("atk","def","maxHp","magicResistance","cost","blockCnt","attackSpeed","respawnTime"):
+        x, y = left["total"].get(field), right["total"].get(field)
+        if x is None or y is None or x == y:
+            continue
+        changes[STAT_NAMES[field]] = dict(甲=x, 乙=y, 较高="甲" if x>y else "乙", 相差=abs(x-y))
+    if not changes:
+        return {}
+    return dict(甲=a,乙=b,局外面板差异=changes,
+                基础攻击=dict(甲=left["base"]["atk"],乙=right["base"]["atk"],
+                          相差=abs(left["base"]["atk"]-right["base"]["atk"])))
+
+
+def compares_previous(profiles, question, previous):
+    """Two measurements of the new build need not include the old one."""
+    return bool(previous and re.search(r"比(?:刚|上|前|先|改|升|之|原)|刚才|刚刚|原先|上一[轮问]",question)
+                and len({r["id"] for r in profiles if r.get("stats")}) == 1)
+
+
+def panel_note(results, question, previous):
+    """Show the two queried values alongside the writer's conclusion."""
+    if compares_previous([r for name,r in results if name == TOOL_NAME], question, previous):
+        return ""
+    if not re.search(r"差|高|低|比|分别|各自|前后", question):
+        return ""
+    fields = [k for k, term in (("atk", "攻击|面板攻"), ("def", "防御|面板防"),
+                                ("maxHp", "生命|血量"), ("cost", "部署费|费用"))
+              if re.search(term, question)]
+    if not fields:
+        return ""
+    show_pool = any(re.search(r"常驻|卡池|刷到", t) for t in [question, *previous[-1:]])
+    lines = {}
+    panels = {}
+    for name, r in results:
+        if name != TOOL_NAME or not r.get("stats") or r.get("card"):
+            continue
+        m = r.get("module")
+        info = r["form_label"] + f" · 精{r['elite']} {r['level']}级"
+        if r["kind"] != "mode":
+            info += f" · {r['potential']}潜 · 信赖{r['trust']}%"
+        info += f" · {m['code']} {m['level']}级" if m else " · 无模组"
+        if show_pool:
+            info += " · 卫戍" + r["stronghold"]["kind"]
+        values = []
+        for k in fields:
+            stats = r["stats"]
+            bonuses = "".join(f" {stats[part][k]:+g}（{title}）"
+                              for part,title in (("trust","信赖"),("potential","潜能"),("module","模组"))
+                              if stats[part].get(k))
+            values.append(f"{STAT_NAMES[k]}　基础{stats['base'][k]}{bonuses} = {stats['total'][k]}")
+        panels[info] = r["stats"]["total"]
+        lines[info] = info + "\n" + "\n".join(values)
+    if len(lines) != 2 or len(set(s.split("\n",1)[1] for s in lines.values())) < 2:
+        return ""
+    a,b = panels.values()
+    delta = "，".join(f"{STAT_NAMES[k]}相差{abs(a[k]-b[k])}" for k in fields)
+    return "局外面板核对 · " + delta + "\n" + "\n".join(lines.values())
+
+
+def panel_review(results, question, previous, conclusion):
+    """Advise once when two measured values are quoted with a conflicting gap."""
+    if isinstance(conclusion,str) and "\ufffd" in conclusion:
+        return "结论里有缺损字符，请用完整的简体中文重新表述并核对资料。"
+    if not isinstance(conclusion, str):
+        return ""
+    measured = [r for name,r in results if name == TOOL_NAME and r.get("stats")]
+    if len(measured) == 1:
+        r, = measured
+        if (r.get("options") and all((r["elite"],r["level"]) < (m["elite"],m["level"]) for m in r["options"])
+                and re.search(r"^(?:已[经可]?|能|可以|可装|可用|可开)", conclusion.strip())
+                and re.search(r"模|解锁",question)):
+            return "请查首句能否装备。当前精英阶段和等级低于全部可选模组的解锁要求。"
+        if (previous and re.search(r"攻击|面板攻",question) and re.search(r"比|差|改成",question)
+                and re.search(r"升到|降到|(?:攻击|面板)(?:力)?(?:为|是|变成)",conclusion)
+                and str(r["stats"]["total"]["atk"]) not in conclusion):
+            return f"核对首句和正文。本轮查询的局外攻击合计是{r['stats']['total']['atk']}，请区分调整前的数值。"
+    if not re.search(r"攻击|面板攻", question):
+        return ""
+    if not panel_note(results,question,previous):
+        return ""
+    diff = panel_differences([r for name,r in results if name==TOOL_NAME])
+    for row in (diff.get("局外面板差异",{}).get("攻击"),diff.get("基础攻击")):
+        if not row or not all(re.search(rf"(?<![0-9]){row[k]}(?![0-9])",conclusion) for k in ("甲","乙")):
+            continue
+        gaps = re.findall(r"(?:高|低|相差|差距(?:是|为)?)\s*[出了]?\s*(\d+)(?![\d.%％级星秒])",conclusion)
+        if gaps and all(int(n)!=row["相差"] for n in gaps):
+            x,y = sorted((row["甲"],row["乙"]),reverse=True)
+            return f"请复核结论所列两边的攻击差。查表为{x} − {y} = {x-y}，若比较其他指标请写清楚。"
+    return ""
+
+
+def answer_guide(results, question, previous):
+    """Align the final answer with the actual sheet that will be delivered."""
+    profiles = [r for name, r in results if name == TOOL_NAME]
+    if not profiles:
+        return ""
+    cards = {r["id"] for r in profiles if r.get("card")}
+    info = ""
+    if len(cards) > 1:
+        info = ("检索到了多个版本，没有单独附卡。若玩家未指定某个版本，直接列候选和区别，请他选择。"
+                "若玩家明确要求多位，则并列回答所问各人的资料，不要让他选。")
+    elif profiles[-1].get("candidates"):
+        info = ("身份检索已完成。先看玩家有没有指定版本或技能数。有就用该 id 继续查。"
+                "无法唯一确定时直接结束本轮，conclusion 只列关键区别并问选谁，"
+                "conditions、blocks 均为空数组。等玩家选择，勿再检索、发卡或让玩家续算。"
+                "只列返回的候选，不要补充相似名称、其他版本或资料网站上的信息。")
+    elif len(cards) == 1:
+        info = ("当前会自动附上完整资料卡。只在 conclusion 写定位或回答附带的问题，别说已发卡。"
+                "卡片已含面板、练度和技能，conditions 与 blocks 均填空数组。若提问另要对比或机制，"
+                "仅补充卡上没有的差别或适用范围。若该练度不存在，给出可达上限。"
+                "档案未记载获取途径，别推断或补充。")
+    else:
+        info = ("只答题目要查的项目和必要对比，写清计算对象与结论，少写附带推论。"
+                "不估算进场加成、周转时间，未问时不举其他潜能、模组和技能的例子。")
+    if previous and re.search(r"基础|差多少|比刚才|对比|比较", question):
+        info += ("跨轮面板对比时分别查询两边。前一张卡的面板总数已含信赖等加成，不能拿来当基础。"
+                 "对比的两种形态都要用本轮 lookup_cn_operator 各自的 stats.base 和 stats.trust。")
+    if previous and re.search(r"常驻|卡池|刷到", previous[-1]) and re.search(r"版|形态|那.{0,9}呢", question):
+        info += "上一问包括常驻资格，这轮还要据 stronghold 明示新形态能否在卫戍常驻池刷到。"
+    measured = [r for r in profiles if r.get("stats")]
+    if measured and not cards and (re.search(r"攻击|面板|信赖|模组",question) or previous):
+        rows = []
+        for r in measured:
+            s = r["stats"]
+            tag = f"{r['form_label']} 精{r['elite']} {r['level']}级 {r['potential']}潜 信赖{r['trust']}%"
+            tag += f" {r['module']['code']}模组{r['module']['level']}级" if r.get("module") else " 无模组"
+            breakdown = (f"攻击 {s['total']['atk']} = 基础{s['base']['atk']} + 信赖{s['trust'].get('atk',0)}"
+                         f" + 潜能{s['potential'].get('atk',0)} + 模组{s['module'].get('atk',0)}")
+            rows.append(tag + "，" + breakdown)
+            if "模" in question:
+                for option in r["options"]:
+                    if (r["elite"],r["level"]) < (option["elite"],option["level"]):
+                        rows.append(f"{option['code']}尚不能装，要求精{option['elite']} {option['level']}级")
+        info += "\n本轮实际查询值（逐项对照姓名及练度，首句按合计数作答）\n" + "\n".join(dict.fromkeys(rows))
+        if "模" in question:
+            info += "\n区分装备门槛和该阶段满级上限。只问门槛就答当前能否装备、还差多少级。"
+    if compares_previous(profiles,question,previous):
+        info += ("比较基准是上一问的实际面板和练度。改等级再装模组时，同等级卸下模组的试算不等于上一问。"
+                 "只写起点、终点和差，别从相邻档猜每级成长公式。")
+    elif len(cards) <= 1 and (diff := panel_differences(profiles)):
+        info += ("\n按相同字段比较，开头结论与正文要用同一组名字和数字。只看基础值时用 stats.base。"
+                 "以下差值是含信赖等加成的局外面板，非基础值。" + json.dumps(diff, ensure_ascii=False))
+    if any((r.get("module") or {}).get("summons") for r in profiles):
+        info += ("天赋中可使用数量、持有上限加成、同时部署上限分开列，不将持有上限的增加量加到天赋的可使用数量。"
+                 "用原天赋和模组天赋的原文分别核对前后，每种召唤物只列它自己的变化。")
+    if any(s.get("charges") for r in profiles for s in r.get("skills",[])):
+        info += "逐档列初始、消耗、储存次数和效果。不把充满等同于放出，触发须满足技能条件。"
+    if note := panel_note(results, question, previous):
+        info += ("程序将另附下列面板拆分。conclusion 写明双方数值和相差多少，conditions 与 blocks 留空，"
+                 "不要重复推导。若另问身份或状态也须回答。\n" + note)
+    if any(r.get("stats") for r in profiles) and not cards:
+        info += ("\n面板只作加法：基础 + 当前信赖加成 + 潜能固定值 + 模组，低于100%信赖时也有对应档位的加成。"
+                 "列出所问数据即止，不再扩写无关属性或天赋。")
+    return "\n" + info
 
 
 def run(path, aliases, args):

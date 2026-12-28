@@ -205,7 +205,7 @@ def _layers(text):
             continue
         by_name[names[m[2]]].add((int(m[1]), None))
     for m in re.finditer(token + r"(?:层数)?(?:改为|改成|调整为|调整到|换成|设为|调到)(\d{1,5})"
-                         r"(?![\d.]|层?(?:[/／、,，~～至到–—-]|和|与|或|还是)\d)", text):
+                         r"(?![\d.人名位]|层?(?:[/／、,，~～至到–—-]|和|与|或|还是)\d)", text):
         # A later layer edit normally retains the existing activation count.
         name, level = names[m[1]], int(m[2])
         if not by_name[name]:

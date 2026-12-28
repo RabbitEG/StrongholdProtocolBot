@@ -238,7 +238,7 @@ def reasoning_text(text: str) -> str:
 # Inspect assertions about execution in the generated text, never the player's question.
 _EXECUTION_CLAIM = re.compile(
     r"(?:已(?:经)?|我(?:们)?|本次|实际)(?:用|经|通过|完成|调用|跑|在|执行|运行).{0,18}(?:仿真|模拟器|战斗引擎|真实引擎|实测)"
-    r"|(?:引擎|模拟器)(?:已|实测|运行|返回|测得|跑出)|(?:实测|仿真)(?:结果|显示|得出|确认|完成|为|了)")
+    r"|(?:引擎|模拟器)(?:已|实测|运行|返回|测得|跑出)|(?<!而非)(?<!不是)(?:实测|仿真)(?:结果|显示|得出|确认|完成|为|了)")
 
 
 def claims_execution(text: str) -> bool:

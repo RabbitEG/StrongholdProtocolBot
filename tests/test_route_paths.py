@@ -20,6 +20,17 @@ def parse(question, **changes):
 
 
 class MultiPathRouting(unittest.TestCase):
+    def test_income_reference_needs_a_matching_predecessor_in_the_same_scope(self):
+        def follows(q, previous="免费刷新能省几块？", topic="stronghold"):
+            state = dict(current_question=q, previous_topic=topic, previous_question=previous)
+            return TopicRouter._parse_primary(state, response(paths=["lookup"])).intent.followup
+        self.assertTrue(follows("手上钱不够，这些收益能直接抵扣么？"))
+        self.assertTrue(follows("这笔收入下轮才能花吗？"))
+        self.assertFalse(follows("这些收益算哪项？", "开技能加几层？"))
+        self.assertFalse(follows("那笔收益能直接用吗？", topic="arknights_numeric"))
+        self.assertFalse(follows("另问，存折带来的这笔收入能用吗？"))
+        self.assertFalse(follows("手上没钱，能用存折吗？"))
+
     def test_production_schema_requires_ordered_paths(self):
         schema = PRIMARY_ROUTING_RESPONSE_FORMAT["schema"]
         self.assertIn("paths", schema["required"])

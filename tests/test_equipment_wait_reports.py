@@ -137,6 +137,54 @@ class WaitReportTests(unittest.TestCase):
         self.assertEqual(table["rows"][0][1], "—")
         self.assertIn("只剩1件", table["note"])
 
+    def test_first_occurrence_distribution_distinguishes_worlds_from_refreshes(self):
+        for wording, metric in (("它第一次是第几刷出？看看分布", "pmf"),
+                                ("第几次才首次出？累计分布也要", "both")):
+            shop = json.loads(with_plot(json.dumps(query()), wording))["query"]["equipment_shop"]
+            self.assertEqual(shop["plot"], metric)
+        result = lookup(4, plot="off")["equipment_shop"]
+        self.assertIn("不同可行禁用局", result["p_range_scope"])
+        self.assertIn("空刷不扣库存", result["assumptions"])
+        self.assertNotIn("买走", result["assumptions"])
+        self.assertNotIn("p_range_scope", lookup(4, p_override=.25)["equipment_shop"])
+
+    def test_cumulative_and_last_success_have_distinct_plots_and_tables(self):
+        q = "三回内和最后一回才拿够，画出来"
+        args = json.loads(with_plot(json.dumps(query(plot="cdf", table="both")), q))
+        self.assertEqual(args["query"]["equipment_shop"]["plot"], "both")
+        only = json.loads(with_plot(json.dumps(query(table="pmf")), q + "。不用图，只看表"))
+        self.assertEqual(only["query"]["equipment_shop"]["plot"], "off")
+        self.assertEqual(only["query"]["equipment_shop"]["table"], "both")
+        with capture_charts() as charts, capture_report(True) as report:
+            record_calculation(TOOL, lookup(4, plot="cdf", table="both", rows=[2, 4]))
+        self.assertEqual(len(charts), 1)
+        self.assertTrue(report.components["shop-wait-1-pmf"]["wait_distribution"])
+        self.assertFalse(report.components["shop-wait-1-cdf"]["wait_distribution"])
+
+    def test_selected_table_without_chart_reaches_image_and_plain_fallback(self):
+        with capture_charts() as charts, capture_report(True) as report:
+            record_calculation(TOOL, lookup(3, rows=[1, 3, 7], plot="off", table="both"))
+            record_calculation(TOOL, lookup(4, rows=[2, 5], plot="off", table="cdf"))
+        report.conclusion = "看首次出现。"
+        report.layout = [("shop-wait-1-pmf", "按刷新次数列出。")]
+        _, _, sections = compose_report(report, "分布", "", charts)
+        visible = {s.get("id") for s in sections if not s.get("appendix")}
+        self.assertIn("shop-wait-1-pmf", visible)
+        self.assertNotIn("shop-wait-1-cdf", visible)
+        self.assertNotIn("shop-wait-2-cdf", visible)
+        self.assertIn("恰好在该刷首次出现", text_report(report, "简答"))
+        self.assertNotIn("｜累计出现概率", text_report(report, "简答"))
+        self.assertIn("｜累计出现概率", text_report(report, "简答", details=True))
+        self.assertTrue(report.components["shop-wait-1-pmf"]["appendix"])
+
+    def test_selected_detail_with_plot_does_not_duplicate_the_chart(self):
+        with capture_charts() as charts, capture_report(True) as report:
+            record_calculation(TOOL, lookup(3, rows=[1, 3, 7], plot="pmf"))
+        report.layout = [("shop-wait-1-pmf", "")]
+        sections = compose_report(report, "绘图", "简答", charts)[2]
+        self.assertTrue(any(s["kind"] == "chart" and not s.get("appendix") for s in sections))
+        self.assertFalse(any(s.get("id") == "shop-wait-1-pmf" and not s.get("appendix") for s in sections))
+
     def test_optional_presentation_and_scope(self):
         for question, plot in [("请补一张等待分布图", "cdf"), ("概率曲线呢", "cdf"),
                                ("画恰好第几次出货的图", "pmf"), ("恰好和累计分布都画", "both"),

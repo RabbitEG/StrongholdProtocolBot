@@ -1,4 +1,5 @@
 """Build readable working from tool evidence. No model-supplied formula markup."""
+from dataclasses import replace
 from decimal import Decimal as D
 from math import isclose
 
@@ -255,6 +256,11 @@ def packet_working(results, *, tiers=None):
     result = next((r for r in reversed(results) if r.get("cases") and not r.get("error")), None)
     if not result:
         return [], None
+    if result.get("limit_pair") and not tiers:
+        # For a verified switch comparison, illustrate the threshold even if
+        # the uncapped scan happened to be submitted last.
+        result = next((r for r in reversed(results) if r.get("limit_pair") and r.get("hit_limit", True)
+                       and r.get("cases") and not r.get("error")), result)
     cases = result["cases"]
     if tiers:
         # For panels, scans and the default six bosses, still explain the
@@ -284,6 +290,8 @@ def packet_working(results, *, tiers=None):
                 break
     if not group and row:
         chart = _scan_chart(case, row)
+        if chart and result.get("limit_pair") and result.get("hit_limit", True):
+            chart = replace(chart, note="本图按开启限伤计算。" + chart.note)
     return components, chart
 
 

@@ -280,7 +280,7 @@ def _conversion_chart(
     }
     if len(points) < 2:
         return
-    note = f"{layers}。覆盖率指可受益的基准伤害中，有多少是在目标寒冷或冻结时打出的。"
+    note = f"{layers}。伤害占比指可受益的基准伤害中，有多少是在目标寒冷或冻结时打出的。"
     note += "曲线给出单次攻击的估算伤害。" if single_hit else "以不转职方案的伤害为 1。"
     crossing = crossover["cold_damage_share"]
     marker = ()
@@ -290,19 +290,19 @@ def _conversion_chart(
         y = next(iter(points.values()))[1]
         points[x] = (y, y)
         marker = (Series("伤害相同", ((x, y),)),)
-        note += f"两种方案在覆盖率为 {crossing:.2%} 时伤害相同。"
+        note += f"两种方案在伤害占比为 {crossing:.2%} 时伤害相同。"
     elif crossover["status"] == "tie_all":
-        note += "在整个覆盖范围内，两种方案的伤害相同。"
+        note += "在所有伤害占比下，两种方案的伤害相同。"
     elif crossover["status"] in ("victoria_always_higher", "kjerag_always_higher"):
         winner = "维多利亚" if crossover["status"] == "victoria_always_higher" else "谢拉格"
-        note += f"覆盖率从 0% 到 100%，转{winner}的伤害始终更高，两种方案的伤害不会相同。"
+        note += f"伤害占比从 0% 到 100%，转{winner}的伤害始终更高，两种方案的伤害不会相同。"
     else:
-        note += "在 0% 至 100% 的覆盖范围内，两种方案的伤害不会相同。"
+        note += "在 0% 至 100% 的伤害占比范围内，两种方案的伤害不会相同。"
 
     xs, values = zip(*sorted(points.items()), strict=True)
     kjerag, victoria = zip(*values, strict=True)
     return Chart(
-        title=title, x_label="寒冷或冻结覆盖率（%）", y_label="单次伤害" if single_hit else "伤害倍率",
+        title=title, x_label="寒冷或冻结期间的伤害占比（%）", y_label="单次伤害" if single_hit else "伤害倍率",
         series=(_series("转职为谢拉格", xs, kjerag), _series("转职为维多利亚", xs, victoria), *marker),
         note=note, connect_points=True,
     )
@@ -315,7 +315,7 @@ def _secondary_conversion(figures: _ReplyFigures, result: dict) -> None:
         charts = [_conversion_chart(e["label"], e["coverage"], e["crossover"], single_hit=True, layers=layers)
                   for e in examples]
     else:
-        charts = [_conversion_chart("转职伤害随寒冷或冻结覆盖率变化", result["sensitivity"]["coverage"],
+        charts = [_conversion_chart("寒冷或冻结期间的伤害占比如何影响转职收益", result["sensitivity"]["coverage"],
                                     result["crossover"], single_hit=False, layers=layers)]
     # Example attacks use two charts, a supplied profile uses one. Never
     # leave a curve from the previous calculation next to the new table.

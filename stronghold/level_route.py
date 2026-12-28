@@ -2,7 +2,7 @@
 
 from functools import lru_cache
 
-from .pool_state import snapshot
+from .pool_state import shop_price, snapshot
 
 
 NAME = "plan_level_route"
@@ -30,6 +30,58 @@ TOOL = {
                                                  "extra": dict(_MONEY, description="将来该轮开店前确定的额外收入。")}}},
     }},
 }
+
+
+def opening_reference():
+    """Ordinary start only. At each round take affordable upgrades as early as possible."""
+    data = snapshot("1.0.1")
+    shop = data["ultimate_shop"]
+    prices = shop["upgrade_prices"]
+    level, quote = 1, prices[0]
+    rows = []
+    for number, cash in enumerate(shop["income"][1:16], 1):
+        if number > 1:
+            quote = max(0, quote - 1)
+        before, first, wallet = level, quote, cash
+        while level <= len(prices) and quote <= wallet:
+            wallet -= quote
+            level += 1
+            quote = prices[level-1] if level <= len(prices) else 0
+        rows.append(dict(轮=number, 自然开店本数=before, 本轮新钱=cash, 首次升本价=first,
+                         升后本数=level, 扣升本后余额=wallet, 继续升本还缺=max(0, quote-wallet)))
+        if level > len(prices):
+            break
+    special = {u["name"]: [u["tier"], shop_price(shop, u["name"], u["tier"])]
+               for u in data["operators"] if not u["special"] and
+               shop_price(shop, u["name"], u["tier"]) != shop["buy_prices"][str(u["tier"])]}
+    rule = shop["promotion"]
+    offers = {n: min(n+rule["tierOffset"], rule["maxTier"]) for n in range(1, len(prices)+2)}
+    return dict(晋升时按当前商店本数查奖励优先阶=offers,
+                晋升条件="第三张同名初始干员到手即合成。用合成瞬间的商店本数定奖励优先阶，不看合成材料阶数。"
+                     "低阶对子也能拿高阶奖励。先算第三张从哪里来、还有几块钱，奖励未必出现目标。"
+                     "升本不会改写此前已生成的奖励。当轮合成前后各核一次本数。",
+                条件="联合终极，普通开局一级，首轮原价。只用基础收入，能升即升，余钱清零。未计卖牌、奖励、折扣及其他收支。"
+                   "表中余额是本轮可另花的上限。买牌和付费刷新仍要扣钱，本数不够时只能另核晋升等渠道。"
+                   "普通晋升所需的第三张牌也要按阶和实际价格购买。升完只剩一块时，不够买普通一阶牌。", 逐轮=rows,
+                按干员阶数查常规买价=shop["buy_prices"], 例外干员及其阶数和买价=special)
+
+
+def ordinary_access(name, tier):
+    """Separate reaching the level from affording a shop purchase, assuming a hit."""
+    sheet = opening_reference()
+    price = shop_price(snapshot("1.0.1")["ultimate_shop"], name, tier)
+    for row in sheet["逐轮"]:
+        if row["升后本数"] < tier:
+            continue
+        refresh = int(row["自然开店本数"] < tier)
+        missing = max(0, price+refresh-row["扣升本后余额"])
+        return dict(干员=name, 阶=tier, 买价=price, 只靠基础收入能升至对应本数的最早轮次=row["轮"],
+                    升后余额=row["扣升本后余额"], 新档手刷费=refresh, 当轮手刷见到后买下还差=missing,
+                    能买下的最早条件轮次=row["轮"] + int(missing > 0),
+                    条件="只靠基础收入从一本升，不计额外收入、免费刷、晋升或赠送。升本不换排，当轮资金不足时，"
+                        "按下轮自然开店即见到估算。绝非保证成型，其他队员及装备也要满足要求。"
+                        "回答实际层数须按成型后剩余结算次数算，并列明本来已有的层数。")
+    return None
 
 
 def _integer(n, lo, hi, name):

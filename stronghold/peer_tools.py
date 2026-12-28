@@ -35,7 +35,7 @@ def _tool(name, description, params):
 
 SHOP_TOOL = _tool(
     SHOP,
-    "Rust 同局操作推演。给当前轮次、本数、实际余额、当前升本价、普通手牌和眼前干员。"
+    "Rust 同局操作推演。给当前轮次、本数、实际余额、当前升本价、普通手牌和眼前干员，有免费刷填剩余次数 free_refreshes。"
     "返回买每张、升级、锁店、刷新和卖牌各自的合法性与操作后状态。仅普通经济空场，不预知新牌，不算终局概率。",
     _object(
         dict(
@@ -190,7 +190,8 @@ def project(round_no, level, funds, hand, shop, upgrade_price=None, frozen=False
             slots=slots,
             frozen=frozen,
             freeRefreshes=free_refreshes,
-            refreshPrice=cfg["refresh_price"],
+            # live_view checks the fee for the next roll, including vouchers.
+            refreshPrice=0 if free_refreshes else cfg["refresh_price"],
             upgradePrice=upgrade_price,
             offer=None,
         ),
@@ -267,6 +268,7 @@ def project(round_no, level, funds, hand, shop, upgrade_price=None, frozen=False
                 level=market["level"],
                 upgrade_price=market.get("upgradePrice"),
                 frozen=market.get("frozen"),
+                free_refreshes=market["freeRefreshes"],
                 reward=(market.get("offer") or {}).get("source"),
                 hand=[names[c["id"]] for c in after["hand"] if c],
                 unknown=answer["data"]["readback"],
@@ -279,6 +281,7 @@ def project(round_no, level, funds, hand, shop, upgrade_price=None, frozen=False
         round_no=round_no,
         level=level,
         funds=funds,
+        free_refreshes=free_refreshes,
         hand=hand,
         shop=shop,
         rows=rows,

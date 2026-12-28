@@ -1,6 +1,7 @@
 """Analytical comparison of three secondary-covenant loadouts."""
 
 from decimal import Decimal
+import json
 from math import fsum, isfinite
 import re
 
@@ -239,7 +240,7 @@ def _worked_examples(
             "干员均为精锐，基础攻击力设为 1,000，贝洛内的突袭设为 0 层。"
             f"目标为隐秘核心·胄，防御力 {defense:,}，法术抗性 {resistance}。"
             f"只比较副盟约能提高的单次伤害。维多利亚方案已计入维式重锤的 +{hammer_bonus}% 攻击力。"
-            "寒冷覆盖按基准伤害占比计算。叙拉古六人效果的真实伤害、命中时段和被替换的装备需另算。"
+            "占比按寒冷或冻结期间打出的可受益基准伤害计算。叙拉古六人效果的真实伤害、命中时段和被替换的装备需另算。"
         ),
         "rows": rows,
     }, target["source"]
@@ -419,6 +420,8 @@ def compare_secondary_conversion(
         ],
         "sources": [*kjerag["sources"], EQUIPMENT_SOURCE, HELP_SOURCE],
     }
+    if known_share is not None and base_damage != 0:
+        result["damage_share_margin"] = _margin(k_estimate, equipped)
     if profile_result is not None:
         result["hit_profile"] = profile_result
     elif baseline_damage is None and victoria_output_multiplier is None and kjerag_output_multiplier == eligible_damage_share == 1:
@@ -454,7 +457,10 @@ def _conversion_inputs(question, previous_questions):
         if re.search(r"(?<!不)(?<!别)(?<!没)(?:层数|条件|设定|数据).{0,6}(?:清空|重置|不用了|恢复默认)", text):
             layers.clear()
             members.clear()
-        counts = {name: count for name, count in member_counts(text).items() if name in _LAYER_KEYS}
+        # “只剩2谢” gives a total, not a tier. A bare 三谢/六谢 keeps its usual tier meaning.
+        counted = re.sub(r"(只有|仅有|只剩|一共|恰好|刚好)([零一二两三四五六七八九0-9])([谢维叙])(?=[，,。？！?!]|呢|吗|$)",
+                         lambda m: m[1]+m[2]+"名"+{"谢":"谢拉格","维":"维多利亚","叙":"叙拉古"}[m[3]], text)
+        counts = {name: count for name, count in member_counts(counted).items() if name in _LAYER_KEYS}
         for name, count in counts.items():
             if count is None:
                 members.pop(name, None)
@@ -462,7 +468,7 @@ def _conversion_inputs(question, previous_questions):
                 members[name] = count
         if counts and not re.search(r"层|扫描|范围|多档", re.sub(r"层数(?:不变|照旧|沿用)", "", text)):
             continue
-        current = _literal_layers(text)
+        current = _literal_layers(re.sub(r"([叙谢维])(?:还是|仍是|仍为)(?=\d+层)", r"\1", text))
         if not current and re.search(r"层|叙拉古|谢拉格|维多利亚|[叙谢维]\s*\d|\d{2,}\s*[叙谢维]", text):
             # A new range or unresolved change must not inherit the old point.
             layers.clear()
@@ -488,23 +494,153 @@ def _literal_layers(question):
     return layers if set(layers.values()) == explicit else {}
 
 
+_COLD = r"(?:寒冷|冻结|挂冷)"
+_PORTION = r"(?<![\d.\-负])(?:一半|半数|[一二两三四五六七八九十1-9]成(?:半|[一二三四五六七八九1-9])?|(?:100|\d{1,2})(?:\.\d+)?[%％])"
+_RATIO_CHANGE = re.compile(r"寒冷|冻结|挂冷|占比|基准伤害|全程.*冷|谢拉格|维多利亚|转[谢维]|[叙谢维]\d+层|"
+                           r"[一二两三四五六七八九十\d]+[人位名谢维叙层]|可受益伤害|命中次数|(?:改成|改为)" + _PORTION)
+_NEW_SCOPE = re.compile(r"另问|新问题|换一题|不沿用|取消前提|重置|整场|全场|总伤|实战|全队|领袖伤害|攻击轴|"
+                        r"装备.{0,6}(?:也算|不再抵消|不抵消)|改算面板|计入重锤|算上重锤|实测|模拟|刷谁|商店|换局|"
+                        r"(?:没|未|不)(?:有)?(?:加入|属于|是.{0,5}成员|吃到盟约)|换阵容|不同的阵容")
+
+
+def _fraction(token):
+    if token in ("一半", "半数"):
+        return 0.5
+    if token.endswith(("%", "％")):
+        return float(Decimal(token[:-1]) / 100)
+    parts = token.replace("两", "二").translate(str.maketrans("一二三四五六七八九", "123456789"))
+    whole, tail = parts.replace("十", "10").split("成")
+    return (10 * int(whole) + int(tail.replace("半", "5") or 0)) / 100
+
+
+def _ratio_conditions(question, previous):
+    """For a pure multiplier comparison only. Never infer damage share from uptime."""
+    from .decision_flow import conversion_ratio
+    if not re.search(r"倍率|基准伤害|抵消", "".join((*previous,question))):
+        return {}
+    if previous and not (conversion_ratio(question) or _RATIO_CHANGE.search(question)):
+        return {}
+    turns = layer_turns(question, previous, secondary=("谢拉格", "维多利亚"))
+    first = next((i for i,t in enumerate(turns) if conversion_ratio(t)), None)
+    if first is None:
+        return {}
+    turns = ["".join(t.split()) for t in turns[first:]]
+    if any(_NEW_SCOPE.search(t) or re.search(r"[位名人](?:谢拉格|叙拉古|维多利亚)?(?:和|与|或|还是|对比|、)[一二两三四五六七八九\d]+[位人名]", t)
+           or len(re.findall(_PORTION, t)) > 1 and re.search(r"各算|分别|到|至|之间|还是|和|对比|、", t)
+           for t in turns):
+        return {}
+    text = "。".join(turns)
+    if not re.search(r"只(?:看|比较?|算)(?:两边|副)?(?:盟约|转职)?(?:伤害|增伤)?倍率|纯倍率|装备.{0,8}抵消", text):
+        return {}
+    args = dict(kjerag_output_multiplier=1, victoria_output_multiplier=1, kjerag_member=True, victoria_member=True)
+    for turn in turns:
+        if re.search(r"不带装备|未装备|没(?:有)?装备|卸下装备", turn):
+            args["victoria_equipped"] = False
+        elif re.search(r"已(?:经)?装备|有装备|带了装备", turn):
+            args["victoria_equipped"] = True
+        if re.search(r"各段都|每段都|全(?:部|都)能吃|全(?:部)?伤害都", turn):
+            args["eligible_damage_share"] = 1
+        if re.search(r"部分|不能吃|吃不到|只有.{0,6}(?:受益|能吃)", turn):
+            args.pop("eligible_damage_share", None)
+        if eligible := re.search(r"可受益伤害(?:占比)?(?:只有|为|有|占|改成|改为)" + "(" + _PORTION + ")", turn):
+            if 0 <= (fraction := _fraction(eligible[1])) <= 1:
+                args["eligible_damage_share"] = fraction
+        shares = set()
+        if (correction := re.fullmatch(r"(?:改成|改为)(" + _PORTION + r")(?:呢|吗)?[。?？]?", turn)):
+            if "cold_damage_share" in args:
+                shares.add(_fraction(correction[1]))
+        if re.search(r"全程(?:都)?(?:不冷|不寒冷|没有寒冷|无寒冷|不挂冷)", turn):
+            shares.add(0)
+        if re.search(r"(?<!不)(?<!非)(?<!不是)全程(?:都|保持|处于)?"+_COLD, turn):
+            shares.add(1)
+        if re.search(r"时间占|持续时间|命中次数|按次数|按时间|时间覆盖|覆盖时间|未知|不确定|不清楚|各算|分别算|不是全程|非全程|不能全程", turn):
+            args.pop("cold_damage_share", None)
+            continue
+        for part in re.split("[,，。；;？！?!]", turn):
+            if not (re.search(_COLD,part) and re.search(r"基准伤害|伤害占比",part)):
+                continue
+            if re.search(r"至少|最多|大约|左右|不到|不是|超过|不超过|原来|以前|之前|少于|高于", part):
+                args.pop("cold_damage_share", None)
+                continue
+            shares.update(_fraction(m[0]) for m in re.finditer(_PORTION, part))
+        if len(shares) == 1 and 0 <= min(shares) <= 1:
+            args["cold_damage_share"] = shares.pop()
+        elif shares or (re.search(_COLD, turn) and (re.search(_PORTION, turn) or re.search(r"[%％成]", turn))):
+            args.pop("cold_damage_share", None)
+    return args
+
+
+def _margin(kjerag, victoria):
+    if kjerag is None or kjerag == victoria:
+        return ""
+    high, low = sorted((kjerag, victoria), reverse=True)
+    if low <= 0:
+        return ""
+    winner, other = ("谢拉格", "维多利亚") if kjerag > victoria else ("维多利亚", "谢拉格")
+    amount = high / low - 1
+    margin = f"{amount:.2%}" if amount >= Decimal("0.00005") else "不到 0.01%"
+    return f"按该占比，转{winner}比转{other}高 {margin}。"
+
+
 class ConversionTrials:
     """Track whole layer combinations. A sensitivity point is not a full comparison table."""
 
     def __init__(self, question, previous_questions=()):
         self.requested, self.members = _conversion_inputs(question, previous_questions)
+        self.conditions = _ratio_conditions(question, previous_questions)
+        self.condition_gap = False
         self.observed = []
         self.matched = False
 
+    def arguments(self):
+        if not self.conditions:
+            return {}
+        args = dict(self.conditions)
+        args.update({_LAYER_KEYS[n]: x for n,x in self.requested.items()})
+        args.update({_LAYER_KEYS[n].replace("_layers", "_members"): c.number for n,c in self.members.items()})
+        return args
+
+    def bind(self, raw):
+        """Fill omissions for this comparison only. Preserve explicit trials."""
+        try:
+            args = json.loads(raw)
+        except (TypeError, ValueError):
+            return raw
+        if not self.conditions or not isinstance(args, dict) or args.get("hit_profile"):
+            return raw
+        return json.dumps({**self.arguments(), **args},ensure_ascii=False)
+
+    def guide(self):
+        if not self.conditions:
+            return ""
+        return ("按玩家本次条件用 compare_secondary_conversion 核对 " + json.dumps(self.arguments(),ensure_ascii=False)
+                + "。人数简写只约束激活档位。占比按增益前可受益伤害加权，时间或命中次数不能替代。"
+                  "未给伤害占比时列范围和持平条件。只比倍率，不另套干员面板示例。")
+
+    def _condition_match(self, result):
+        if not self.conditions:
+            return True
+        if result.get("worked_examples") or result.get("hit_profile"):
+            return False
+        if "cold_damage_share" not in self.conditions and result["scenario"]["cold_damage_share"] is not None:
+            return False
+        gear = result["equipment"]["equipment_effects_and_opportunity_cost"]
+        measured = dict(result["scenario"], kjerag_output_multiplier=gear["kjerag"],
+                        victoria_output_multiplier=gear["victoria"])
+        return all(measured.get(k) == v for k,v in self.conditions.items())
+
     def observe(self, result):
         """Return whether this table matches the current input, or None if it can't be checked."""
-        if not (self.requested or self.members) or result.get("method") != "analytical_same_damage_scope" or result.get("error"):
+        if not (self.requested or self.members or self.conditions) or result.get("method") != "analytical_same_damage_scope" or result.get("error"):
             return None
         scenario = result["scenario"]
         worked = result.get("worked_examples", {})
         values = {name: worked.get(key, scenario.get(key)) for name, key in _LAYER_KEYS.items()
                   if name in self.requested}
         counts = {name: scenario.get(_LAYER_KEYS[name].replace("_layers", "_members")) for name in self.members}
+        if not self._condition_match(result):
+            self.condition_gap = True
+            return False
         if values == self.requested and all(request.matches(counts[name]) for name, request in self.members.items()):
             self.matched = True
             return True
@@ -515,6 +651,8 @@ class ConversionTrials:
         return False
 
     def note(self):
+        if not self.matched and self.condition_gap:
+            return "当前计算的占比、装备或适用条件与本题不符。" + self.guide()
         if self.matched or not self.observed:
             return ""
 
@@ -530,10 +668,10 @@ class ConversionTrials:
         return f"本问指定{expected}。转职比较表采用{actual}，没有一组与题设相符。"
 
 
-def _threshold_text(crossing):
+def threshold_text(crossing):
     share = crossing.get("cold_damage_share")
     if share is not None and 0 <= share <= 1:
-        return f"占比达到 {share:.2%} 时持平"
+        return f"寒冷或冻结期间的伤害占比达到 {share:.2%} 时，两种转职持平"
     return {"victoria_always_higher": "转维多利亚始终更高", "kjerag_always_higher": "转谢拉格始终更高",
             "tie_all": "两种转职在所有占比下都持平"}.get(crossing.get("status"), "")
 
@@ -548,7 +686,7 @@ def boundary_text(result):
              f"维多利亚{s['victoria_members']}人{s['victoria_layers']}层")
     if worked.get("rows"):
         lines = [f"{row['label']}，{text}" for row in worked["rows"]
-                 if (text := _threshold_text(row["crossover"]))]
+                 if (text := threshold_text(row["crossover"]))]
         if not lines:
             return ""
         scope = "单次伤害示例" + ("，已计重锤加攻" if worked["rows"][0]["victoria_attack_percent_add"] else "")
@@ -556,7 +694,7 @@ def boundary_text(result):
     else:
         if result["modeled_cases"][0].get("damage") == 0:
             return f"初算 · {setup}。基准伤害为 0，三种方案的估算伤害都为 0。接下来核对基准条件。"
-        finding = _threshold_text(result["crossover"])
+        finding = result.get("damage_share_margin", "") + threshold_text(result["crossover"])
         if not finding:
             return ""
         if profile := result.get("hit_profile"):

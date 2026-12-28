@@ -1,6 +1,7 @@
 """Tools suggested by the first model turn are a starting set, not an allowlist."""
 
 import json
+import re
 from .routing import Work
 
 
@@ -37,7 +38,7 @@ GUIDE = """
 第14轮联合终极，只查点准备时激活的层数、旧层能否救回、手牌换谁能凑到进隐藏的线，用 plan_hidden_swaps。boards、hands、layers 按人给，keep 保护场上，candidates 限制谁可换上，手里其他人仍列在 hands。未列队友确认能计入的总层数给 other_layers。能进隐藏还要赢且结算生命够。若继续试打，手牌写入每个合战方案的 hands，换下的人带原装备回手。
 多队领袖战用 calculation 的 run_coop_assault。按甲乙丙丁列 a 至 d，pairs 每场先左后右，三人如 ["ab","c"]，未给通常固定抽配。带入“领袖战配对未揭晓”或问遍历分场、换边及落单风险时，指定一位领袖，all_pairings=true，省略 pairs。两队、三队、四队的方案数乘种子数分别至多12、2、1。第15轮重新抽配。若要从第14轮接着打隐藏，用 round_no=14，boss 填首轮领袖，continue_to 给指定的隐秘核心名或“全部”，首轮配对固定，不与 all_pairings 同用。两轮不换技能或阵容，比较技能要给不同方案。别另开第15轮把血或层数重置。棋盘注明普通轮战场时仍沿用原站位和朝向，右侧由引擎镜像。plans 每套列全队友，层数按人写 layers，装备给各人 items。第14轮需领袖名，第15轮省略分算六种。team_lp 为开战共用总生命，未给按共40，14轮也可改给各自 life。层数只看准备结束实际激活。分别报成败、掉血来源和进隐藏情况，不能相加各队独立打满窗口的总伤。
 二至四人第1–13轮漏怪、联防及扣血用 calculation 的 run_normal_defense。从第13轮打完原盘接第14轮时，round_no=13，continue_to 填一位第14轮领袖名，life 为各自守线前的生命。别另开一局。若指定全员分场，用 pairs 每场先左后右，落单列末尾，否则按种子抽配。出局者不参战。每种方案按座次 a、b、c、d 列全甲乙丙丁实际各路，life 同样列齐。别把备选阵容当队友。三四路看 helpers（两人时先右后左）、candidates 和 by_source，按来源扣血，别平摊。选人不比层数，迎敌顺序才按社区假设比层数。固定 wave_seed、图、位置再比较。说明自动站位和样例波次。分别看 leaks、本路完美、through 和 loss，救回不保漏怪者的完美连胜。未支持的装备或层数不能当作已带入。
-两人各买一张就停，前一人买完或停手，后一人才开始刷，用 plan_joint_shops 比较两种顺序。本轮有亮牌、同排替代或等队友先刷时，a、b 各用 offers 列现在看到的相关牌。没看到传空列表。知道池里还剩几份填 remaining，不自行换算，同名不再填 taken。已有展示不扣库存，买前不要刷新，双方已看到可各自买。比较延后购买不能同时卖牌。互相卡牌、问何时卖给池子或能否看到目标再卖来补钱时，给 a 或 b 的 spare 写一张持有人愿卖的手牌 name 和 elite，宴、海沫另给 sell_price。budget 是未卖前余额。各自差一张就能升精的目标填 one_away。taken 是各人现有占用之和，含对子和待售份数，没给其他占用会自动扣已报的对子和待售牌。只算正常购买或合成，精锐星极虽两张合成也占三份。不要用单人保底格替代。
+两人各买一张就停，前一人买完或停手，后一人才开始刷，用 plan_joint_shops 比较两种顺序。本轮有亮牌、同排替代或等队友先刷时，a、b 各用 offers 列现在看到的相关牌。没看到传空列表。知道池里还剩几份填 remaining，不自行换算，同名不再填 taken。已有展示不扣库存，买前不要刷新，双方已看到可各自买。比较延后购买不能同时卖牌。互相卡牌、问何时卖给池子或能否看到目标再卖来补钱时，给 a 或 b 的 spare 写一张持有人愿卖的手牌 name 和 elite，宴、海沫另给 sell_price。budget 是未卖前余额。各自差一张就能升精的目标填 one_away。taken 是各人现有占用之和，含对子和待售份数，没给其他占用会自动扣已报的对子和待售牌。只算正常购买或合成，精锐星极虽两张合成也占三份。不要用单人保底格替代。两人合计只能刷几排时给 shared_refreshes，免刷算一次。missed 给各自已刷空的累计次数，钱和免刷仍填开刷前的值。没有在店亮牌、卖牌和合成时才用。比较余次共用与提前分配，空排能换人另算。
 两队补人同时开约、争最后一份，用 plan_pair_lineups，a、b 分别给 owned、slots、targets，scarce 仅列明确一份或约定错开的人，不推断实际库存。想看谁先刷新命中另算。
 开局前在几套阵容中挑最互补的队，或只练一两名替补以防出池，用 plan_roster_coverage。整队传 rosters、max_teams 和可选必留队下标 anchor。替补传一队与 backup_slots，每局只替一个缺员且保住核心档。已知局内补人仍用 plan_lineup。
 维多利亚固定层领锤、补领、重复款合走现装的概率用 plan_hammer_rewards，分休整中和点准备时。白铁借格子逐轮升装和已知延迟合并用 plan_smith_upgrades，按优先顺序填 reserve。普通即时拿装备另用 plan_equipment_picks。
@@ -53,11 +54,11 @@ GUIDE = """
 终极逐轮收入、悬赏、机变、领装备用 lookup_round_rewards。第几轮就填 rounds 数组，名单用 details。选中的悬赏传 bounties 及逐场 outcomes，跨轮规划也能复用，别重复加钱。
 多轮留钱、逐轮收支、免费次数跨轮、先扣后领、随机或任选奖励用 plan_round_budget，没升本要求可不填本数。steps.income 替换当轮基础收入，due 先付，late 后领。只结转表示余钱全带无息。未知掉落不作收入。
 从开局尽快凑齐多人用 plan_collection，逐轮比较补战力吃悬赏和自然碰精、另买一张碰精。未指定局先查全员留池。
-跨轮买齐、多轮追人、锁店升本或比较先刷先买的达成率用 plan_round_hunt。已知局追一张用 operator，明确每排概率才填 row_chance。多人请用 routes，组内都买、组间任选，任一人即可要拆成两个单人组。按阵容补位传 owned 和 targets。当前排用 offers，空格用 empty_slots。每轮手刷上限用 caps，保留额逐轮填 reserve。默认最多买两张，允许先买后改追看 if_third_allowed。看 gain_effects 和不锁对照 without_freeze。单张提前买填 buy_by，deadline 涵盖后续硬开销。windows 对比不同买人期限，不能把放宽后的机会算成按期买到。
+跨轮买齐、多轮追人、锁店升本或比较先刷先买的达成率用 plan_round_hunt。已知局追一张用 operator，明确每排概率才填 row_chance。多人请用 routes，组内都买、组间任选，任一人即可要拆成两个单人组。按阵容补位传 owned 和 targets。当前排用 offers，空格用 empty_slots。每轮手刷上限用 caps，保留额逐轮填 reserve。默认最多买两张，允许先买后改追看 if_third_allowed。看 gain_effects 和不锁对照 without_freeze。单张提前买填 buy_by，deadline 涵盖后续硬开销。windows 对比不同买人期限，不能把放宽后的机会算成按期买到。若问达到指定买到率时现在能另花多少，用 spend_confidence 填概率，不预扣预算。看 spend_limit 的上限、首步与多花一块的结果。固定本数只差一人，反推其他人能占多少份某候选，传 occupancy_limit 的 operator 和 confidence，已占总数用 taken。看达标区间、总上限和还能占多少。玩家明确给两组双人搭配不同分值时，传 route_scores 列每组 members、points，按 route_strategy.best 选最高期望分，分别报两组的成组率和都没成的概率。未给分值不替玩家估值。晋升三选一已经亮出、再跨轮补位时，用 promotion.options 和 hand_space。已选才填 chosen。领取前的商店仍用 offers，连领带买用 purchase_limit。看 reward_choices 各自还缺谁、首步、成组率与禁锁对照。奖励未亮、比较买一张碰精和省钱直接找，传 merge_now 的 buy、held 和 hand_space。仅一次晋升，on_gain=false，不预扣买价。看 merge_decision 的 direct、merge 总达成率、奖励出现和落空后续算。要比较升本次序，再传 merge_now.compare_upgrade=true 和当前 upgrade_price，第三条 upgraded 先升一级再碰。三条都按原排原余额，升本目标只按硬要求填。买入后已亮出奖励，用实购后、领奖前的余额、本数、库存、空格和剩余商品传 promotion。移除已买的那一张，升本新格仍空。只算亮出的选择，别重复扣钱。固定本数追人，手牌有空，比较一张闲牌何时卖，传 routes、spare、on_gain=false。预算和 taken 均用卖前值。看 sale_strategy.flex 的达成率、卖出率和 path 来牌分支。同一人两张闲牌用 spares 代替 spare，max_sales 限制总出售张数，比较 sale_options.one、two 和实际卖掉谁，不能预先把两张都卖掉。比较现在买走一张非目标来腾店格，用原排 offers、routes、clear_offer 的 name 和 hand_space，on_gain=false。看 clear_decision 的 direct、keep、resell，再按各自 best_first 行动。两张杂牌一起比用 clear_offers，给 cards、hand_space 和 max_clear。按 clear_choices.best 对应的 exact 行读 steps 和后续，保留每次付款和卖款的顺序。多人比较先保本轮还是先保截止轮，给 compare_timing 填较早轮次，deadline 填最终期限。分别按 timing.early 和 timing.deadline 的 opening 给开头。早成 by_checkpoint 加后来补成 later 才是同一走法的最终成组率。rescue_if_missed 只看早期没成的局。跨轮合计最多付费刷几次用 paid_limit，填操作前总限。已刷实况填 played，免刷只占 caps。paid_strategy 的 flex、now、later、none 各自给按来牌决定、只准本轮付费、只准以后付费和不再付费的走法。按 next_shop.branches 的 seen 匹配新排，未报告的来牌不可当成已经刷出。反推最少允许付费刷几次时给 paid_confidence，三成填0.3，不再给 paid_limit。看 paid_requirement.minimum、one_less、unlimited 和禁锁对照，minimum_total 含已付费次数。达不到就说明最高机会，勿用平均次数代替最低上限。下轮额外现金或免刷二选一，比较预选和本轮买完、决定锁不锁再选时，传 choose_next 的 cash、free 增量。必须现在定填 timing=now。原收支照填。看 next_choice 的 preferred、selected 和 gain_points，按 branches 中已买和锁店结果选，不得先看下轮的新格。
 仅反推升本期限、缺面板价时用 plan_level_route。先确认想要自然开店就到目标本数还是当轮可升。commitments 列必付金额与确定的未来额外收入，缺面板价省略 upgrade_price。无需禁用。
 追一个干员还缺一到三张，问买、锁店、过轮、利滚利留五块，用 plan_shop_freeze。按当前回合、余额、本数、展示张数和已空格计算。普通余钱清零。追精锐已持有的份数计入 taken。
-若玩家给出了本轮固定买价，plan_shop_finish 要用 purchase_prices 传人名到买价的映射。不要把买价当保留额重复扣除，成图和正文应采用同一价格。同一人本轮最多买两张不同名，眼前拿谁、先刷还是先升本、免费刷要不要先用，走 plan_shop_finish。允许升本要加 upgrade_price 面板报价，max_level 限制最高本数。省略两项固定本数。给 routes 每组都要凑齐、组间任选，或传保留的 owned、slots、targets 自动枚举，不要只取前几例。offers 列眼前全部相关牌。预算含保留额，taken 按已占总份数，场上默认初始一份、合成精锐三份。不能算特殊刷新、转职或同名精锐。
-已知整局、普通商店固定本数，备选任一张就能成型或要把买价算进预算，用 plan_shop_budget。可先用 plan_lineup 找最后一张的全部选择。只问出现看 next_row_seen 或 see_if_spend_all，能入手看 buy_probability。按已知在手份数传 taken，缺少资料须说明假设。若有偏好，alternatives 列首选加替补，preferred 列首选子集，offers 只列已亮出的相关候选。budget 是能花在刷新和买牌的钱，confidence 是买到任一人的最低概率。
+若玩家给出了本轮固定买价，plan_shop_finish 和 plan_shop_budget 都要用 purchase_prices 传人名到买价的映射。不要把买价当保留额重复扣除，成图和正文应采用同一价格。同一人本轮最多买两张不同名，眼前拿谁、先刷还是先升本、免费刷要不要先用，走 plan_shop_finish。允许升本要加 upgrade_price 面板报价，max_level 限制最高本数。省略两项固定本数。给 routes 每组都要凑齐、组间任选，或传保留的 owned、slots、targets 自动枚举，不要只取前几例。offers 列眼前全部相关牌。预算含保留额，taken 按已占总份数，场上默认初始一份、合成精锐三份。不能算特殊刷新、转职或同名精锐。
+已知整局、普通商店固定本数，备选任一张就能成型或要把买价算进预算，用 plan_shop_budget。可先用 plan_lineup 找最后一张的全部选择。只问出现看 next_row_seen 或 see_if_spend_all，能入手看 buy_probability。按已知在手份数传 taken，缺少资料须说明假设。若有偏好，alternatives 列首选加替补，preferred 列首选子集，offers 只列已亮出的相关候选。budget 含买价和另留的钱，reserve 填另留的钱，confidence 是买到任一人的最低概率。手刷上限填 max_refreshes，含免刷，不含已亮出的本排。refresh_bounds 区分次数不够和预算不够。放过本排后最少再接受哪些人能过线，用 minimum_backups=true。shortlist 中每行备选加上首选，买到任一人即停。
 涉及真实卡池和抽取时，先核对抽样单位、留池、库存与放回规则。可将 lookup_ban_pool、calculate_shop_odds 与解析计算组合。calculate_shop_odds 的 offers 是晋升奖励次数，rows 是商店排数。单卡抽取需要另按题意建模。用当前版本数据，不手抄干员和盟约重建池子。
 """
 PYTHON_GUIDE = """
@@ -70,6 +71,56 @@ POOL_GUIDE = """
 普通商店多排预算可读 inputs['pool_results'] 各项的 row_distribution。每对 [p,w] 是本局单排命中率和观察后权重，含零命中组。同局 n 排至少一次按 sum(w*(1-(1-p)**n) for p,w in 分布) 算，不再乘留池率。不同本数分开算，不能逐行配对。旧记录无此字段时可重查商店。
 同局两本数混刷用 rows_by_level。扫描不同排数分配时可读最近方案的 joint_rows，按 levels 顺序取 a,b=t['rates']。两本各看 m,n 排至少一次为 sum(w*(1-(1-a[i])**m*(1-b[j])**n) for i,j,w in t['weights'])，t 为该 joint_rows。只含普通排，库存固定。
 """
+
+
+def decision_checks(question):
+    """Mention only the event boundaries that can affect this decision."""
+    q = re.sub(r"\s+", "", question)
+    notes = []
+    if re.search(r"买|升本|升到.{0,3}本|刷|锁店|冻结.{0,4}(?:商店|格子|这排)|几本|开局|晋升", q):
+        notes.append("普通商店按社区引擎核对每一步。升本只改后续抽取，本排不重抽，新增格也为空。"
+                     "回合开店保留冻结未售格，成功手动刷新会解除冻结并换整排，免费手刷也一样。"
+                     "想买原牌须先买。换排后即便重出同名也是新机会，没问具体重抽率不必假设目标另算。")
+        if re.search(r"买|余额|几块|报价|留钱|还剩", q):
+            notes.append("比较升本务必列不升，用同一钱包和买价。可付费排数先扣留款、升本和买价，钱不够买时免费排也不能补钱。"
+                         "给了本局和价格时可用 plan_shop_finish 的 routes、reserve、purchase_prices、free_refreshes、upgrade_price 联算。")
+        if re.search(r"手刷|主动刷新|花.{0,5}刷|刷到|刷出|刷新后", q) and re.search(r"差|够|钱|买|余额|几块", q):
+            notes.append("区分手刷前与手刷后的余额。题给刷前的钱，先扣付费刷新每次1块，再与买价比。"
+                         "差额=max(0,买价+付费手刷次数+留款−刷前余额)。已付过刷新费、用免刷或自然开店不要再扣。")
+        if re.search(r"开局|前.{1,3}(?:回合|轮)|起手", q):
+            notes.append("说首排时明确是手动换排还是下一轮自然排。晋升奖励看碰的瞬间是几本，不能要求拿同阶材料，"
+                         "也不能把没买到的对子当已有。普通开局按一级商店和第一档原价，基准用普通开局逐轮表，不能反选更低报价冒充实际起点。用 plan_level_route 时传表中该轮报价。"
+                         "分别算无额外收入的基线和需补多少钱，另留凑对子和买第三张的钱。不要把基础收入当所有来源的上限。")
+    if re.search(r"经济|省钱|赚几块|免刷|免费刷新|回本", q):
+        notes.append("区分盟约本身、同阵营干员特质、可选策略。没选的策略不能当默认。"
+                     "既算新增现金，也看阵容省下的刷新费。查同盟约的免费刷新与重复触发来源，用 plan_refresh_income 给条件例，"
+                     "用 plans 分开算未成型、重复触发和不同手刷次数。每次获得或再触发的上限不等于多轮总上限。"
+                     "只有最后一个免费次数用完或付费手刷后才判奇迹，影响下一刷，跨轮继承。不能直接乘本轮手刷次数，也不能把期末余次当现金。")
+    if re.search(r"经济|收益|省钱|免刷|免费刷|免费次数|奥斯塔", q):
+        notes.append("若只问省费或能否直接付钱，优先回答这一决定。缺轮次或余额时用变量，不把工具举例的起始资金说成玩家的。"
+                     "只算实际用掉的免费次数，未用余次不计入省费和等价经济。后者是基础收入加已省费用。"
+                     "平均省费与这次是否有一块现金不能直接比较。实际余额按本轮已付刷新费逐块扣。")
+    if re.search(r"几段|多段|几次|能.*触发|再部署|叠加几", q):
+        notes.append("装备按词条实际监听的事件判次数。若问题只问能否多次触发，证据只给次数上限，"
+                     "勿外推未核实的满层属性、初始层或额外次数。")
+    if re.search(r"天赋|特性|模组", q) and re.search(r"转|领袖", q):
+        notes.append("干员天赋、指定技能改变的天赋上限、卫戍特质和新增盟约分别核实触发条件。"
+                     "先答玩家所问的那一个，不能把另一项的层数要求套给天赋。")
+    if re.search(r"叠|加层|涨层|几层|层数|开技|连发|回技", q):
+        notes.append("先明示谁持有特质、谁执行动作、哪条盟约实际获得层数。未写队友或授予时，个人开技特质只认本人，"
+                     "命中段数、开技和技能结束回技分别判定。开技者没有所问盟约时先报能否触发，核转职和授予两个条件，不能借用队友自己的触发。"
+                     "复制效果按两名实际持有者分别结算，检查原持有者能否也加到同一盟约。分清一人贡献与两人合计。"
+                     "每条固定层分别核算实际增长与溢出，未给成型时间用剩余有效触发次数列情景。若题目只给激活、未给已有层数，新增为零不代表总层数为零。")
+    if re.search(r"反超|反过来|先占优|追平|拐点|反转|顶得上|不亏", q):
+        notes.append("问交点要解不等式，给整数临界两侧。覆盖不明时按满足条件的基准伤害份额设变量，"
+                     "除了两端也核部分覆盖，区分倍率与整场效果。状态时长占比不能当伤害占比，特别注意首轮空窗、免疫和爆发。替换装备要分总量和已有增益外还缺的净量。")
+    if re.search(r"叠.*(?:部分|那段|新增|增量|多打)|多出.*伤害|增量", q):
+        notes.append("归因要做两次差分。固定其余条件，分别算开关增益时的高层减低层，再比这两个增量。"
+                     "整笔附伤不等于叠层贡献。举例明确触发者身份和防抗，同一跳与次数变化分开。")
+    if re.search(r"这(?:盘|把|场|局|图)|上(?:一|次|份)|刚才|之前", q) and re.search(r"偏低|好低|这么|为啥|为什么|怎么|有没有|算过|复盘|核对|哪里|不对|哪错|有算", q):
+        notes.append("复盘或核对旧结果先确认是否有原盘、原图或引用。缺少关键材料时先说明能确认什么，"
+                     "请玩家补最少材料，不用自拟队伍模拟另一场来推断这场表现。玩家要假设对照时再另算。")
+    return "".join("\n" + note for note in notes)
 
 
 def selection(arguments):

@@ -98,6 +98,22 @@ class ToolTests(TestCase):
         self.assertIn("击杀下界", str(build_components(peer_tools.DPS, r)))
 
     @skipUnless(peer_tools.available(peer_tools.SHOP), "须本机 Rust")
+    def test_free_roll_spends_a_voucher_before_cash(self):
+        for funds,free in ((4,1),(0,2)):
+            r = peer_tools.project(6,4,funds,[],["初雪"],4,free_refreshes=free)
+            actions = {item["action"]:item for item in r["rows"]}
+            self.assertEqual(actions["刷新"]["funds"],funds)
+            self.assertEqual(actions["刷新"]["free_refreshes"],free-1)
+            self.assertEqual(actions["锁店"]["free_refreshes"],free)
+            self.assertTrue(actions["刷新"]["unknown"])
+            self.assertEqual("买初雪" in actions,funds>=3)
+            if funds>=3:
+                self.assertEqual(actions["买初雪"]["free_refreshes"],free)
+            panel = build_components(peer_tools.SHOP,r)[0]
+            self.assertIn("免费刷",panel["title"])
+            self.assertIn("剩余免费刷",panel["headers"])
+
+    @skipUnless(peer_tools.available(peer_tools.SHOP), "须本机 Rust")
     def test_rust_starts_from_the_same_position(self):
         r = peer_tools.project(2, 1, 5, ["霜叶", "霜叶"], ["霜叶", "镜匠"], 4)
         data = {x["action"]: x for x in r["rows"]}

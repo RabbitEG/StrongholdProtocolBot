@@ -191,6 +191,11 @@ def revised_segments(text, plan):
 
 def planned_rows(text, *, continuing=False):
     """Count ordinary rows once. Only a refresh count can have an extra free row."""
+    # A coupon count in a wallet is not a fixed number of future draws.
+    if (re.search(r"(?:手[头上里]|预算|余额|还剩|有|可花|能花|保留|留下?).{0,8}[块金元]",text)
+            and not re.search(r"算上免费|包含免费|不含免费|不算免费",text)):
+        text = re.sub(rf"免费(?:手动?|手)?(?:刷新|刷){ROW_COUNT}(?:次|下|排)|"
+                      rf"{ROW_COUNT}(?:次|排)免费(?:手动?|手)?(?:刷新|刷)", "", text)
     match = None
     if continuing:
         match = re.search(rf"(?:改成|改为|换成|只看|只刷|最多(?:能)?(?:看|刷))\s*{ROW_COUNT}\s*(?:排|次|下)", text)

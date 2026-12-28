@@ -22,6 +22,93 @@ GOOD = ("云迹、安洁莉娜、维娜·维多利亚和遥能直接叠。镜匠
         "夏栎和星源要求奇迹当前层数最高。阿米娅能增幅战斗中的叠层。")
 
 
+class ContextChecks(unittest.TestCase):
+    def test_related_traits_distinguish_copy_recipient_and_holder(self):
+        from stronghold.lessons import related_traits
+        store = KnowledgeStore()
+        if not store.status().get("available"):
+            self.skipTest("需本地资料库")
+        rows = related_traits(store, "复制叠层", {"塞雷娅"}, ["坚守"])["休整结束可复制的加层来源"]
+        sources = {r["干员"]: r for r in rows}
+        self.assertIn("坚守", sources["罗比菈塔"]["盟约"])
+        self.assertNotIn("坚守", sources["帕拉斯"]["盟约"])
+        self.assertNotIn("W", sources)
+        self.assertEqual(related_traits(store, "面板多少", {"塞雷娅"}, ["坚守"]), {})
+        skills = related_traits(store, "开技叠精准", {"雪猎"}, ["精准"])
+        self.assertIn("华法琳", [r["干员"] for r in skills["能授予开技效果的干员，未确认上场"]])
+        unit, = skills["开技者的资格，未计装备或队友"]
+        self.assertEqual(unit["不属于该干员的所问盟约"], [])
+        case = related_traits(store, "叠层", {"塞雷娅"}, ["坚守"])
+        self.assertEqual(case["复制者的取得限制"]["只靠基础收入能升至对应本数的最早轮次"], 8)
+        self.assertEqual(case["复制者的取得限制"]["能买下的最早条件轮次"], 9)
+        self.assertEqual(case["同一假设下的终局示例"]["从零计算的合计贡献"], 448)
+        self.assertEqual(len(case["同一假设下的终局示例"]["仅比较上列点名普通人口上界"]), 2)
+        self.assertEqual(case["复制者的取得限制"]["当轮手刷见到后买下还差"], 4)
+        self.assertIn(["精锐涤火杰西卡", 64, 128, 256],
+                      case["复制的结算口径"]["条件成立后剩余一二四次时两人贡献的理论层数"])
+        income = related_traits(store, "省钱吗", set(), ["叙拉古"])
+        self.assertTrue({"奥斯塔", "安洁莉娜", "铃兰"} <= {r["干员"] for r in next(iter(income.values()))})
+
+    def test_copy_adds_each_wearer_and_checks_which_row_they_are_on(self):
+        from stronghold.lessons import _copy_limits
+        rows = [{"干员":"甲", "特质":["<休整期结束时>同一行每有1名干员，使已激活的【坚守】层数+3"]},
+                {"干员":"乙", "特质":["<休整期结束时>使自身已激活的盟约层数+15"]}]
+        [limit] = _copy_limits(rows, ["坚守"])["点名加层"]
+        self.assertEqual(limit["常规人数下两人每次合计的算术上界"], 48)
+        self.assertIn("各自", limit["原持有者与复制者合计乘数"])
+        self.assertFalse(_copy_limits(rows, ["维多利亚"])["点名加层"])
+
+    def test_layer_slope_and_damage_depend_on_scope(self):
+        from stronghold.lessons import layer_comparison
+        bonds = ["谢拉格", "维多利亚"]
+        self.assertIsNone(layer_comparison("哪些人", bonds))
+        result = layer_comparison("增伤临界", bonds)
+        self.assertEqual([p[-1] for p in result["依次为权重_截距_斜率_首次严格领先层数"]],
+                         [1, 17, 151, None, None])
+        rows = layer_comparison("叠层差", ["奥术", "乌萨斯"])["列为奥术层数_阻挡主跳增量_奥术附跳增量"]
+        self.assertAlmostEqual(rows[1][1], 1.3575*50.25-1.35*50)
+        self.assertAlmostEqual(rows[1][2], .0075*36)
+        self.assertIsNone(layer_comparison("叠层差", ["乌萨斯"]))
+
+    def test_refresh_estimate_uses_the_requested_span_and_does_not_assert_a_lineup(self):
+        from stronghold.refresh_income import interval_reference
+        members = {"奥斯塔", "铃兰", "安洁莉娜"}
+        for q in ("第十一轮到十二轮经济", "11-12回合收益"):
+            v = interval_reference(q, members)
+            self.assertEqual(v["区间含首尾"], [11, 12])
+            self.assertEqual(v["基础资金合计"], 22)
+            rows = v["依次是方案、合计省费、末尾余次、含基础收入的总等价经济"]
+            self.assertEqual(rows[0][1:], [6, 0, 28])
+            self.assertEqual(rows[-1][1:], [0, 6, 22])
+            self.assertGreater(rows[2][1], rows[1][1])
+        self.assertIsNone(interval_reference("10-12轮收益", {"铃兰"}))
+        for q in ("10-16轮收益", "10-12轮和13到15轮经济", "12至10轮经济", "第十轮经济", "1-2轮阵容"):
+            self.assertIsNone(interval_reference(q, members))
+
+    def test_consumable_slots_and_deployment_counter_are_scoped(self):
+        from stronghold.equipment_rules import consumed_on_equip
+        self.assertEqual(consumed_on_equip("先装盟约之币再用驮兽储蓄罐"), ["盟约之币", "驮兽储蓄罐"])
+        self.assertEqual(consumed_on_equip("博士投影和乌萨斯呼吸器"), [])
+        from stronghold.operator_aliases import OperatorAliases
+        store = KnowledgeStore()
+        if not store.status().get("available"):
+            self.skipTest("需本地资料库")
+        bot = Assistant(TracingProvider([]), store)
+        aliases = OperatorAliases()
+        coin = bot._search("盟约之币", 3, core=True, aliases=aliases)
+        self.assertIn("不持续占位", coin["consume_slots"]["装备时销毁"])
+        mask = bot._search("乌萨斯呼吸器", 3, core=True, aliases=aliases)
+        self.assertIn("部署序号", mask["equipment_stack_rule"]["计数"])
+        self.assertNotIn("consume_slots", mask)
+
+    def test_context_does_not_treat_cold_targets_as_a_shop_lock(self):
+        from stronghold.model_paths import decision_checks
+        self.assertNotIn("商店", decision_checks("只打冻结目标，增伤多少？"))
+        self.assertIn("解除冻结", decision_checks("有免费刷，能保住原牌吗"))
+        self.assertIn("触发", decision_checks("开技给谁加层"))
+        self.assertIn("差分", decision_checks("叠层新增的部分"))
+        self.assertIn("原图", decision_checks("上次这场怎么这么高"))
+
 class LessonReplay(unittest.IsolatedAsyncioTestCase):
     async def replay(self, last):
         store = KnowledgeStore()

@@ -1,12 +1,36 @@
 """Finite shop refresh queue and cash equivalent, Regulation I Ultimate Simulation."""
 from collections import defaultdict
 from math import isclose
+import re
 
 from .cancellation import check_cancelled
 from .pool_state import snapshot
 
 
 NAME = "plan_refresh_income"
+
+
+def _aosta_grant(fired):
+    # garrison_74_a/b, shared/garrisonUpgrades.js nextGarrisonUpgrade
+    return min(1+2, 1 + fired//2)
+
+
+def mechanism_reference():
+    return {
+        "来源": "规程Ⅰ 1.0.1 社区引擎 8c3c6696，属于模拟依据，不是官服实测。",
+        "奥斯塔的至多三次": {
+            "规则": "garrison_74_a/b 每两次升级，封顶限制单次新领数量。铃兰再次触发获得效果会再次发放，满档后仍发。",
+            "依据": "shared/garrisonUpgrades.js nextGarrisonUpgrade 与 server/sim/content/garrisons/meta.js nextUpgrade",
+            "此前累计触发数": list(range(7)),
+            "现在这一次新发的免费次数": [_aosta_grant(i) for i in range(7)],
+            "词条歧义": "每次领取数量单独计算。累计触发数、现有免刷余次和本次新领是三个量，没有累计领满即停的判断。"},
+        "奇迹先后顺序": {
+            "依据": "server/match/player/economy.js refresh 与 server/sim/content/bonds/addon/meta.js miraShip.onRefresh",
+            "时序": ["先消耗一次已有免刷，没有则扣一块", "换排，若还有余次就不再判定奇迹",
+                    "无余次才判定。成功给下一刷一次免费机会，刚结算的这一刷不退费。"]},
+    }
+
+
 _ROUND = {"type": "integer", "minimum": 1, "maximum": 15}
 _COUNT = {"type": "integer", "minimum": 0, "maximum": 60}
 _LAYERS = dict(_COUNT, maximum=999)
@@ -113,7 +137,7 @@ def _plan(plan, income, start):
         if reserve[i] > base:
             raise ValueError(f"第{start+i}轮基础收入只有{base}块，留钱不能超过这一轮的基础收入。")
         multiple = 1 if invest[i] is None else 2 + int(invest[i] >= 100)
-        grants = [min(3, 1+(fired+j)//2) for j in range(copies*multiple)]
+        grants = [_aosta_grant(fired+j) for j in range(copies*multiple)]
         fired += len(grants)
         grant = sum(grants) + extras[i]
         bank, mean_layers, mean_chance = 0., 0., 0.
@@ -141,8 +165,51 @@ def _plan(plan, income, start):
                          rolls=rolls, paid=paid, saved=saved, equivalent=base+saved, carried=carried,
                          reach=min(1,hit_cap) if limit[i] is not None else None))
         states = following
-    mean = {k:sum(r[k] for r in rows)/n for k in ("cash","rolls","saved","equivalent","paid")}
-    return dict(label=plan["label"], rows=rows, mean=mean, remaining=rows[-1]["carried"])
+    total = {k: sum(r[k] for r in rows) for k in ("cash","rolls","saved","equivalent","paid")}
+    total["after_refresh"] = total["cash"] - total["paid"]
+    mean = {k: value/n for k, value in total.items()}
+    return dict(label=plan["label"], rows=rows, mean=mean, total=total, remaining=rows[-1]["carried"])
+
+
+_NUMBERS = {s: i for i, s in enumerate(("零", "一", "二", "三", "四", "五", "六", "七", "八", "九",
+                                      "十", "十一", "十二", "十三", "十四", "十五")) if i}
+_NUMBERS.update({str(n): n for n in range(1, 16)})
+_SPAN = re.compile(r"(?<![\d一二三四五六七八九十])第?([\d一二三四五六七八九十]+)(?:回合|轮)?"
+                   r"(?:到|至|[-~～—])第?([\d一二三四五六七八九十]+)(?:回合|轮)")
+
+
+def interval_reference(question, members):
+    """Counterfactual estimates for an unspecified composition, never infer fielded units."""
+    if not {"奥斯塔", "铃兰"} <= members or not re.search("经济|省钱|预期|收益", question):
+        return
+    ranges = _SPAN.findall(re.sub(r"\s+", "", question))
+    if len(ranges) != 1:
+        return
+    start, end = (_NUMBERS.get(token) for token in ranges[0])
+    if not start or not end or end < start:
+        return
+    plans = []
+    for rolls in (4, 8):
+        line = dict(rolls=rolls, prior=4, aosta=1)
+        plans.append(dict(label="未开奇迹", **line))
+        if "安洁莉娜" in members:
+            for form in ("初始", "精锐"):
+                plans.append(dict(label=form+"安洁莉娜，奇迹从0层起", miracle=0, angelina=form, **line))
+    for p in plans:
+        p["label"] = f'每轮至多刷{p["rolls"]}次，' + p["label"]
+    plans.append(dict(label="不手刷", rolls=0, prior=4, aosta=1))
+    # Compute groups separately to respect the public limit on alternatives.
+    rows = []
+    for i in range(0, len(plans), 4):
+        result = plan_refresh_income(start=start, end=end, plans=plans[i:i+4])
+        for p in result["plans"]:
+            rows.append([p["label"], round(p["total"]["saved"], 4), round(p["remaining"], 4),
+                         round(p["total"]["equivalent"], 4)])
+    return {"区间含首尾": [start, end], "基础资金合计": result["plans"][0]["total"]["cash"],
+            "条件示例，玩家未必具备": "单靠阵营名不发钱。以下另假设铃兰每轮开始对准一张已触发至少4次的奥斯塔。"
+                        "每轮新领3次，并非多轮合计上限。无投资人、无初始余次或其他赠送，未用结转。"
+                        "另开奇迹的分支假设已满足激活，按安洁莉娜实际手刷在轮末叠层。若题设不同用 plan_refresh_income 另算。",
+            "依次是方案、合计省费、末尾余次、含基础收入的总等价经济": rows, "口径": result["scope"]}
 
 
 def plan_refresh_income(*, start, end, plans):
@@ -162,7 +229,10 @@ def plan_refresh_income(*, start, end, plans):
     if len(income) != end-start+1 or shop["refresh_price"] != 1:
         raise ValueError("商店收入或刷新价格已改变，需要重新核对。")
     return dict(start=start, end=end, plans=[_plan(p,income,start) for p in plans],
+                mechanisms=mechanism_reference(),
                 scope="联合终极普通经济。现金只算各轮基础收入，余额不跨轮。每轮开店不算手刷，刷到指定次数或钱和免费次数耗尽即停。"
                       "免费次数先用，剩余跨轮。用完最后一次免费或付费手刷后才判定奇迹，按社区引擎估算。"
-                      "saved 是当轮真正用掉的免费次数折算的支出，equivalent 为基础现金加节省额，不能拿去买人。"
+                      "cash 是发下的基础现金，扣掉付费手刷后才是当轮还能用于买牌等的金额。after_refresh 是扣后值，合计不跨轮共用。"
+                      "total.saved 是整个区间实际用掉的免费次数，mean.saved 是每轮平均，remaining 是区间末剩余次数。"
+                      "equivalent 为基础现金加节省额，不能拿去买人，奇迹产生的免费不重复入账。"
                       "reach 为刷够上限的概率。刷完模式忽略时间。只算明示的已激活盟约和触发，未计额外现金、利滚利、买卖及其他叠层。")

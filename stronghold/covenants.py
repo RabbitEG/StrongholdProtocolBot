@@ -179,7 +179,7 @@ OTHER_COVENANTS = {
                  "target_scope": "调度中心"},
         "threshold": {"minimum_layers": 100, "minimum_current_tier_units_per_refresh": 1},
         "count_basis": "整备区奇迹干员可参与激活。",
-        "event_rules": ["刷新时判定下一次是否免费；首次达到指定层数后给刷新池增加本级等阶保底。"],
+        "event_rules": ["社区仿真先扣本次费用或已有的免费次数，换排后免费次数为零才判定下一次是否免费，不返还本次费用。首次达到指定层数后给刷新池增加本级等阶保底。"],
     },
     "投资人": {
         "base": {"acquisition_trait_triggers": 2, "target_scope": "获得时触发的干员特质"},

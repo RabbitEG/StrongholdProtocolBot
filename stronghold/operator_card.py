@@ -92,7 +92,7 @@ def _subtitle(x):
 def _scope(x):
     if x["kind"] == "mode":
         return "模式专属资料值，实际练度和可用效果按玩法确定"
-    notes = ["局外面板，不计天赋与技能"]
+    notes = ["局外面板，不计天赋与技能", f"基础攻击{x['stats']['base']['atk']}"]
     for k, title in (("trust", "信赖"), ("potential", "潜能")):
         if value := _bonuses(x["stats"][k]):
             notes.append(title + value)

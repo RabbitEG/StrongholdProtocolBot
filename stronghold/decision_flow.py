@@ -135,7 +135,25 @@ def is_equal_damage_scan(question: str) -> bool:
     return bool(_DAMAGE_PARITY.search(question) and (_RELATION_QUERY.search(question) or asks_layer_count(question)))
 
 
+def conversion_ratio(question: str) -> bool:
+    """Compare a supplied damage share or multiplier without inventing a fight."""
+    if not (("转" in question or "副盟约" in question or "副约" in question)
+            and _KJERAG.search(question) and _VICTORIA.search(question)):
+        return False
+    if re.search(r"总伤|累计伤害|整场|全场|全队|战斗窗口|技能期|技能倍率|实战|实际输出|模拟|秒伤|dps|"
+                 r"多长时间|多久|(?:几|多少|\d+)秒|时间轴|击杀|首开|几次|装备格|合成|能否转|能不能转",
+                 question, re.I):
+        return False
+    threshold = _CROSSOVER.search(question) or re.search(r"临界|持平|相等", question)
+    if threshold and re.search(r"寒冷.{0,12}(?:覆盖|伤害占|占比)", question):
+        return True
+    return bool(re.search(r"增伤|倍率|基准伤害", question)
+                and (threshold or re.search(r"哪[个边方种]更?高|谁更?高|只(?:比较?|看|算)|纯倍率", question)))
+
+
 def is_battle_damage_comparison(question: str) -> bool:
+    if conversion_ratio(question):
+        return False
     if _INPUT_ASSUMPTION.search(question) and len(_OUTCOME_INPUT.findall(question)) >= 2:
         return False
     if _FIGHT_OUTPUT.search(question) and (_TRADEOFF.search(question) or _CROSSOVER.search(question)):
@@ -147,7 +165,7 @@ def is_battle_damage_comparison(question: str) -> bool:
 
 
 def is_secondary_conversion_comparison(question: str) -> bool:
-    return bool(
+    return conversion_ratio(question) or bool(
         ("转" in question or "副盟约" in question)
         and _TRADEOFF.search(question) and _KJERAG.search(question) and _VICTORIA.search(question)
     )
@@ -156,7 +174,7 @@ def is_secondary_conversion_comparison(question: str) -> bool:
 def open_build_choice(question: str) -> bool:
     """A choice of combat investments, with no narrower outcome specified."""
     text = re.sub(r"\s+", "", question)
-    if not _TRADEOFF.search(text) or _HIT_ONLY.search(text):
+    if not _TRADEOFF.search(text) or _HIT_ONLY.search(text) or conversion_ratio(text):
         return False
     if re.search(r"原文|定义|机制|区别是什么|如何触发|什么效果|能否激活|能不能|怎么合成|"
                  r"只(?:想|需要)?(?:比较|看|问|算|查|要|给|考虑)|不(?:用|要|必|需要)(?:算|模拟|仿真)|"
@@ -184,6 +202,7 @@ def requires_event_experiment(question: str) -> bool:
     if (
         _INPUT_ASSUMPTION.search(question) and len(_OUTCOME_INPUT.findall(question)) >= 2
         or _HIT_ONLY.search(question) and not _DAMAGE_RESEARCH.search(question)
+        or conversion_ratio(question)
     ):
         return False
     if (

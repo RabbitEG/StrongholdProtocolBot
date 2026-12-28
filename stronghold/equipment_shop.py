@@ -36,7 +36,7 @@ SCHEMA = {
 GUIDE = """
 普通商店刷新找装备（含电话、寻呼等装备本身）用 lookup_ban_pool，例 {"query":{"equipment_shop":{"target":"精准狙击镜","level":4,"rows":[5,10,20]}}}。
 每个本数分别算，问最优本数比较所有可刷本数。未告知 Ban 时留空；已知禁用或未禁放外层 known_banned / known_active。问进阶填基础名和还差的 copies 数。missed_rows 只填此前同池未中次数。p_override 只用玩家明确给的概率。
-明确这是假设库存固定的社区模型估算，不能说是官服掉率。报单刷、平均还要几刷、50%/90%分位和指定刷数累计概率。平均刷数不等于保底。只计算刷出机会，多件按每次出现都买走、不回池，实际买得起还要另核预算。按 distribution 说明分布，不能把未知 Ban 的平均概率再取倒数。需画图时各档用同一 plot，rows 含玩家关心的刷数。程序按本题实算生成图表，无需手抄。遇到刷不到的情况说明 reason。与使用装备获得干员的 item_draw 区分。
+明确这是假设库存固定的社区模型估算，不能说是官服掉率。报单刷、平均还要几刷、50%/90%分位和指定刷数累计概率。平均刷数不等于保底。只计算刷出机会，多件按每次出现都买走、不回池，实际买得起还要另核预算。按 distribution 说明分布，不能把未知 Ban 的平均概率再取倒数。p_range 是不同可能开局之间的差异，同一局空刷不消耗库存。问首次在哪一刷出现时展示 pmf，可同时给累计 cdf，勿只写平均或给别的本数。需画图时各档用同一 plot，rows 含玩家关心的刷数。程序按本题实算生成图表，无需手抄。遇到刷不到的情况说明 reason。与使用装备获得干员的 item_draw 区分。
 """
 _SOURCE = "https://github.com/sganggs/Stronghold-Protocol/blob/8c3c6696019b86a3c2340ff0382a557762913ea2/"
 SHOP_CONFIG_SOURCE = {
@@ -85,8 +85,10 @@ _TABLE = re.compile(
 
 
 def _distribution(q):
-    exact = re.search(r"恰(?:好|在)|刚好|正好|每一刷才|pmf", q, re.I)
-    cumulative = re.search(r"累计|累积|以内|刷内|cdf", q, re.I)
+    exact = re.search(r"恰(?:好|在)|刚好|正好|每一刷才|(?:最后|最末|末)一?(?:刷|次|回)才|第[几哪一二三四五六七八九十百0-9]+(?:刷|次|回)才|pmf", q, re.I)
+    cumulative = re.search(r"累计|累积|以内|[刷次回]内|cdf", q, re.I)
+    if re.search(r"(?:首次|第一次|头一回).{0,12}第[几哪]|第[几哪].{0,8}(?:首次|第一次|头一回)", q):
+        exact = True
     return ("both" if cumulative else "pmf") if exact else "cdf"
 
 
@@ -107,12 +109,19 @@ def with_plot(arguments, question):
     if table is False:
         shop.pop("table", None)
     skip_distribution = re.search(r"(?:不用|不要|无需|不必|不需要|别|不想|不再)(?:看|给)?分布", q)
+    requested = _distribution(q)
+    if choice is None and re.search(r"画出来|画一下|都画|也画", q) and not re.search(r"不画|别画|不用画|不要画", q):
+        choice = True
     if choice is False or (choice is None and (table or skip_distribution)):
         if table:
-            shop.setdefault("table", _distribution(q))
+            shop.setdefault("table", requested)
+            if requested == "both" and shop["table"] in ("cdf", "pmf"):
+                shop["table"] = "both"
         shop["plot"] = "off"
-    elif "plot" not in shop and (choice or "分布" in q):
-        shop["plot"] = _distribution(q)
+    elif choice or "分布" in q:
+        shop.setdefault("plot", requested)
+        if choice and requested == "both" and shop["plot"] in ("cdf", "pmf") and not table:
+            shop["plot"] = "both"
     elif table is not False:
         return arguments
     return json.dumps(args, ensure_ascii=False)
@@ -319,12 +328,15 @@ def calculate(spec, compiler, states, data, mode):
     left = max(0,item.get("copies",0)-held.get(target,0))
     result = dict(target=target, level=level, item_slots=1, tier=tier, copies=k, missed_rows=missed,
                   stock_left=left, stock_cap=item.get("copies"), same_tier_names=choices[tier],
-                  assumptions="普通整页刷新，一次一个新装备格。从下一刷起算，含命中那次。其余库存、等级及禁用固定，每次刷出目标都买走且不返还，未核购买预算。")
+                  assumptions=("普通整页刷新，一次一个新装备格。从下一刷起算，含命中那次。"
+                               "同局禁用、本数和其他库存固定，空刷不扣库存。"
+                               + ("每次刷出目标都买走且不返还。" if k > 1 else "首次出现即停止。")
+                               + "未核购买预算。"))
     if present:
         result["item_taken"] = {name: n for name, n in held.items() if n}
         if plot != "off":
             result["plot"] = plot
-        else:
+        if "table" in spec:
             result["table"] = spec["table"]
     reason = None
     if item.get("excluded"):
@@ -355,6 +367,8 @@ def calculate(spec, compiler, states, data, mode):
             result["operator_taken"] = {name: n for name, n in spec["operator_taken"].items() if n}
         result.update(states=worlds,model="社区模拟器假设，非官服实测。按可抽干员剩余张数决定等阶，再在该阶有库存的装备名称中等概率选一件。")
     result.update(_wait(rates, missed, k, rows, plot=plot != "off"))
+    if len(rates) > 1:
+        result["p_range_scope"] = "不同可行禁用局之间的单刷概率范围。局内空刷不会改变该局概率，禁用未知时按各局条件加权。"
     result["possible"] = result["never"] < 1
     if result["never"]:
         result["reason"] = "部分或全部可能开局的目标概率为零，无有限的无条件等待期望"

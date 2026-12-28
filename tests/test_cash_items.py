@@ -32,6 +32,8 @@ class CashItems(unittest.TestCase):
         self.assertNotIn("round_no", r)
         self.assertIn("没有证明官服", r["scope"])
         self.assertEqual([x["amount"] for x in r["rows"]], list(range(2,13)))
+        self.assertEqual([x["minimum"] for x in r["thresholds"] if x["split_minus_merged"] > 0], list(range(3,8)))
+        self.assertEqual([x["minimum"] for x in r["thresholds"] if x["split_minus_merged"] < 0], list(range(8,13)))
         for x in r["rows"]:
             n = x["amount"]
             self.assertEqual(Fraction(x["split"]["exact"]["fraction"]), Fraction(6-abs(n-7),36))
