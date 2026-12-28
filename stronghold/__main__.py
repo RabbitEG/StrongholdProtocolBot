@@ -92,16 +92,16 @@ def main() -> None:
     ask = commands.add_parser("ask", help="调用模型和本地工具处理一个问题")
     ask.add_argument("question")
     commands.add_parser("probe", help="确认 API 项目可用的模型与实际服务档位")
-    personal = commands.add_parser("chatgpt", help="个人 ChatGPT 订阅接口，仅限本机命令行")
+    personal = commands.add_parser("personal", help="个人模型（本机）")
     personal.add_argument("--profile", default="default", help="本地登录配置名")
     actions = personal.add_subparsers(dest="action", required=True)
-    login = actions.add_parser("login", help="使用浏览器登录 ChatGPT 并授权订阅用量")
+    login = actions.add_parser("login", help="在浏览器中授权个人模型")
     login.add_argument("--port", type=int, default=1455, help="本机回调端口，0 表示自动选择")
     actions.add_parser("logout", help="撤销当前登录并清除本地令牌")
     actions.add_parser("models", help="列出当前账号的可用模型")
     for action in ("probe", "ask"):
         query = actions.add_parser(action, help="测试模型" if action == "probe" else "调用本地问答和计算工具")
-        query.add_argument("--model", required=True, help="chatgpt models 返回的模型标识")
+        query.add_argument("--model", required=True, help="personal models 返回的模型标识")
         query.add_argument("--effort", default="low", choices=("low", "medium", "high", "xhigh", "max"))
         if action == "ask":
             query.add_argument("question")
@@ -137,12 +137,17 @@ def main() -> None:
     serve.add_argument("--port", type=int, default=8080)
     bridge = commands.add_parser("bridge-start", help="用统一配置启动本地 LuckyLillia 面板")
     bridge.add_argument("--webhook-port", type=int, default=8080)
-    options = parser.parse_args()
+    argv = sys.argv[1:]
+    # Keep older scripts working without advertising a second command.
+    from . import _LEGACY_PERSONAL
+    if argv and argv[0] == _LEGACY_PERSONAL:
+        argv[0] = "personal"
+    options = parser.parse_args(argv)
 
     try:
-        if options.command == "chatgpt":
-            from . import chatgpt
-            result = asyncio.run(chatgpt.run(options))
+        if options.command == "personal":
+            from .personal import run as run_personal
+            result = asyncio.run(run_personal(options))
             if isinstance(result, str):
                 print(result)
             else:

@@ -1,4 +1,4 @@
-"""Sign in with ChatGPT for a user-controlled Stronghold runtime (Linux)."""
+"""Local account authorization and credential storage for the personal model."""
 import base64
 import fcntl
 import hashlib
@@ -16,14 +16,17 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import httpx
 import jwt
 
+from . import _LEGACY_PERSONAL
 from .settings import _private_write
 
 ISSUER = "https://auth.openai.com"
 RESOURCE = "https://api.openai.com/v1"
 TOKEN_URL = ISSUER + "/api/accounts/oauth/token"
 DYNAMIC = "dynamic_agent_client"
-SCOPES = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
-PLAN = {"resource.invoke", "chatgpt.tokens.use.direct"}
+# The service defines the OAuth scopes. They are independent of the local UI name.
+_PLAN_SCOPE = "chatgpt.tokens.use.direct"
+PLAN = {"resource.invoke", _PLAN_SCOPE}
+SCOPES = f"openid profile email offline_access resource.invoke {_PLAN_SCOPE}"
 INVALID_REFRESH = {"invalid_grant", "invalid_refresh_token", "token_expired", "refresh_token_expired",
                    "refresh_token_invalidated", "refresh_token_reused"}
 
@@ -66,13 +69,13 @@ def _browser(params, port):
     with HTTPServer(("127.0.0.1", port), Callback) as server:
         host = f"127.0.0.1:{server.server_port}"
         params["redirect_uri"] = f"http://{host}/auth/callback"
-        print(f"请在浏览器打开 http://{host}{start} 继续登录 ChatGPT（五分钟内有效）。", flush=True)
+        print(f"请在浏览器打开 http://{host}{start} 继续登录个人模型（五分钟内有效）。", flush=True)
         deadline = time.monotonic() + 300
         server.timeout = 1
         Callback.timeout = 5
         while not result:
             if time.monotonic() >= deadline:
-                raise ValueError("ChatGPT 登录超时，请重新登录")
+                raise ValueError("个人模型登录超时，请重新登录")
             server.handle_request()
     return result
 
@@ -90,14 +93,33 @@ def _verify(client, token, client_id, nonce):
             raise ValueError
         return claims["sub"]
     except (jwt.PyJWTError, KeyError, TypeError, ValueError):
-        raise ValueError("ChatGPT 登录身份校验失败") from None
+        raise ValueError("个人模型登录身份校验失败") from None
 
 
-class ChatGPTSession:
+def _credential_directory():
+    parent = Path.home() / ".config" / "stronghold-protocol-bot"
+    current = parent / "personal"
+    previous = parent / _LEGACY_PERSONAL
+    if current.exists() or not previous.exists():
+        return current
+    if previous.is_symlink():
+        raise ValueError("个人模型凭据目录不能使用符号链接")
+    try:
+        info = previous.stat()
+        if not previous.is_dir() or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("个人模型凭据目录应归当前用户所有，权限应为 0700")
+        previous.rename(current)
+    except FileNotFoundError:
+        if not current.is_dir():
+            raise
+    return current
+
+
+class PersonalSession:
     def __init__(self, profile="default", *, root=None, proxy=None):
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,48}", profile):
             raise ValueError("配置名限 1～48 个英文字母、数字、下划线或短横线")
-        self.root = root or Path.home() / ".config" / "stronghold-protocol-bot" / "chatgpt"
+        self.root = root or _credential_directory()
         self.path = self.root / (profile + ".json")
         self.proxy = proxy
 
@@ -105,7 +127,7 @@ class ChatGPTSession:
     def _locked(self):
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         if self.root.is_symlink() or self.root.stat().st_uid != os.getuid() or self.root.stat().st_mode & 0o077:
-            raise ValueError("ChatGPT 凭据目录应归当前用户所有，权限应为 0700")
+            raise ValueError("个人模型凭据目录应归当前用户所有，权限应为 0700")
         # Lock the directory, not the credential inode replaced by each atomic write.
         fd = os.open(self.root, os.O_RDONLY | os.O_DIRECTORY)
         try:
@@ -113,7 +135,7 @@ class ChatGPTSession:
             record = {}
             if self.path.exists():
                 if self.path.is_symlink() or self.path.stat().st_mode & 0o077:
-                    raise ValueError("ChatGPT 凭据文件权限应为 0600")
+                    raise ValueError("个人模型凭据文件权限应为 0600")
                 record = json.loads(self.path.read_text(encoding="utf8"))
             yield record
         finally:
@@ -134,18 +156,18 @@ class ChatGPTSession:
                     error = error.get("code")
                 if error in INVALID_REFRESH:
                     self._forget(identity)
-                    raise ValueError("ChatGPT 授权已失效，请重新登录")
-            raise ValueError(f"ChatGPT 授权请求失败（HTTP {response.status_code}）")
+                    raise ValueError("个人模型授权已失效，请重新登录")
+            raise ValueError(f"个人模型授权请求失败（HTTP {response.status_code}）")
         return response.json()
 
     def _store_tokens(self, identity, tokens):
         scopes = tokens.get("scope", identity.get("scope", ""))
         if not PLAN.issubset(scopes.split()):
             self._save(dict(client_id=identity["client_id"], subject=identity["subject"], needs_consent=True))
-            raise ValueError("尚未允许使用 ChatGPT 订阅额度，请重新登录并授权")
+            raise ValueError("尚未允许使用个人模型订阅额度，请重新登录并授权")
         if (str(tokens.get("token_type")).lower() != "bearer" or not tokens.get("access_token")
                 or not tokens.get("refresh_token") or int(tokens.get("expires_in", 0)) <= 0):
-            raise ValueError("ChatGPT 授权响应缺少有效的凭据或有效期")
+            raise ValueError("个人模型授权响应缺少有效的凭据或有效期")
         self._save(dict(identity, scope=scopes, access_token=tokens["access_token"],
                         refresh_token=tokens["refresh_token"], expires_at=time.time() + int(tokens["expires_in"])))
 
@@ -168,10 +190,10 @@ class ChatGPTSession:
             params["prompt"] = "consent"
         callback = _browser(params, port)
         if "error" in callback or not callback.get("code"):
-            raise ValueError("ChatGPT 登录已取消或未获授权")
+            raise ValueError("个人模型登录已取消或未获授权")
         issued = callback.get("client_id", current.get("client_id"))
         if not issued or issued == DYNAMIC or issued != current.get("client_id", issued):
-            raise ValueError("ChatGPT 登录未返回匹配的客户端编号")
+            raise ValueError("个人模型登录未返回匹配的客户端编号")
         with self._locked() as latest, httpx.Client(proxy=self.proxy, timeout=20) as client:
             if latest != current:
                 raise ValueError("登录期间凭据已变动，请重新登录")
@@ -179,13 +201,13 @@ class ChatGPTSession:
                                     code=callback["code"], code_verifier=verifier, redirect_uri=params["redirect_uri"])
             subject = _verify(client, tokens.get("id_token", ""), issued, params["nonce"])
             if current and current["subject"] != subject:
-                raise ValueError("ChatGPT 账号与当前配置不匹配")
+                raise ValueError("个人模型账号与当前配置不匹配")
             self._store_tokens(dict(client_id=issued, subject=subject, id_token=tokens["id_token"]), tokens)
 
     def access_token(self):
         with self._locked() as record:
             if not record.get("refresh_token") or not PLAN.issubset(record.get("scope", "").split()):
-                raise ValueError("请先运行 chatgpt login 登录并授权使用 ChatGPT 订阅")
+                raise ValueError("请先运行 personal login 授权个人模型")
             if record["expires_at"] > time.time() + 60:
                 return record["access_token"]
             with httpx.Client(proxy=self.proxy, timeout=20) as client:

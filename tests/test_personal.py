@@ -1,4 +1,6 @@
 import base64
+import io
+from contextlib import redirect_stdout
 import hashlib
 import json
 import os
@@ -17,17 +19,64 @@ import httpx
 import jwt
 from cryptography.hazmat.primitives.asymmetric import rsa
 
-from stronghold import chatgpt, chatgpt_auth as auth
+from stronghold import _LEGACY_PERSONAL, personal, _personal_auth as auth
 from stronghold.probability import DRAW_TOOL, calculate_draw_probability
 from stronghold.providers import IncompleteModelResponse, with_reasoning_effort
 from stronghold.settings import make_provider
+
+
+class PersonalInterfaceTests(unittest.TestCase):
+    def test_command_help(self):
+        from stronghold import __main__
+        for args in ([], ["personal"], [_LEGACY_PERSONAL], ["personal", "probe"]):
+            out = io.StringIO()
+            with patch.object(__main__, "load_config"), patch("sys.argv", ["bot", *args, "--help"]), \
+                    redirect_stdout(out), self.assertRaises(SystemExit) as result:
+                __main__.main()
+            self.assertEqual(result.exception.code, 0)
+            self.assertIn("personal", out.getvalue())
+            self.assertNotIn(_LEGACY_PERSONAL, out.getvalue().lower())
+
+    def test_previous_import(self):
+        from importlib import import_module
+        previous = import_module("stronghold." + _LEGACY_PERSONAL)
+        self.assertIs(getattr(previous, "open_" + _LEGACY_PERSONAL), personal.open_personal)
+
+    def test_move_whole_profile_directory_once(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(Path, "home", return_value=Path(folder)):
+            parent = Path(folder) / ".config" / "stronghold-protocol-bot"
+            previous = parent / _LEGACY_PERSONAL
+            previous.mkdir(mode=0o700, parents=True)
+            (previous / "host-id").write_text("device")
+            (previous / "work.json").write_text("{}")
+            session = personal.PersonalSession("work")
+            self.assertEqual(session.root, parent / "personal")
+            self.assertEqual(session.path.read_text(), "{}")
+            self.assertEqual((session.root / "host-id").read_text(), "device")
+            self.assertFalse(previous.exists())
+            self.assertEqual(personal.PersonalSession().root, session.root)
+
+    def test_migration_does_not_follow_links(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(Path, "home", return_value=Path(folder)):
+            parent = Path(folder) / ".config" / "stronghold-protocol-bot"
+            parent.mkdir(parents=True)
+            (parent / _LEGACY_PERSONAL).symlink_to(folder)
+            with self.assertRaisesRegex(ValueError, "符号链接"):
+                personal.PersonalSession()
+
+    def test_missing_login_hint(self):
+        with tempfile.TemporaryDirectory() as folder:
+            session = personal.PersonalSession(root=Path(folder))
+            with self.assertRaisesRegex(ValueError, "personal login") as error:
+                session.access_token()
+            self.assertNotIn(_LEGACY_PERSONAL, str(error.exception).lower())
 
 
 class LoginTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.session = auth.ChatGPTSession(root=Path(tmp.name))
+        self.session = auth.PersonalSession(root=Path(tmp.name))
         self.private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
         self.tokens = dict(scope=auth.SCOPES, token_type="Bearer", refresh_token="rotate", expires_in=3600,
                            access_token="test-access")
@@ -147,7 +196,9 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.requests = []
         self.events = []
-        self.session = auth.ChatGPTSession()
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.session = auth.PersonalSession(root=Path(temp.name))
         self.session.access_token = lambda: "plan-only"
         handler = self.handle
 
@@ -185,19 +236,19 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
                             content=[dict(type="output_text", text=text, annotations=[])])]))
 
     async def test_probe_and_account_models(self):
-        self.assertEqual(await chatgpt.models(self.session), {"test": "Test"})
+        self.assertEqual(await personal.models(self.session), {"test": "Test"})
         self.reply("OK")
-        async with chatgpt.open_chatgpt(self.session, "test") as provider:
+        async with personal.open_personal(self.session, "test") as provider:
             report = await with_reasoning_effort(provider, "medium").probe()
-            self.assertEqual(report["provider"], "chatgpt")
+            self.assertEqual(report["provider"], "personal")
             self.assertEqual(report["reply"], "OK")
         self.assertEqual(self.requests[0]["reasoning"], {"effort": "medium"})
 
     async def test_personal_ask(self):
         self.reply("你好，博士。")
         opts = SimpleNamespace(profile="default", action="ask", model="test", effort="low", question="你好")
-        with patch.object(chatgpt, "ChatGPTSession", return_value=self.session):
-            self.assertEqual(await chatgpt.run(opts), "你好，博士。")
+        with patch.object(personal, "PersonalSession", return_value=self.session):
+            self.assertEqual(await personal.run(opts), "你好，博士。")
         self.assertEqual(len(self.requests), 1)
 
     async def test_tool_round_trip(self):
@@ -205,7 +256,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
                     id="fc1", status="completed", arguments=json.dumps(dict(population=10, targets=2, draws=3)))
         self.events.append(("response.completed", [call]))
         self.reply("53.33%")
-        async with chatgpt.open_chatgpt(self.session, "test") as provider:
+        async with personal.open_personal(self.session, "test") as provider:
             history = [dict(role="user", content="无放回抽取")]
             turn = await provider.request("计算", history, [DRAW_TOOL])
             self.assertEqual(self.requests[0]["tools"][0]["tools"], [DRAW_TOOL])
@@ -219,7 +270,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_no_fallback_or_partial_success(self):
         self.events = [("response.failed", []), ("", []), ("response.incomplete", [])]
-        async with chatgpt.open_chatgpt(self.session, "test") as provider:
+        async with personal.open_personal(self.session, "test") as provider:
             with self.assertRaisesRegex(RuntimeError, "额度"):
                 await provider.probe()
             for _ in range(2):
@@ -229,7 +280,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_unavailable_model_and_qq_config(self):
         with self.assertRaisesRegex(ValueError, "没有该模型"):
-            async with chatgpt.open_chatgpt(self.session, "hidden"):
+            async with personal.open_personal(self.session, "hidden"):
                 self.fail("hidden model")
         with self.assertRaises(ValueError):
-            make_provider(values={"MODEL_PROVIDER": "chatgpt"})
+            make_provider(values={"MODEL_PROVIDER": "personal"})

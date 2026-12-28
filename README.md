@@ -174,26 +174,28 @@ python -m stronghold ask '普通和精锐的红蒂 S3 对克莱门莎 S3 怎么�
 | 轮换 OpenAI 项目密钥 | 重跑 `set-secret OPENAI_API_KEY` |
 | 改用 DeepSeek | `MODEL_PROVIDER=deepseek`，通过 `set-secret DEEPSEEK_API_KEY` 保存密钥，模型可选择 `deepseek-flash` 或 `deepseek-v4-pro` |
 
-保存 `.env` 后用 `probe` 核实模型，再重启机器人服务加载新配置。默认 OpenAI 请求使用 `gpt-6.2-sol`、`default` 标准档位和 `max` 推理。`probe` 显示实际档位、推理强度及 token 用量。服务日志记录每轮接口、检索命中数、计算次数和答复是否因缺少结果而停下。ChatGPT 订阅和 API 账单分别管理。 [OpenAI 推理设置](https://developers.openai.com/api/docs/guides/deployment-checklist#set-up-reasoningeffort) · [OpenAI API 账单说明](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform) · [DeepSeek 模型](https://api-docs.deepseek.com/api/create-chat-completion/)
+保存 `.env` 后用 `probe` 核实模型，再重启机器人服务加载新配置。默认 OpenAI 请求使用 `gpt-6.2-sol`、`default` 标准档位和 `max` 推理。`probe` 显示实际档位、推理强度及 token 用量。服务日志记录每轮接口、检索命中数、计算次数和答复是否因缺少结果而停下。个人订阅和 API 账单分别管理。 [OpenAI 推理设置](https://developers.openai.com/api/docs/guides/deployment-checklist#set-up-reasoningeffort) · [DeepSeek 模型](https://api-docs.deepseek.com/api/create-chat-completion/)
 
 部署配置集中在权限为 `0600` 的 `.env`。字段见 [.env.example](.env.example)。QQ 密码仅在配置中保存，小号登录仍由本人在 LuckyLillia 面板扫码完成。`bridge-start` 将面板密码和授权令牌同步到 LuckyLillia 要求的本地运行文件，并启动桥接。
 
-## 个人 ChatGPT 接口
+## 个人模型
+
+本机使用订阅额度，群聊配置不受影响。
 
 ```bash
-python -m stronghold chatgpt login
-python -m stronghold chatgpt models
+python -m stronghold personal login
+python -m stronghold personal models
 # 将 MODEL 替换为上一步列出的模型标识
-python -m stronghold chatgpt probe --model MODEL
-python -m stronghold chatgpt ask --model MODEL "10 张里有 2 张目标牌，不放回抽 3 张，至少中一张的概率是多少？"
-python -m stronghold chatgpt logout
+python -m stronghold personal probe --model MODEL
+python -m stronghold personal ask --model MODEL "10 张里有 2 张目标牌，不放回抽 3 张，至少中一张的概率是多少？"
+python -m stronghold personal logout
 ```
 
 登录时用浏览器打开终端给出的本机地址。远程使用时先以 `ssh -L 1455:127.0.0.1:1455 用户名@主机` 连接本人控制的服务器，再在该终端运行登录命令。端口冲突时可用 `login --port 1456` 并相应调整转发端口。请勿转发登录链接或回调地址。
 
-授权后，OpenAI 会收到本次提问、相关资料和工具结果。凭据保存在 `~/.config/stronghold-protocol-bot/chatgpt/`，仅当前用户可读写。可用 `chatgpt --profile 名称 login` 保存不同工作区的授权，在其他子命令前指定同一配置名。退出会尝试撤销会话并清除本地令牌。用量限制和连接权限可在 ChatGPT 设置中管理。
+授权后，服务方会收到本次提问、相关资料和工具结果。凭据保存在 `~/.config/stronghold-protocol-bot/personal/`，仅当前用户可读写。可用 `personal --profile 名称 login` 保存不同工作区的授权，在其他子命令前指定同一配置名。退出会尝试撤销会话并清除本地令牌。用量和连接权限可在账号设置中查看。
 
-`probe` 和 `ask` 会使用订阅额度，默认推理强度为 `low`，可用 `--effort` 调整。提问使用本地分流、资料库和计算工具，不读取群聊记录，不启用联网检索，不自动改用其他付费接口。连接沿用 `OPENAI_PROXY_URL`。Python 调用可用 `async with open_chatgpt(ChatGPTSession(), model) as provider` 获取与现有 `ModelProvider` 兼容的实例，两个名称均可从 `stronghold.chatgpt` 导入。
+`probe` 和 `ask` 会使用订阅额度，默认推理强度为 `low`，可用 `--effort` 调整。提问使用本地分流、资料库和计算工具，不读取群聊记录，不启用联网检索，不自动改用其他付费接口。连接沿用 `OPENAI_PROXY_URL`。Python 调用可用 `async with open_personal(PersonalSession(), model) as provider` 获取与现有 `ModelProvider` 兼容的实例，两个名称均可从 `stronghold.personal` 导入。
 
 ## 小号接入步骤
 
