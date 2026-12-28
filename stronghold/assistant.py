@@ -707,7 +707,12 @@ def _computed_cases(
         trials = result.get("alternatives") or result.get("first") or ()
         return name, {condition_key([arguments, t.get("option", t.get("after"))]) for t in trials} or {arguments}
     if name == collection.NAME:
-        return name, {condition_key([arguments, c["pursue"], c["credits"]]) for c in result["cases"]}
+        keys = {condition_key([arguments, c["pursue"], c["credits"]]) for c in result["cases"]}
+        for group in result.get("search", {}).get("groups", []):
+            keys.update(condition_key([arguments, group["credits"], row["upgrades"], row["farm"]])
+                        for row in group["verified"] if row["farm"] or row["upgrades"] !=
+                        [s["round_no"] for s in result["schedule"] if s["upgrade"] or s["level"] != s["opening"]])
+        return name, keys
     if name == round_hunt.NAME:
         keys = {condition_key([arguments, t["action"]]) for t in result.get("first", ())}
         keys.update(condition_key([arguments, t["buy_by"]]) for t in result.get("windows", ())
@@ -2871,7 +2876,8 @@ class Assistant:
         if (draw_item or code_query) and not any(tool["name"] == BAN_TOOL_NAME for tool in available_tools):
             available_tools = [*available_tools, BAN_POOL_TOOL]
         if collecting:
-            instructions += ("\n从开局尽早拿齐干员，先核实全员留池。未给禁用可明确选代表局。用 plan_collection 同批对照"
+            instructions += ("\n从开局尽早拿齐干员，先核实全员留池。未给禁用可明确选代表局。用 plan_collection 首批传一个基准日程，开放问题默认 search=true，题设固定路线用 false。"
+                             "尽快用 fastest，限期概率用 by_deadline。搜索会动首个和后续升本点，比较低本手刷对子和看牌再升，勿逐条重复调用。另对照"
                              "快升和留钱补战力再升，给可行的逐轮操作。比较第3、9、11轮补战力本人拿赏与未拿的净影响，"
                              "未知击倒率不平均，不保证第11轮有悬赏。按本数决定何时碰精，实付最后一张，免费三选一补缺后更新后续集齐率。"
                              "不能只在末尾附单次命中率。若自写程序也要把这些事件并入同一条路径。")
@@ -3561,6 +3567,8 @@ class Assistant:
                                               "随机未揭晓用guarantee，不得提前按好结果行动。不知道概率不取平均。")
                     if collection.NAME in completed:
                         turn_instructions += ("\nplan_collection 每组 complete 从第1轮起累计。pursue 只控制是否顺路另买最后一张，"
+                                              "search.groups 分赏金条件，verified 才是独立复验。给首个升本点的早晚对照，区分凑对、晋升和最终集齐。"
+                                              "看牌建议要读 on_offer 分组，不能用固定日程冒充。不同情景不可提前知道赏金。只在实测范围内推荐。"
                                               "自然合成仍生效。free_target 是至少免费补到一名目标的局占比。赏金是条件对照，不是实战击倒率。"
                                               "用实际过渡开销、保留金和条件集齐率判断值不值得，接近抽样误差的差别不可定胜负。")
                     if round_hunt.NAME in completed:
@@ -3936,6 +3944,9 @@ class Assistant:
                 if (collecting and not (partial or alternative or reviewed_batches)
                         and (collection.NAME in completed or len(named_operators) >= 3)):
                     collection_note = collection.review(answer_text, collection.NAME in completed)
+                    if not collection_note and any(n == collection.NAME and r.get("search") for n,r in tool_results):
+                        if not re.search(r"晚升|早升|推迟|晚一轮|晚一回合|留一本|停一本|低本|多留一轮|延后|升本对照|collection-search", answer_text):
+                            collection_note = "已有升本时机搜索。请用复验数据解释早升与低本找对子对最终集齐的影响，没拉开差距就说明。"
                     suggest(collection_note)
 
                 trial_issue = ""
@@ -4479,6 +4490,8 @@ class Assistant:
                             result = {"error": str(exc)}
                     else:
                         tool_arguments = call.arguments
+                        if collecting and call.name == collection.NAME:
+                            save_arguments = tool_arguments = collection.search_arguments(tool_arguments, question, tool_results)
                         if call.name == BAN_TOOL_NAME:
                             save_arguments = tool_arguments = equipment_shop.with_plot(tool_arguments, question)
                         if call.name == BATTLE_NAME and (training.values or axis_only or scope.conditions.description or item_grades or default_position or support_range

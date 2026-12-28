@@ -106,4 +106,5 @@ class WorkflowTest(IsolatedAsyncioTestCase):
         self.assertIn("补战力",first["instructions"])
         result = next(x for x in provider.requests[1]["history"] if x.get("call_id") == "recruit")
         self.assertIn("free_target",result["output"])
+        self.assertIn("verified",result["output"])
         self.assertIn("核对逐轮拿人方案",provider.requests[2]["instructions"])

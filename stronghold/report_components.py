@@ -2786,7 +2786,31 @@ def _collection(result):
     note = ("、".join(result["targets"]) + f"各一张。过渡预算为{fighters or '零'}。"
             + (f"条件到账为{income}，不保证击倒。" if income else "")
             + f"每组{result['trials']}局。顺碰会另买最后一张，不追也可自然晋升。")
-    return [_table("collection-" + _digest(result), title + " · 累计集齐率", ["轮次", *heads], rows, note)]
+    if result.get("conditional_only"):
+        note += "无赏金时此日程不可行。"
+    tables = [_table("collection-" + _digest(result), title + " · 累计集齐率", ["轮次", *heads], rows, note)]
+    for group in result.get("search", {}).get("groups", ()):
+        if not group["verified"]:
+            continue
+        rows = []
+        for case in group["verified"]:
+            dates = "/".join(map(str, case["upgrades"])) or "不升"
+            rows.append([dates, "主动找" if case["farm"] else "自然排", f"{case['free_target']:.1%}",
+                         f"{case['mean_turn']:.2f}", f"{case['complete'][-1]:.1%}"])
+        rule = group.get("on_offer")
+        if rule:
+            rows.append([f"第{rule['round']}轮看牌", "主动找" if rule["farm"] else "自然排", "—",
+                         f"{rule['mean_turn']:.2f}", f"{rule['complete'][-1]:.1%}"])
+        cash = "、".join(f"第{r}轮+{v}" for r, v in group["credits"].items()) or "无赏金"
+        limit = len(schedule)
+        summary = ("、".join(result["targets"]) + "各一张。过渡预算为" + (fighters or "零")
+                   + f"。逐行独立于初筛复验{result['trials']}局，未齐按第{limit+1}轮记。免费补人指至少补到一名目标。")
+        if rule:
+            summary += f"自然排见持牌同名时第{rule['late'][0]}轮升，否则第{rule['early'][0]}轮升。"
+        tables.append(_table("collection-search-" + _digest([result["targets"], schedule, group]),
+                             f"升本对照 · {result['economy']} · {cash}",
+                             ["升本轮", "对子", "免费补人", "均轮", f"{limit}轮齐"], rows, summary))
+    return tables
 
 
 def _round_hunt(result):
