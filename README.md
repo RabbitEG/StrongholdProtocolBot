@@ -170,6 +170,7 @@ python -m stronghold ask '普通和精锐的红蒂 S3 对克莱门莎 S3 怎么�
 
 | 操作 | `.env` 中修改的变量 |
 | --- | --- |
+| 使用个人模型 | `MODEL_PROVIDER=personal`，通过 `python -m stronghold personal login` 授权 |
 | 使用 OpenAI | `MODEL_PROVIDER=openai`，通过 `python -m stronghold set-secret OPENAI_API_KEY` 保存项目密钥 |
 | 轮换 OpenAI 项目密钥 | 重跑 `set-secret OPENAI_API_KEY` |
 | 改用 DeepSeek | `MODEL_PROVIDER=deepseek`，通过 `set-secret DEEPSEEK_API_KEY` 保存密钥，模型可选择 `deepseek-flash` 或 `deepseek-v4-pro` |
@@ -180,7 +181,7 @@ python -m stronghold ask '普通和精锐的红蒂 S3 对克莱门莎 S3 怎么�
 
 ## 个人模型
 
-本机使用订阅额度，群聊配置不受影响。
+个人模型与 OpenAI 共用 Bot 的路由、资料检索、工具、群权限、推理和服务档位规则。登录只建立授权，不会切换任何群的模型。可用型号、服务档位和额度以所选账号实际支持为准。
 
 ```bash
 python -m stronghold personal login
@@ -195,7 +196,9 @@ python -m stronghold personal logout
 
 授权后，服务方会收到本次提问、相关资料和工具结果。凭据保存在 `~/.config/stronghold-protocol-bot/personal/`，仅当前用户可读写。可用 `personal --profile 名称 login` 保存不同工作区的授权，在其他子命令前指定同一配置名。退出会尝试撤销会话并清除本地令牌。用量和连接权限可在账号设置中查看。
 
-`probe` 和 `ask` 会使用订阅额度，默认推理强度为 `low`，可用 `--effort` 调整。提问使用本地分流、资料库和计算工具，不读取群聊记录，不启用联网检索，不自动改用其他付费接口。连接沿用 `OPENAI_PROXY_URL`。Python 调用可用 `async with open_personal(PersonalSession(), model) as provider` 获取与现有 `ModelProvider` 兼容的实例，两个名称均可从 `stronghold.personal` 导入。
+`personal ask` 和 `personal probe` 使用常规问答和检测流程，可用 `--model`、`--effort`、`--tier` 临时覆盖。服务器设 `MODEL_PROVIDER=personal` 后，普通 `ask`、`probe`、`route` 和群服务都能使用这份授权。模型、推理和服务档位缺省沿用 OpenAI 的配置，也可单独设置 `PERSONAL_MODEL`、`PERSONAL_REASONING_EFFORT` 和 `PERSONAL_SERVICE_TIER`。`PERSONAL_PROFILE` 指定服务器使用的登录配置，默认 `default`。联网由已有资料模式控制。
+
+群内用 `/config model` 选择个人模型，或用 `/ask -provider personal -model sol -reason high 问题` 只切换本题。使用个人模型时，选择 Sol、Astra 或同系列型号会保留当前授权。可用 `-provider openai` 明确选择 API。Python 调用可用 `async with open_personal(PersonalSession(), model) as provider` 获取与现有 `ModelProvider` 兼容的实例，两个名称均可从 `stronghold.personal` 导入。
 
 ## 小号接入步骤
 

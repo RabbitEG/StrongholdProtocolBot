@@ -6,9 +6,9 @@ sol = Sol 模式 · GPT-6.2 Sol High 标准档
 deepseek = 全 DeepSeek · DeepSeek V4.1 Flash High
 astra = Astra 模式 · GPT-6.3 Astra High 标准档
 也可不用预设，直接指定 provider、model、reasoning。以下是允许的字段与取值，开关用字符串 on 或 off。
-provider（模型供应商） openai / deepseek
-model（模型） openai 用 gpt-6.2-sol / gpt-6.1-terra / gpt-6-luna / gpt-6.3-astra，deepseek 用 deepseek-flash / deepseek-v4-pro
-reasoning（推理档位） OpenAI none / minimal / low / medium / high / xhigh / max。DeepSeek high / max
+provider（模型供应商） openai / deepseek / personal
+model（模型） openai 用 gpt-6.2-sol / gpt-6.1-terra / gpt-6-luna / gpt-6.3-astra，deepseek 用 deepseek-flash / deepseek-v4-pro，personal 用 gpt-6.2-sol / gpt-6.1-terra / gpt-6-luna / gpt-6.3-astra
+reasoning（推理档位） OpenAI none / minimal / low / medium / high / xhigh / max。DeepSeek high / max。个人模型 none / minimal / low / medium / high / xhigh / max
 tier（服务档位） default / fast / priority / ultrafast
 thinking（思考开关） on / off
 workers（仿真进程数） 1–64
@@ -18,6 +18,6 @@ jev_skill_intent（Jev 技能识别） on / off
 citations（引用展示） on / off
 image_limit（每条消息图片数量） 1–6
 command_scheme（指令方案） slash_direct / slash_mention / hash_direct / hash_mention
-tier 仅适用于 OpenAI，Sol 和 Astra 预设均使用 default。thinking 仅适用于 DeepSeek，off 时不使用推理档位。workers、image_limit 用整数。
+tier 适用于 OpenAI 和 personal，Sol 和 Astra 预设均使用 default。thinking 仅适用于 DeepSeek，off 时不使用推理档位。workers、image_limit 用整数。
 mode 的 local 为本地资料，online 使用部署允许的联网检索。jev 的 model 由主模型分流，local 为本地分流，shadow 为 Jev 对照，jev 为优先 Jev。默认优先 model。
 例子 {"preset":"deepseek","citations":"on","image_limit":2}

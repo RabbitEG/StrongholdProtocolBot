@@ -41,7 +41,7 @@ _IMAGE_LIMIT_KEY = "QQ_REPORT_IMAGE_LIMIT"
 DEFAULT_REPORT_IMAGE_LIMIT = 2
 _PROVIDER_KEY = "MODEL_PROVIDER"
 _PROVIDERS = MODEL_PROVIDERS
-PROVIDER_LABELS = {"openai": "OpenAI", "deepseek": "DeepSeek"}
+PROVIDER_LABELS = {"openai": "OpenAI", "deepseek": "DeepSeek", "personal": "个人模型"}
 _REASONING = {
     "openai": ("none", "minimal", "low", "medium", "high", "xhigh", "max"),
     "deepseek": ("high", "max"),
@@ -95,7 +95,11 @@ MODEL_PRESETS = {
     "openai": ("gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6.3-astra"),
     "deepseek": ("deepseek-flash", "deepseek-v4-pro"),
 }
-_MODEL_HINT = "可按菜单选型号，也能填写自定义 ID。OpenAI 使用 gpt- 或 o 系列，DeepSeek 使用 deepseek- 系列。"
+# The session uses the same model family and reasoning choices as the API.
+_REASONING["personal"] = _REASONING["openai"]
+_MODEL_IDS["personal"] = _MODEL_IDS["openai"]
+MODEL_PRESETS["personal"] = MODEL_PRESETS["openai"]
+_MODEL_HINT = "可按菜单选型号，也能填写自定义 ID。OpenAI 和个人模型使用 gpt- 或 o 系列，DeepSeek 使用 deepseek- 系列。"
 
 
 def preset_model(provider: str, value: str) -> str | None:
@@ -119,7 +123,7 @@ def _model_value(value: str, provider: str) -> str:
 
 def _provider_defaults(key: str) -> str:
     return " · ".join(f"{label} {DEFAULT_MODEL_SETTINGS[f'{provider.upper()}_{key}']}"
-                      for provider, label in PROVIDER_LABELS.items())
+                      for provider, label in PROVIDER_LABELS.items() if provider != "personal") + " · 个人模型沿用 OpenAI"
 
 
 @dataclass(frozen=True)
@@ -137,6 +141,10 @@ class ConfigOption:
     stored_values: Mapping[str, str] | None = None
     input_hint: str = ""
 
+    def supports(self, provider: str) -> bool:
+        family = "openai" if provider == "personal" else provider
+        return self.only_provider is None or family == self.only_provider
+
     @property
     def value_hint(self) -> str:
         if self.choices_by_provider is not None:
@@ -153,7 +161,7 @@ CONFIG_OPTIONS = {
                           parse=_model_value, input_hint="模型 ID"),
     "reasoning": ConfigOption("{prefix}_REASONING_EFFORT", "推理档位", "模型与推理", "修改当前供应商的推理档位。",
                               "high", _provider_defaults("REASONING_EFFORT"), choices_by_provider=_REASONING),
-    "tier": ConfigOption("OPENAI_SERVICE_TIER", "服务档位", "模型与推理", "仅用于 OpenAI。账号和模型需要支持所选档位。",
+    "tier": ConfigOption("{prefix}_SERVICE_TIER", "服务档位", "模型与推理", "用于 OpenAI 和个人模型。账号和模型需要支持所选档位。",
                          "default", DEFAULT_MODEL_SETTINGS["OPENAI_SERVICE_TIER"], _TIERS, only_provider="openai"),
     "thinking": ConfigOption("DEEPSEEK_THINKING", "思考开关", "模型与推理", "仅用于 DeepSeek。",
                              "on", "on" if DEFAULT_DEEPSEEK_THINKING else "off", tuple(_SWITCH),
@@ -187,7 +195,7 @@ def _setting_change(option: str, value: str, provider: str) -> tuple[str, str]:
     spec = CONFIG_OPTIONS.get(option)
     if spec is None:
         raise ConfigError("没有这个群内设置。用 /config 查看可调整项。")
-    if spec.only_provider is not None and provider != spec.only_provider:
+    if not spec.supports(provider):
         raise ConfigError(f"{option} 用于 {PROVIDER_LABELS[spec.only_provider]}。")
     if spec.parse is not None:
         value = spec.parse(value, provider)
@@ -282,7 +290,7 @@ class RuntimeConfig:
         }
         if router.skill_intent:
             info["jev_skill_intent_status"] = "Jev 已配置" if router.enabled else "未配置 Jev 密钥，使用本地解析"
-        if provider_name == "openai":
+        if provider_name in ("openai", "personal"):
             tier = provider.service_tier
             info["tier"] = tier if tier in _TIERS else "已在服务器配置"
         else:

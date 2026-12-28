@@ -230,7 +230,7 @@ class ConfigDialog:
         if value is None:
             raise ConfigError("请从当前选项里选一个。")
         if self.step == "preset":
-            self.batch = resolve_settings({"preset": value}, self.provider)
+            self.batch = resolve_settings({"preset": text if text in ("personal", "openai", "全openai", "gpt") else value}, self.provider)
         if self.step in {"workers", "image_limit"}:
             option = CONFIG_OPTIONS[self.step]
             value = option.parse(value, self.provider)

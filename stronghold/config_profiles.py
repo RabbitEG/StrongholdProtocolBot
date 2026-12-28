@@ -16,7 +16,7 @@ _PROFILE_ALIASES = {
     # Keep old settings and resumable task overrides readable.
     "luxury": "astra", "奢侈": "astra", "奢侈模式": "astra", "最奢侈": "astra",
     "高配": "astra", "高配模式": "astra",
-    "openai": "sol", "全openai": "sol", "gpt": "sol", "standard": "sol", "常规": "sol",
+    "personal": "sol", "openai": "sol", "全openai": "sol", "gpt": "sol", "standard": "sol", "常规": "sol",
     "ds": "deepseek", "dpsk": "deepseek", "deepseek全家桶": "deepseek",
 }
 _SWITCHES = {"citations", "thinking", "jev_skill_intent"}
@@ -60,16 +60,25 @@ def resolve_settings(options: dict, current: str, *, ask: bool = False) -> dict[
             raise ConfigError(f"{key} 的值无效。请按配置帮助填写。")
         explicit[key] = value.strip().lower()
     choices = {}
+    requested = explicit.get("provider", current)
     if "preset" in explicit:
-        profile = profile_key(explicit.pop("preset"))
+        preset = explicit.pop("preset")
+        profile = profile_key(preset)
         if profile not in PROFILES:
             raise ConfigError("预设可选 " + "、".join(PROFILES) + "。")
         choices.update(PROFILES[profile][1], jev="model", jev_skill_intent="off")
+        if preset == "personal" or (
+            choices["provider"] == "openai" and requested == "personal"
+            and preset not in ("openai", "全openai", "gpt")
+        ):
+            choices["provider"] = "personal"
     if "provider" in explicit:
         explicit["provider"] = _PROVIDER_ALIASES.get(explicit["provider"], explicit["provider"])
     if "model" in explicit:
         value = explicit["model"]
-        for vendor, models in MODEL_PRESETS.items():
+        preferred = explicit.get("provider", choices.get("provider", current))
+        for vendor in sorted(MODEL_PRESETS, key=lambda name: name != preferred):
+            models = MODEL_PRESETS[vendor]
             model = preset_model(vendor, value) or next(
                 (item for item in models if model_display_name(item).lower().split()[-1] == value), None)
             if model:
@@ -84,7 +93,7 @@ def resolve_settings(options: dict, current: str, *, ask: bool = False) -> dict[
     choices.update(explicit)
     provider = choices.get("provider", current)
     if provider not in MODEL_PRESETS:
-        raise ConfigError("供应商可选 openai 或 deepseek。")
+        raise ConfigError("供应商可选 openai、personal 或 deepseek。")
     if provider == "deepseek" and "reasoning" in explicit:
         if ask and explicit.get("thinking") == "off":
             raise ConfigError("指定推理档位时需要开启思考，请去掉 -thinking off。")
@@ -133,7 +142,7 @@ def config_prompt() -> str:
         "也可不用预设，直接指定 provider、model、reasoning。以下是允许的字段与取值，开关用字符串 on 或 off。",
         *(f"{key}（{spec.title}） " + ("，".join(f"{vendor} 用 {' / '.join(models)}" for vendor, models in MODEL_PRESETS.items())
           if key == "model" else spec.value_hint) for key, spec in CONFIG_OPTIONS.items()),
-        "tier 仅适用于 OpenAI，Sol 和 Astra 预设均使用 default。thinking 仅适用于 DeepSeek，off 时不使用推理档位。workers、image_limit 用整数。",
+        "tier 适用于 OpenAI 和 personal，Sol 和 Astra 预设均使用 default。thinking 仅适用于 DeepSeek，off 时不使用推理档位。workers、image_limit 用整数。",
         "mode 的 local 为本地资料，online 使用部署允许的联网检索。jev 的 model 由主模型分流，local 为本地分流，shadow 为 Jev 对照，jev 为优先 Jev。默认优先 model。",
         '例子 {"preset":"deepseek","citations":"on","image_limit":2}',
     ]

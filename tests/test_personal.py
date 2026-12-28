@@ -282,5 +282,5 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ValueError, "没有该模型"):
             async with personal.open_personal(self.session, "hidden"):
                 self.fail("hidden model")
-        with self.assertRaises(ValueError):
-            make_provider(values={"MODEL_PROVIDER": "personal"})
+        configured = make_provider(values={"MODEL_PROVIDER": "personal"})
+        self.assertEqual(configured.model, "gpt-6.2-sol")

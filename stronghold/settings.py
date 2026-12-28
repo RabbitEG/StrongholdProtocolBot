@@ -22,7 +22,7 @@ from .usage import record_model_retry
 
 
 CONFIG_PATH = Path(__file__).resolve().parent.parent / ".env"
-MODEL_PROVIDERS = ("openai", "deepseek")
+MODEL_PROVIDERS = ("openai", "deepseek", "personal")
 DEFAULT_MODEL_PROVIDER = "openai"
 DEFAULT_MODEL_SETTINGS = {
     "OPENAI_MODEL": "gpt-6.2-sol",
@@ -289,11 +289,32 @@ def _openai_proxy(setting: str, values: Mapping[str, str] | None) -> httpx.Proxy
     raise ValueError(f"{setting} 需为有效的 HTTP 或 HTTPS 代理地址")
 
 
+def _openai_options(settings: Mapping[str, str], provider: str) -> dict:
+    def option(suffix):
+        key = "OPENAI_" + suffix
+        return settings.get(provider.upper() + "_" + suffix, settings.get(key, DEFAULT_MODEL_SETTINGS[key]))
+
+    primary = _openai_proxy("OPENAI_PROXY_URL", settings)
+    backup = _openai_proxy("OPENAI_FALLBACK_PROXY_URL", settings)
+    if primary is not None and backup is not None and primary.url == backup.url and primary.auth == backup.auth:
+        raise ValueError("OpenAI 的主代理和备用代理需使用不同的连接")
+    return dict(model=option("MODEL"), service_tier=option("SERVICE_TIER"),
+                reasoning_effort=option("REASONING_EFFORT"), backup_proxy=backup,
+                input_token_limit=OPENAI_INPUT_LIMIT, billing_db=settings.get("STRONGHOLD_BILLING_DB"))
+
+
 def make_provider(*, values: Mapping[str, str] | None = None) -> OpenAIProvider | DeepSeekProvider:
     settings = os.environ if values is None else values
     provider = settings.get("MODEL_PROVIDER", DEFAULT_MODEL_PROVIDER).strip().lower()
     if provider not in MODEL_PROVIDERS:
-        raise ValueError("MODEL_PROVIDER 应为 openai 或 deepseek")
+        raise ValueError("MODEL_PROVIDER 应为 openai、personal 或 deepseek")
+
+    if provider == "personal":
+        from .session_provider import SessionClients, SessionProvider
+        return SessionProvider(
+            SessionClients(settings.get("PERSONAL_PROFILE", "default")),
+            **_openai_options(settings, provider),
+        )
 
     key_setting = f"{provider.upper()}_API_KEY"
     key = read_setting(key_setting, values=values)
@@ -305,9 +326,7 @@ def make_provider(*, values: Mapping[str, str] | None = None) -> OpenAIProvider 
     if provider == "deepseek" and billing_currency not in {"CNY", "USD"}:
         raise ValueError("DEEPSEEK_BILLING_CURRENCY 应为 CNY 或 USD")
     primary = _openai_proxy("OPENAI_PROXY_URL", values) if provider == "openai" else None
-    backup = _openai_proxy("OPENAI_FALLBACK_PROXY_URL", values) if provider == "openai" else None
-    if primary is not None and backup is not None and primary.url == backup.url and primary.auth == backup.auth:
-        raise ValueError("OpenAI 的主代理和备用代理需使用不同的连接")
+    options = _openai_options(settings, provider) if provider == "openai" else {}
     hooks = {"request": [record_model_retry]}
     if provider == "deepseek":
         hooks["response"] = [validate_flash_response]
@@ -320,15 +339,7 @@ def make_provider(*, values: Mapping[str, str] | None = None) -> OpenAIProvider 
                                           **({"proxy": primary} if primary is not None else {})),
     )
     if provider == "openai":
-        return OpenAIProvider(
-            client,
-            model=settings.get("OPENAI_MODEL", DEFAULT_MODEL_SETTINGS["OPENAI_MODEL"]),
-            service_tier=settings.get("OPENAI_SERVICE_TIER", DEFAULT_MODEL_SETTINGS["OPENAI_SERVICE_TIER"]),
-            reasoning_effort=settings.get("OPENAI_REASONING_EFFORT", DEFAULT_MODEL_SETTINGS["OPENAI_REASONING_EFFORT"]),
-            backup_proxy=backup,
-            input_token_limit=OPENAI_INPUT_LIMIT,
-            billing_db=settings.get("STRONGHOLD_BILLING_DB"),
-        )
+        return OpenAIProvider(client, **options)
 
     return DeepSeekProvider(
         client,

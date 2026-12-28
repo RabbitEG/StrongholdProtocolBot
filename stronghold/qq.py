@@ -789,7 +789,7 @@ def create_app(
             dialog = ConfigDialog(status, path or ["model"])
         elif command.name == "config_choice" and choice in CONFIG_OPTIONS:
             spec = CONFIG_OPTIONS[choice]
-            if spec.only_provider and spec.only_provider != status.get("provider"):
+            if not spec.supports(status.get("provider")):
                 await send_group_text(f"{spec.title} 仅用于 {spec.only_provider}。用 {scheme.render('/config model')} 切换模型。")
                 return
             dialog = ConfigDialog(status, [choice])

@@ -27,7 +27,7 @@ from .local_execution import python_available
 from .providers import proxy_session
 from . import release
 from .routing import RoutingMode
-from .runtime_config import RuntimeConfig
+from .runtime_config import CONFIG_OPTIONS, RuntimeConfig
 from .settings import (
     CONFIG_PATH, DEFAULT_ROUTING_MODE, DEFAULT_SAFE_MODE, PRIVATE_CONFIG_KEYS, apply_bridge_secrets, bridge_launch_settings,
     load_config, make_provider, make_topic_router, option_bool, prompt_and_save_secret, qq_account,
@@ -92,8 +92,8 @@ def main() -> None:
     ask = commands.add_parser("ask", help="调用模型和本地工具处理一个问题")
     ask.add_argument("question")
     commands.add_parser("probe", help="确认 API 项目可用的模型与实际服务档位")
-    personal = commands.add_parser("personal", help="个人模型（本机）")
-    personal.add_argument("--profile", default="default", help="本地登录配置名")
+    personal = commands.add_parser("personal", help="个人模型登录和问答")
+    personal.add_argument("--profile", default=os.getenv("PERSONAL_PROFILE", "default"), help="本地登录配置名")
     actions = personal.add_subparsers(dest="action", required=True)
     login = actions.add_parser("login", help="在浏览器中授权个人模型")
     login.add_argument("--port", type=int, default=1455, help="本机回调端口，0 表示自动选择")
@@ -101,8 +101,9 @@ def main() -> None:
     actions.add_parser("models", help="列出当前账号的可用模型")
     for action in ("probe", "ask"):
         query = actions.add_parser(action, help="测试模型" if action == "probe" else "调用本地问答和计算工具")
-        query.add_argument("--model", required=True, help="personal models 返回的模型标识")
-        query.add_argument("--effort", default="low", choices=("low", "medium", "high", "xhigh", "max"))
+        query.add_argument("--model", help="personal models 返回的模型标识，省略时沿用当前配置")
+        query.add_argument("--effort", choices=CONFIG_OPTIONS["reasoning"].choices_by_provider["personal"])
+        query.add_argument("--tier", choices=CONFIG_OPTIONS["tier"].choices)
         if action == "ask":
             query.add_argument("question")
     route = commands.add_parser("route", help="只检查问题分流，不调用回答模型")
@@ -145,6 +146,15 @@ def main() -> None:
     options = parser.parse_args(argv)
 
     try:
+        if options.command == "personal" and options.action in {"probe", "ask"}:
+            values = dict(os.environ, MODEL_PROVIDER="personal", PERSONAL_PROFILE=options.profile)
+            for name, value in (("MODEL", options.model), ("REASONING_EFFORT", options.effort),
+                                ("SERVICE_TIER", options.tier)):
+                if value is not None:
+                    values["PERSONAL_" + name] = value
+            options.command = options.action
+            asyncio.run(run_query(options, KnowledgeStore(os.getenv("STRONGHOLD_DB") or None), values=values))
+            return
         if options.command == "personal":
             from .personal import run as run_personal
             result = asyncio.run(run_personal(options))
@@ -444,8 +454,8 @@ async def run_classifier(options, store: KnowledgeStore) -> dict:
         return output
 
 
-async def run_query(options, store: KnowledgeStore) -> None:
-    assistant = make_assistant(store)
+async def run_query(options, store: KnowledgeStore, *, values: Mapping[str, str] | None = None) -> None:
+    assistant = make_assistant(store, values=values)
     try:
         async with assistant.provider.client:
             if options.command == "probe":

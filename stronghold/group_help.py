@@ -134,10 +134,10 @@ def _topic_commands(scheme: CommandScheme, topic: str, title: str) -> list[dict]
                 {"command": "-ban 莱淬\n-ban MATK\n-ban 101980", "description": "用 " + scheme.render("/ban") + " 获取两字代号、四字母短码或编号，三种写法都可指定本局禁用。"},
                 {"command": "-preset ds", "description": "可选 sol、deepseek（ds）、astra（GPT-6.3 Astra High）。只改本题，单项参数优先。"},
                 {"command": "-model sol", "description": "sol、terra、luna、astra、flash、pro 或完整 ID，自动选择供应商。"},
-                {"command": "-provider deepseek", "description": "使用 deepseek 或 openai 已配置的型号。"},
+                {"command": "-provider deepseek", "description": "可选 openai、personal 或 deepseek。"},
                 {"command": "-reason high", "description": CONFIG_OPTIONS["reasoning"].value_hint},
                 {"command": "-thinking off", "description": "DeepSeek 思考开关，on 或 off。指定推理档位会开启思考。"},
-                {"command": "-tier default", "description": "OpenAI 服务档。非标准档可能无法估价。"},
+                {"command": "-tier default", "description": "OpenAI 和个人模型的服务档。非标准档可能无法估价。"},
                 {"command": "-citations on", "description": "显示引用，用 off 隐藏。"},
             ]}, {
             "kind": "options", "title": "处理与状态", "icon": "status", "rows": [{
@@ -177,7 +177,7 @@ def _config_guide(scheme: CommandScheme) -> list[dict]:
         {"command": scheme.render("/config"), "description": "查看设置，按编号选一项。\n"
          + COMMAND_REGISTRY["/config"].permission},
         {"command": scheme.render("/config model"), "description": "选供应商、型号和推理档位。\n"
-         "例如 OpenAI → GPT-6.2 Sol → High → 保存。\nDeepSeek 选择推理档位后会开启思考。"},
+         "例如 OpenAI 或个人模型 → GPT-6.2 Sol → High → 保存。\nDeepSeek 选择推理档位后会开启思考。"},
         {"command": scheme.render("/config 1"), "description": f"选当前菜单的第 1 项。{reply}\n"
          "可回复「返回」「取消」。最后回复「保存」才生效，5 分钟无操作自动退出。"},
         {"command": scheme.render("/config -reasoning"), "description": "只填参数名即可查看选项。\n"
@@ -185,7 +185,7 @@ def _config_guide(scheme: CommandScheme) -> list[dict]:
     ]
     models = [
         {"command": model_display_name(model), "description": model}
-        for choices in MODEL_PRESETS.values() for model in choices
+        for choices in dict.fromkeys(MODEL_PRESETS.values()) for model in choices
     ]
     return [
         {"kind": "options", "title": "按提示设置", "icon": "admin", "rows": rows},
