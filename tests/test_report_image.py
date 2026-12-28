@@ -5,7 +5,8 @@ from unittest.mock import patch
 
 from PIL import Image
 
-from stronghold.report_image import Chart, ReportImageError, Series, _axis_limits, _chart_positions, render_report
+from stronghold.report_image import (Chart, ReportImageError, Series, _axis_limits, _chart_positions,
+                                     _tick_labels, render_chart_plot, render_report)
 
 
 class ReportImageTest(unittest.TestCase):
@@ -58,6 +59,31 @@ class ReportImageTest(unittest.TestCase):
         x_limits, _ = _axis_limits(chart, [(40, 3), (60, 8)])
         self.assertLess(x_limits[0], 20)
         self.assertGreater(x_limits[1], 60)
+
+    def test_rare_probability_and_large_trial_ticks_survive_rendering(self):
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+        original = FigureCanvasAgg.draw
+        drawn = {}
+
+        def inspect(canvas):
+            original(canvas)
+            for axis in (canvas.figure.axes[0].xaxis, canvas.figure.axes[0].yaxis):
+                labels = axis.get_ticklabels()
+                boxes = [label.get_window_extent(canvas.get_renderer()) for label in labels]
+                self.assertTrue(all(b.x0 >= 0 and b.x1 <= canvas.get_width_height()[0] for b in boxes))
+                self.assertFalse(any(a.overlaps(b) for a, b in zip(boxes, boxes[1:])))
+                drawn[axis.axis_name] = [float(label.get_text()) for label in labels]
+
+        with patch.object(FigureCanvasAgg, "draw", inspect):
+            for xs in ((3, 6, 9), tuple(range(1000000, 1000013, 2))):
+                chart = Chart("试算", "次数", "概率（%）",
+                              (Series("连中", tuple((x, 100*.02**n) for n, x in enumerate(xs, 5))),),
+                              connect_points=True)
+                render_chart_plot(chart)
+                self.assertEqual(drawn["x"], list(xs))
+                self.assertEqual(drawn["y"], [0, 1e-7, 2e-7, 3e-7])
+        for ticks in ([-7.5e-5, -5e-5, -2.5e-5, 0], [10001, 10011, 10021], [0, 1e-11, 2e-11]):
+            self.assertEqual(list(map(float, _tick_labels(ticks))), ticks)
 
     def test_oversized_images_and_missing_dependencies_have_a_readable_error(self):
         with self.assertRaises(ReportImageError):

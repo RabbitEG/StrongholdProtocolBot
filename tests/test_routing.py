@@ -101,6 +101,28 @@ class SkillIntentTests(unittest.TestCase):
 
 
 class JevTests(unittest.IsolatedAsyncioTestCase):
+    async def test_main_model_controls_route_and_can_inherit_context_without_local_rules(self):
+        provider = Mock()
+        provider.request = AsyncMock(return_value=ModelTurn(json.dumps({
+            "topic": "stronghold", "profile": "mechanics", "work": "battle",
+            "followup": True, "reference_id": None, "damage_model": "L1",
+            "compare": False, "compare_targets": True, "sweep": False, "equal_damage": False, "all_leaders": False,
+            "aggregate_leaders": False, "review_conditions": True,
+        }), [], []))
+        router = TopicRouter(mode="model", model_primary=provider)
+        self.addAsyncCleanup(router.aclose)
+        with patch("stronghold.routing.fallback_topic", side_effect=AssertionError("local topic routing")):
+            result = await router.route(
+                "为啥看起来几乎一样？", "比较塔露拉对两种体型目标的伤害", Topic.STRONGHOLD,
+                previous_answer="对两种体型的输出差距不大。",
+            )
+        self.assertEqual(result.intent.work.value, "battle")
+        self.assertTrue(result.intent.followup)
+        state = json.loads(provider.request.call_args.args[1][0]["content"])
+        self.assertIn("塔露拉", state["previous_question"])
+        self.assertIn("差距不大", state["previous_answer"])
+        self.assertTrue(result.intent.compare_targets)
+
     async def test_local_mode_never_contacts_typesafe_with_a_key(self):
         def unexpected_request(request):
             self.fail("local mode must not call TypeSafe")

@@ -9,7 +9,9 @@ import unittest
 from stronghold.assistant import Assistant, _NAMED_DAMAGE_TARGET, _REQUESTED_LEADER_STATE
 from stronghold.battle_engine import BATTLE_NAME, CATALOG_NAME, BattleEngine, battle_evidence_complete
 from stronghold.damage_windows import compare_damage_windows
-from stronghold.decision_flow import damage_model, requests_ideal_only, requests_leader_average, requires_event_experiment
+from stronghold.decision_flow import (
+    damage_model, is_damage_crossover, requests_ideal_only, requests_leader_average, requires_event_experiment,
+)
 from stronghold.group_memory import GroupMemory
 from stronghold.local_execution import calculate_python, python_available
 from stronghold.operator_aliases import OperatorAliases
@@ -17,11 +19,51 @@ from stronghold.providers import ModelTurn, ToolCall
 from stronghold.report_data import capture_charts
 from stronghold.routing import AnalysisProfile, RouteResult, Topic
 from stronghold.settings import load_config
-from stronghold.skill_selection import player_skill_choices
+from stronghold.skill_selection import lineup_hint, player_skill_choices
 from stronghold.store import KnowledgeStore
 
 
 class EvidenceTests(unittest.TestCase):
+    def test_only_resolve_defaults_measured_consistently_across_all_fights(self):
+        from stronghold.battle_engine import _resolve_default_skills
+
+        def fight(number, deployed=0):
+            return dict(units={"a": dict(first_deploy_s=deployed)},
+                        panels_first_seed={"a": dict(skill=dict(number=number))})
+
+        for sample, expected in [(fight(2), 1), (fight(3), None), (fight(2, None), None),
+                                 (fight(None), None), (fight(2.0), None), ({}, None)]:
+            with self.subTest(sample=sample):
+                unit = dict(uid="a", skillIndex=None)
+                plan = dict(roster=[unit], points=[dict(complete=True, fights=[fight(2), fight(2)]),
+                                                 dict(complete=True, fights=[sample])])
+                result = dict(complete=True, plans=[plan])
+                _resolve_default_skills(result)
+                self.assertEqual(unit["skillIndex"], expected)
+                unit["skillIndex"] = 0
+                _resolve_default_skills(result)
+                self.assertEqual(unit["skillIndex"], 0)
+                unit["skillIndex"] = None
+                plan["points"][1]["complete"] = False
+                _resolve_default_skills(result)
+                self.assertIsNone(unit["skillIndex"])
+
+    def test_lineup_hints_and_explicit_skills(self):
+        aliases = OperatorAliases(("锏",))
+        question = "锏自身层数各300时转维和叙分别在多少层的时候达到限伤"
+        self.assertEqual(aliases.mentioned(question), {"锏"})
+        self.assertEqual(aliases.mentioned("还有什么杀手锏"), set())
+        self.assertEqual(player_skill_choices(question, aliases), {})
+        self.assertEqual(lineup_hint(question), "multiple")
+        self.assertEqual(lineup_hint("那单谢呢", question), "single")
+        self.assertEqual(lineup_hint("6卡3莱的锏"), "multiple")
+        self.assertIsNone(lineup_hint("单大盟约和多大盟约对比"))
+        self.assertEqual(player_skill_choices("锏单谢带一技能", aliases), {"锏": (1,)})
+        self.assertEqual(player_skill_choices("锏开3大盟约", aliases), {})
+        self.assertEqual(player_skill_choices("锏带3个装备", aliases), {})
+        self.assertEqual(player_skill_choices("锏多大盟约这次带3", aliases), {"锏": (3,)})
+        self.assertEqual(player_skill_choices("改成S2呢", aliases, previous_question=question), {"锏": (2,)})
+
     def test_only_test_named_leaders_recognizes_explicit_state_scope(self):
         question = "只测胄在生命≥20%的常态、鳍持盾状态，给出伤害前四。"
         self.assertIsNotNone(_NAMED_DAMAGE_TARGET.search(question))
@@ -37,14 +79,19 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(player_skill_choices("那换成S3呢", aliases, previous_question="异拉打胄的伤害"),
                          {"荒芜拉普兰德": (3,)})
 
-    def test_damage_models_distinguish_conditions_from_map_battles(self):
+    def test_damage_models_depend_on_adds_not_terrain(self):
         question = "六叙400时，荒芜拉普兰德多少奥术层可以反超贝洛内的累计伤害？"
         self.assertEqual(damage_model(question), "L1")
         self.assertEqual(damage_model(question + "不考虑实际地图和站位。"), "L1")
-        self.assertEqual(damage_model(question + "有效输出时间取1倍、1.5倍、2倍。"), "L2")
-        self.assertEqual(damage_model(question + "用地图 #03，按实际站位、敌人路径和部署顺序模拟。"), "L3")
+        self.assertEqual(damage_model(question + "有效输出时间取1倍、1.5倍、2倍。"), "L1")
+        self.assertEqual(damage_model("考虑领袖召唤的小兵和转火损失"), "L2")
+        self.assertEqual(damage_model("不考虑小兵和转火损失"), "L1")
+        self.assertEqual(damage_model("先算L1再加L2溅射"), "L1")
+        self.assertFalse(requests_ideal_only("先算L1再加L2溅射"))
+        self.assertTrue(requests_ideal_only("只算L1，不要L2"))
+        self.assertEqual(damage_model(question + "用地图 #03，按实际站位、敌人路径和部署顺序模拟。"), "L1")
         self.assertEqual(damage_model("录像里贝洛内站得靠前，我想算拉普兰德的技能期 DPS。"), "L1")
-        self.assertEqual(damage_model("请按上次那张图的站位重新算累计伤害。"), "L3")
+        self.assertEqual(damage_model("请按上次那张图的站位重新算累计伤害。"), "L1")
         self.assertFalse(requests_ideal_only(question + "不用实际地图。"))
         self.assertTrue(requests_ideal_only(question + "只看理论输出。"))
         self.assertFalse(requests_leader_average("六领袖逐个算，不取平均"))
@@ -72,12 +119,15 @@ class EvidenceTests(unittest.TestCase):
             "多件精准狙击镜集中给一个主C还是分散配发更好？",
             "克莱门莎优先追精锐还是40层灵巧？",
             "逻各斯 S1 跟 S3，3 奥术200层时比较100秒累计伤害。",
+            "其他条件不变，让两人的输出相当，盟约层数之间大致是什么关系图？",
+            "灵巧和奥术怎么叠才有差不多的伤害？求等伤害曲线。",
         )
         for question in questions:
             with self.subTest(question=question):
                 self.assertTrue(requires_event_experiment(question))
         self.assertFalse(requires_event_experiment("按单次伤害比较重锤和不融冰"))
         self.assertFalse(requires_event_experiment("卡池剩20张，算五抽至少一张的概率"))
+        self.assertFalse(is_damage_crossover("明确奥术200层和灵巧240层时，两人的伤害差不多吗？"))
 
     def test_unexecuted_answer_does_not_qualify(self):
         self.assertFalse(battle_evidence_complete(
@@ -133,6 +183,27 @@ def fixed_scope_input(col):
 
 @unittest.skipUnless(os.getenv("STRONGHOLD_ENGINE_ROOT"), "未显式配置独立上游引擎")
 class UpstreamEngineTests(unittest.IsolatedAsyncioTestCase):
+    def test_strategy_reward_four_transfers_match_static_data(self):
+        from stronghold.static_hits import facts
+        from stronghold.equipment_rules import evaluate_equipment
+        name = "“暴躁铁皮”"
+        catalog = self.engine.run(CATALOG_NAME, {"operators": [name]})
+        self.assertEqual([x["equipment_slots"] for x in catalog["operators"]], [4, 6])
+        data = facts(self.engine, {name}, "大丑转了维奥莱谢，有没有限伤", {}, {})
+        self.assertEqual(set(data["转职基础搭档"]), {"维多利亚", "奥术", "莱塔尼亚", "谢拉格"})
+        loadout = evaluate_equipment(wearer=name, transfer_covenants=list(data["转职基础搭档"]))
+        unit = dict(name=name, items=[g["name"] for g in loadout["equipped"]], row=10, col=3)
+        args = dict(target=dict(kind="fixed", row=10, col=4, defense=0, resistance=0), time_s=25,
+                    plans=[dict(label="多转", units=[unit])])
+        plan = self.engine.run(BATTLE_NAME, args)["plans"][0]
+        self.assertEqual(set(plan["roster"][0]["bonds"]),
+                         {"emptyShip", "victoriaShip", "arcaneShip", "lethaniaShip", "kjeragShip"})
+        point = plan["points"][0]
+        self.assertFalse(point["bonds"]["victoriaShip"]["active"])
+        panel = point["fights"][0]["panels_first_seed"][name]["opening"]
+        self.assertEqual(panel["resistance"], 30)
+        self.assertAlmostEqual(panel["attack"], data["干员"][0]["计入卫戍特质的起算攻击"] * 1.15)
+
     def test_catalog_resolves_standalone_equipment_by_display_name(self):
         catalog = self.engine.run(CATALOG_NAME, {
             "items": ["汲取者之镰", "天马之耀", "动能轰击弩", "加速维式重锤", "进阶加速维式重锤"],
@@ -240,10 +311,10 @@ class UpstreamEngineTests(unittest.IsolatedAsyncioTestCase):
                 provider.turn += 1
                 if provider.turn == 1:
                     return ModelTurn("", [ToolCall(BATTLE_NAME, json.dumps(fixed_scope_input(7)), "run")], [])
-                if provider.turn <= 5:
+                if provider.turn <= 6:
                     args = {"battle_result_id": 1, "plan_label": "普通镜", "target": "fixed"}
                     return ModelTurn("", [ToolCall("read_battle_result", json.dumps(args), str(provider.turn))], [])
-                self.assertEqual(provider.turn, 6)
+                self.assertEqual(provider.turn, 7)
                 self.assertEqual(tools, [])
                 self.assertIn("使用已有实测", instructions)
                 return ModelTurn("按实测，正常打到三格外时，带镜的 60 秒固定靶伤害更高。", [], [])
@@ -253,7 +324,41 @@ class UpstreamEngineTests(unittest.IsolatedAsyncioTestCase):
         answer = await assistant.answer("蕾缪安能稳定打三格外，带精准狙击镜还是空装备，打固定靶哪个60秒累计伤害高？只看理想输出。",
                                         "irrelevant", "tester")
         self.assertIn("固定靶伤害更高", answer)
-        self.assertEqual(provider.turn, 6)
+        self.assertEqual(provider.turn, 7)
+
+    async def test_distinct_details_do_not_trigger_the_repeated_read_limit(self):
+        class Router:
+            async def route(self, *args, **kwargs):
+                return RouteResult(Topic.STRONGHOLD, AnalysisProfile.DECISION)
+
+        class Provider:
+            supports_web_search = False
+            requires_tool_reasoning_replay = False
+            turn = 0
+
+            def tool_result(self, call_id, output):
+                return {"call_id": call_id, "output": output}
+
+            async def request(provider, instructions, history, tools, **kwargs):
+                provider.turn += 1
+                if provider.turn == 1:
+                    args = fixed_scope_input(7)
+                    args["time_s"] = 7
+                    args["plans"] += [dict(args["plans"][0], label=f"方案{i}") for i in range(4)]
+                    return ModelTurn("", [ToolCall(BATTLE_NAME, json.dumps(args), "run")], [])
+                if provider.turn <= 7:
+                    self.assertTrue(tools)
+                    labels = ["无装备", "普通镜", "方案0", "方案1", "方案2", "方案3"]
+                    args = {"battle_result_id": 1, "plan_label": labels[provider.turn - 2], "target": "fixed"}
+                    return ModelTurn("", [ToolCall("read_battle_result", json.dumps(args), str(provider.turn))], [])
+                return ModelTurn("六项明细均已读取。", [], [])
+
+        provider = Provider()
+        assistant = Assistant(provider, self.store, router=Router(), battle_engine=self.engine, require_numeric_workflow=True)
+        answer = await assistant.answer("蕾缪安带精准狙击镜还是空装备，打固定靶哪个7秒累计伤害高？只看理想输出。",
+                                        "irrelevant", "tester")
+        self.assertIn("六项明细", answer)
+        self.assertEqual(provider.turn, 8)
 
     async def test_unmet_distance_cannot_count_as_a_completed_battle(self):
         class Router:
@@ -308,7 +413,7 @@ class UpstreamEngineTests(unittest.IsolatedAsyncioTestCase):
         fin_base = result["targets"]["boss_16:base"]
         fin_shield = result["targets"]["boss_16:shield"]
         self.assertEqual(fin_base["stats"]["def"], 600)
-        self.assertEqual(fin_shield["mechanics"]["phys_arts"], 0.25)
+        self.assertEqual(fin_shield["mechanics"]["phys_arts"], 0.30)
         self.assertIn("frozen", fin_base["immunities"])
         subset = dict(args, target={"kind": "round15_profile", "boss_ids": ["铳"]}, aggregation=True,
                       weights={"boss_9:base": 1, "boss_9:protected": 3})
@@ -318,16 +423,16 @@ class UpstreamEngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertAlmostEqual(row["value"], sum(weighted["aggregation"]["weights"][key] * by_state["value"]
                                                 for key, by_state in row["target_values"].items()), places=3)
 
-    def test_l2_exposure_uses_real_timeline_and_l1_rejects_it(self):
+    def test_l1_exposure_keeps_running_after_credited_interval(self):
         args = {"time_s": 30, "sample_every_s": 5, "trials": 1, "target": {"kind": "fixed"},
                 "plans": [{"label": "连续", "units": [{"name": "贝洛内", "skill": 3}], "warmup_s": 5}]}
         args["plans"].append(dict(args["plans"][0], label="截在15秒", effective_output_s=15))
-        self.assertIn("L2", self.engine.run(BATTLE_NAME, args)["error"])
-        result = self.engine.run(BATTLE_NAME, dict(args, model="L2"))
+        result = self.engine.run(BATTLE_NAME, args)
         full, shorter = (plan["points"][0] for plan in result["plans"])
         self.assertGreater(full["value"], shorter["value"])
         self.assertEqual(shorter["value"], full["timeline"][result["times"].index(15)])
         self.assertEqual(shorter["timeline"][-1], shorter["value"])
+        self.assertEqual(shorter["fights"][0]["actual_span_s"], [30,30])
         self.assertGreater(full["fights"][0]["units"]["贝洛内"]["warmed_dps"], 0)
 
     def test_theoretical_wrong_facing_does_not_validate_zero_damage(self):
@@ -340,7 +445,7 @@ class UpstreamEngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("未观察到命中", result["warnings"][0])
         self.assertFalse(battle_evidence_complete(result, compare=False, sweep=False, require_six=False, model="L1"))
 
-    def test_l3_runs_map_and_deploys_at_the_requested_time(self):
+    def test_maps_and_manual_deployment_are_retired(self):
         args = {"model": "L3", "time_s": 30, "trials": 1,
                 "target": {"kind": "round15", "boss_ids": ["胄"], "stage": "act3autochess_m03"},
                 "plans": [{"label": "七秒部署", "units": [
@@ -348,10 +453,23 @@ class UpstreamEngineTests(unittest.IsolatedAsyncioTestCase):
                 ]}]}
         self.assertIn("round15_profile", self.engine.run(BATTLE_NAME, dict(args, model="L1"))["error"])
         result = self.engine.run(BATTLE_NAME, args)
-        self.assertNotIn("error", result)
-        self.assertEqual((result["target_kind"], result["stage"]), ("round15", args["target"]["stage"]))
-        fight, = result["plans"][0]["points"][0]["fights"]
-        self.assertAlmostEqual(fight["units"]["荒芜拉普兰德"]["first_deploy_s"], 7, delta=1 / 30)
+        self.assertIn("L1 或 L2", result["error"])
+        args.update(model="L1", target={"kind":"fixed"})
+        self.assertIn("deploy_s", self.engine.run(BATTLE_NAME, args)["error"])
+
+    def test_lineup_defaults_follow_each_active_board_and_respect_overrides(self):
+        rows = [("单卡", ["野鬃", "砾"]), ("单谢", ["角峰", "极光"]), ("单莱", ["地灵", "折光"]),
+                ("卡和不屈", ["野鬃", "砾", "折桠"]), ("卡谢", ["野鬃", "砾", "角峰", "极光"])]
+        args = dict(target=dict(kind="fixed"), time_s=15, trials=1,
+                    plans=[dict(label=label, focus=["锏"], units=[
+                        dict(name="锏", skill=3 if label == "卡谢" else 1), *(dict(name=n) for n in allies)])
+                        for label, allies in rows])
+        for selected, prefs, expected in [({}, {}, [3, 3, 3, 3, 1]), ({"锏": (2,)}, {}, [2]*5),
+                                          ({}, {"锏": (3,)}, [3]*5), (None, {}, [1, 1, 1, 1, 3])]:
+            result = self.engine.run(BATTLE_NAME, args, player_skills=selected, skill_preferences=prefs)
+            self.assertNotIn("error", result)
+            self.assertEqual([p["points"][0]["fights"][0]["panels_first_seed"]["锏"]["skill"]["number"]
+                              for p in result["plans"]], expected)
 
     def test_group_preference_uses_resolved_engine_id_and_preserves_explicit_skill(self):
         preferences = {"贝洛内": (1, 3)}
@@ -536,25 +654,8 @@ class UpstreamEngineTests(unittest.IsolatedAsyncioTestCase):
                     self.test.assertIn(BATTLE_NAME, names)
                     self.test.assertIn("蕾缪安", json.loads(history[-1]["output"])["operators"][0]["name"])
                     return ModelTurn("", [ToolCall(BATTLE_NAME, json.dumps(fixed_scope_input(7)), "battle")], [])
-                if self.calls == 4:
-                    self.test.assertIn("L1 已完成。现在检查最可能改变结论的未定条件", instructions)
-                    trial = dict(fixed_scope_input(7), model="L2")
-                    far = trial["plans"][1]
-                    near = {"label": "狙击镜刚好3格", "units": [dict(far["units"][0], col=4)]}
-                    trial["plans"] = [far, near]
-                    return ModelTurn("", [
-                        ToolCall(BATTLE_NAME, json.dumps(dict(trial, model="L3")), "unrequested_map"),
-                        ToolCall(BATTLE_NAME, json.dumps(trial), "sensitivity"),
-                    ], [])
                 measured = json.loads(history[-1]["output"])
                 self.test.assertTrue(measured["complete"])
-                if self.calls == 5:
-                    rejected = json.loads(history[-2]["output"])
-                    self.test.assertIn("主要输出模型为 L1", rejected["error"])
-                    self.test.assertEqual(measured["model"], "L2")
-                    far, near = measured["plans"]
-                    self.test.assertGreater(far["points"][0]["value"], near["points"][0]["value"])
-                    return ModelTurn("对照实扣显示，目标离开狙击镜门槛后伤害上升。", [], [])
                 self.test.assertEqual(self.calls, 3)
                 self.test.assertEqual(measured["model"], "L1")
                 damage = measured["plans"][1]["points"][0]["value"]
@@ -565,7 +666,6 @@ class UpstreamEngineTests(unittest.IsolatedAsyncioTestCase):
         with capture_charts() as charts:
             answer = await assistant.answer("蕾缪安带精准狙击镜还是空装备，打固定靶哪个60秒累计伤害高？", "irrelevant", "tester")
         self.assertIn("实扣", answer)
-        self.assertEqual(provider.calls, 5)
-        self.assertEqual(len(charts), 2)
-        self.assertTrue(charts[1].title.startswith("L2 条件对照"))
+        self.assertEqual(provider.calls, 3)
+        self.assertEqual(len(charts), 1)
         self.assertTrue(charts[0].connect_points)

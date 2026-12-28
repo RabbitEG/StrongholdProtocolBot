@@ -1,15 +1,212 @@
 import json
 import unittest
+from types import SimpleNamespace
 
 from stronghold.report_html import build_report_html
 from stronghold.report_image import Chart, Series
+from stronghold.appendix import report_sections
+from stronghold.report_snapshot import dump_report, load_report
 from stronghold.reply_citations import without_citations
 from stronghold.report_layout import (
-    accept_report_answer, capture_report, citations_visible, compose_report, layout_instructions, text_report,
+    Report, accept_report_answer, capture_report, citations_visible, compose_report, layout_instructions, text_report,
+    record_measured_tables, selected_experiments,
+    record_components,
 )
 
 
 class ReportLayoutTest(unittest.TestCase):
+    def test_round_probe_requires_selection_even_when_it_is_the_only_plan(self):
+        for prefix in ("hidden-", "round-progress-", "assault-"):
+            key = prefix+"abc"
+            tables = {k: dict(id=k, kind="table", plan_group=key, title="辅助试算",
+                              headers=["层数"], rows=[["123"]]) for k in (key, key+"-detail")}
+            original = Report(components=tables, conclusion="这轮只看触发。", layout=[("", "已有条件")])
+            report, _ = load_report(dump_report(original, []))
+            def in_body():
+                sections = compose_report(report, "本轮", report.conclusion, ())[2]
+                return [s["id"] for s in report_sections(sections, False) if s["kind"] == "table"]
+            self.assertEqual(in_body(), [])
+            self.assertNotIn("辅助试算", text_report(report, ""))
+            self.assertEqual(text_report(report, "", details=True).count("辅助试算"), 2)
+            report.layout = []
+            self.assertEqual(in_body(), [])
+            report.layout = [(key, "选入本轮方案。")]
+            self.assertEqual(set(in_body()), set(tables))
+            self.assertEqual(text_report(report, "").count("辅助试算"), 2)
+
+    def test_partial_text_includes_only_selected_plan_tables_once(self):
+        from stronghold.shop_budget import plan_shop_budget
+        with capture_report(True) as report:
+            for budget in (10, 8):
+                record_components("plan_shop_budget", plan_shop_budget(
+                    alternatives=["极光", "初雪"], level=6, ban_code="MATK", budget=budget))
+            chosen, other = report.components
+            report.components["trial"] = dict(report.components[other], title="未确认的战斗测量", plan_group=None)
+            raw = json.dumps(dict(title="算例", conclusion="还缺实际余额。", blocks=[
+                dict(id=chosen, note="只看第一组。"), dict(id=chosen), dict(id="trial"), dict(id="bad")]))
+            full = accept_report_answer(raw, ())
+            self.assertNotIn("总预算", full)
+            reply = accept_report_answer(raw, (), partial=True)
+            self.assertEqual(reply.count("总预算"), 1)
+            self.assertIn(" / ".join(map(str, report.components[chosen]["rows"][0])), reply)
+            self.assertNotIn(" / ".join(map(str, report.components[other]["rows"][0])), reply)
+            self.assertNotIn("未确认的战斗测量", reply)
+            self.assertIn("只看第一组。", reply)
+
+    def test_shop_trials_do_not_autofill_a_different_decision(self):
+        from stronghold.shop_budget import plan_shop_budget
+        with capture_report(True) as report:
+            report.conclusion = "条件不同，分别讨论。"
+            report.layout = [("", "先核条件。")]
+            def evidence(details=False):
+                sections = compose_report(report, "怎么选", report.conclusion, ())[2]
+                return [s["id"] for s in report_sections(sections, details) if s["kind"] == "table"]
+            for amount in (10, 8):
+                record_components("plan_shop_budget", plan_shop_budget(
+                    alternatives=["极光", "初雪"], level=6, ban_code="MATK", budget=amount))
+                if amount == 10:
+                    only, = evidence()
+            self.assertEqual(evidence(), [])
+            self.assertEqual(len(evidence(True)), 2)
+            self.assertNotIn("总预算", text_report(report, "结论"))
+            report.layout.append((only, ""))
+            self.assertEqual(evidence(), [only])
+            self.assertEqual(text_report(report, "结论").count("总预算"), 1)
+            self.assertEqual(text_report(report, "结论", details=True).count("总预算"), 2)
+
+    def test_plan_comparisons_keep_the_selected_steps_and_archive_other_trials(self):
+        from stronghold.cash_items import plan_cash_items
+        from stronghold.level_route import plan_level_route
+        with capture_report(True) as report:
+            record_components("plan_level_route", plan_level_route(level=2, round_no=3, budget=6, deadline=9))
+            record_components("plan_cash_items", plan_cash_items(round_no=4, budget=2, spend=5,
+                               items=["驮兽储蓄罐"], second_price=1))
+        report.conclusion = "先用道具。"
+        report.layout = [("", "有余钱再升级。")]
+        def ids(details):
+            sections = compose_report(report, "如何安排", "先用道具。", [])[2]
+            return {r["id"] for r in report_sections(sections, details) if r["kind"]=="table"}
+        all_tables = ids(True)
+        cash = {k for k in all_tables if k.startswith("cash-")}
+        self.assertEqual(len(cash), 2)
+        self.assertGreater(len(all_tables), len(cash))
+        self.assertFalse(ids(False))
+        report.layout.append((next(iter(cash)), ""))
+        self.assertEqual(ids(False), cash)
+        self.assertEqual(ids(True), all_tables)
+        self.assertNotIn("当前升本价", text_report(report, "结论"))
+        self.assertIn("当前升本价", text_report(report, "结论", details=True))
+        report.layout.clear()
+        self.assertEqual(ids(False), all_tables if len(all_tables) <= 2 else set(list(report.components)[:2]))
+
+    def test_verified_coverage_hides_only_matching_raw_table_and_preserves_notes(self):
+        with capture_report(True) as report:
+            def table(key, experiment, val):
+                return dict(id=key, kind="table", title=key, experiment=experiment,
+                            headers=["目标", "基准", "转谢", "转维"],
+                            rows=[["甲", "100.00 万", val, "130.00 万"]],
+                            note="原始表的战斗秒与现实秒换算。")
+            report.components.update({
+                "battle-targets-covered": table("battle-targets-covered", 1, "120.00 万"),
+                "battle-targets-supplement": table("battle-targets-supplement", 1, "150.00 万"),
+                "battle-targets-other": table("battle-targets-other", 2, "120.00 万"),
+                "battle-peer-states-independent": table("battle-peer-states-independent", 1, "120.00 万"),
+            })
+            reply = accept_report_answer(json.dumps(dict(
+                title="转职比较", conclusion="结论", blocks=[
+                    {"id": "battle-targets-covered", "note": "这是有效的实际条件分析。"},
+                    {"id": "battle-targets-supplement", "note": "补测保持可见。"},
+                    {"id": "battle-targets-other"},
+                    {"id": "battle-peer-states-independent"},
+                ]), ensure_ascii=False), ())
+            measured = SimpleNamespace(experiments={1}, tables=[
+                dict(id="measured-transfer-100", kind="table", title="100层",
+                     headers=["目标", "不转", "转谢", "转维"],
+                     rows=[["甲", "1,000,000.00", "1,200,000.00", "1,300,000.00"]], note="实测")
+            ], covered_raw_table_ids=frozenset({"battle-targets-covered", "battle-targets-other",
+                                               "battle-peer-states-independent"}))
+            record_measured_tables(measured)
+            sections = compose_report(report, "问题", reply, ())[2]
+            ids = [s.get("id") for s in sections]
+            self.assertNotIn("battle-targets-covered", ids)
+            self.assertIn("measured-transfer-100", ids)
+            self.assertIn("battle-targets-supplement", ids)
+            self.assertIn("battle-targets-other", ids)
+            self.assertIn("battle-peer-states-independent", ids)
+            self.assertIn("这是有效的实际条件分析。", [s.get("text") for s in sections])
+            self.assertIn("原始表的战斗秒与现实秒换算。",
+                          next(s["note"] for s in sections if s.get("id") == "measured-transfer-100"))
+            self.assertEqual(selected_experiments(), {1, 2})
+            output = text_report(report, reply)
+            self.assertNotIn("battle-targets-covered", output)
+            self.assertIn("battle-targets-supplement", output)
+
+    def test_transfer_keeps_unselected_supplement_with_the_same_display_identity(self):
+        with capture_report(True) as report:
+            base = dict(kind="table", title="同样的显示标题", headers=["领袖", "方案"],
+                        rows=[["胄", "100"]], note="同样的条件文字")
+            report.components["battle-targets-a"] = dict(base, experiment=1, id="battle-targets-a")
+            report.components["battle-targets-b"] = dict(base, experiment=2, id="battle-targets-b",
+                                                         rows=[["胄", "200"]])
+            report.layout.append(("battle-targets-a", "用户需要的比较"))
+            record_measured_tables(SimpleNamespace(
+                experiments={1}, covered_raw_table_ids=frozenset(),
+                tables=[dict(id="measured-transfer-80", kind="table", title="80层",
+                             headers=["目标", "结果"], rows=[["胄", "100"]])]))
+            sections = compose_report(report, "问题", "结论", ())[2]
+            self.assertIn("battle-targets-a", [s.get("id") for s in sections])
+            self.assertIn("battle-targets-b", [s.get("id") for s in sections])
+
+    def test_raw_table_stays_when_full_coverage_is_not_certified(self):
+        for coverage in (frozenset(), frozenset({"some-other-table"})):
+            with self.subTest(coverage=coverage), capture_report(True) as report:
+                raw = dict(id="battle-targets-original", kind="table", title="原始数据", experiment=1,
+                           headers=["目标", "甲", "乙"], rows=[["胄", "100", "200"]])
+                report.components[raw["id"]] = raw
+                report.layout.append((raw["id"], "留存条件"))
+                record_measured_tables(SimpleNamespace(
+                    experiments={1}, covered_raw_table_ids=coverage,
+                    tables=[dict(id="measured-transfer-80",kind="table",title="80层",
+                                 headers=["目标","甲"],rows=[["胄","100"]])]))
+                sections = compose_report(report, "问题", "结论", ())[2]
+                self.assertIn("battle-targets-original", [s.get("id") for s in sections])
+
+    def test_short_conclusion_keeps_full_explanation(self):
+        lead = "领袖寒冷时，转维最快222层。转叙的附伤最快689层。"
+        rest = "其他条件会改变门槛。" * 12
+        with capture_report(True) as report:
+            answer = accept_report_answer(json.dumps(dict(title="限伤", conclusion=lead+rest, blocks=[])), [])
+            self.assertEqual(report.conclusion, lead)
+            self.assertIn(rest, answer)
+            self.assertEqual(report.layout[0], ("",rest))
+        _, title, sections = compose_report(Report(), "限伤", lead + rest, [])
+        self.assertEqual(title, lead)
+        self.assertEqual(sections[0]["text"], rest)
+
+    def test_text_fallback_keeps_all_table_rows(self):
+        rows = [[f"第{i}条", "x" * 80] for i in range(40)]
+        report = Report(conclusion="结论", components={"table": {
+            "kind": "table", "title": "结果", "headers": ["组合", "数值"], "rows": rows,
+        }})
+        rendered = text_report(report, "结论")
+        for row in rows:
+            self.assertIn(" / ".join(row), rendered)
+        report.conclusion = ""
+        self.assertIn(" / ".join(rows[-1]), text_report(report, "结论"))
+
+    def test_large_layout_and_components_are_not_silently_discarded(self):
+        with capture_report(True) as report:
+            report.components.update({str(i): {"id": str(i), "kind": "table", "title": str(i),
+                                               "headers": ["项"], "rows": [[str(i)]]}
+                                      for i in range(140)})
+            raw = json.dumps({"title": "结果", "conclusion": "结果", "blocks": [
+                {"id": str(i), "note": f"说明{i}"} for i in range(60)
+            ]}, ensure_ascii=False)
+            answer = accept_report_answer(raw, ())
+            _, _, sections = compose_report(report, "问题", answer, ())
+        self.assertEqual(len(report.layout), 60)
+        self.assertIn("说明59", answer)
+        self.assertEqual(sum(section.get("kind") == "table" for section in sections), 140)
     def test_condition_review_is_visible_once_in_structured_reply(self):
         why = "用户指定了固定窗口和覆盖率，阈值取该区间的实测值。"
         for notes in ([], [{"note": why}]):
@@ -118,6 +315,26 @@ class ReportLayoutTest(unittest.TestCase):
             title, conclusion, sections = compose_report(report, "题目", accepted, ())
         self.assertEqual((title, conclusion, sections), ("题目", "结果。", [{"kind": "paragraph", "text": "条件。"}]))
 
+    def test_multiple_fixed_trials_are_retrievable_without_becoming_the_lead(self):
+        series = (Series("对照", ((0, 0), (5, 1))),)
+        charts = [Chart(t, "时间", "伤害", series, fixed_timeline=True) for t in ("短窗", "长窗")]
+        with capture_report(True) as report:
+            reply = accept_report_answer(json.dumps({"title":"比较", "conclusion":"只算单段。", "blocks":[]}), charts)
+        saved = dump_report(report, charts)
+        restored, figures = load_report(saved)
+        def titles(q, figures, details=False):
+            sections = compose_report(restored, q, reply, figures)[2]
+            return [s["title"] for s in report_sections(sections, details) if s["kind"] == "chart"]
+        self.assertEqual(titles("每段增量", figures), [])
+        self.assertEqual(titles("每段增量", figures, True), ["短窗", "长窗"])
+        self.assertEqual(titles("画个对比图", figures), ["短窗", "长窗"])
+        self.assertEqual(titles("每段增量", figures[:1]), ["短窗"])
+        restored.layout = [("chart-extra-2","保留长窗说明")]
+        self.assertEqual(titles("每段增量", figures), ["长窗"])
+        for chart in saved["charts"]:
+            del chart["fixed_timeline"]
+        self.assertTrue(all(not c.fixed_timeline for c in load_report(saved)[1]))
+
     def test_round15_detail_stays_in_main_body_and_auxiliary_chart_in_appendix(self):
         series = (Series("A", ((0, 0), (60, 7))),)
         charts = (Chart("六头领袖等权均值｜300 层阿戈尔", "时间", "伤害", series),
@@ -136,3 +353,17 @@ class ReportLayoutTest(unittest.TestCase):
         self.assertEqual([section.get("id") for section in sections],
                          ["round15-bosses-300", None, "round15-mean", "chart-extra-1", "chart-extra-2"])
         self.assertEqual(sections[1]["text"], "逐头备注")
+
+
+class RedundantRankingTest(unittest.TestCase):
+    def test_omit_exact_copy_but_keep_new_information(self):
+        for note,keep in [("平均累计伤害前二：1. 甲 12.346；2. 乙 9.000。",False),
+                          ("平均累计伤害前二：1. 甲 12.346；2. 乙 9.000。优势在前半程。",True),
+                          ("平均累计伤害前二：1. 甲 12.346；2. 乙 9.100。",True)]:
+            with self.subTest(note=note),capture_report(True) as report:
+                report.components["r"]={"id":"r","kind":"table","title":"测试", "appendix":True,
+                    "headers":["名次","组合","累计伤害"],"rows":[["1","甲","12.35"],["2","乙","9.00"]]}
+                answer=accept_report_answer(json.dumps(dict(title="标题",conclusion="结论",blocks=[dict(id="r",note=note)])),[])
+                sections=compose_report(report,"问题",answer,[])[2]
+                self.assertEqual(len(sections),2 if keep else 1)
+                self.assertEqual(note in answer,keep)

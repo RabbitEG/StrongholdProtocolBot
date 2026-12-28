@@ -24,6 +24,17 @@ def build(source: Path) -> dict:
     operators = []
     ultimate = config["modes"]["mode_multi_abyss"]
     economy = {**config["economy"], **ultimate.get("economy", {})}
+    equipment = {}
+    for key, row in read("items").items():
+        if row["itemType"] != "EQUIP" or row["isGolden"] or row["hideInShop"]:
+            continue
+        tier = row["tier"]
+        if row["shopExcluded"]:
+            equipment[row["name"]] = {"tier": tier, "excluded": row["shopExcludedBy"]}
+            continue
+        # The operator co-op multiplier does not apply to equipment stock.
+        cap = economy.get("itemPoolCopiesOverrides", {}).get(key, economy["itemPoolCopies"][str(tier)])
+        equipment[row["name"]] = {"tier": tier, "copies": cap, "mergeable": row["mergeable"]}
     copy_multiplier = economy["coopPoolMultiplier"]
     copy_overrides = economy.get("poolCopiesOverrides", {})
     for row in chess.values():
@@ -51,6 +62,8 @@ def build(source: Path) -> dict:
             "pool_copies": {tier: copies * copy_multiplier for tier, copies in economy["poolCopies"].items()},
             "buy_prices": {tier: prices["normal"] for tier, prices in economy["chessPrice"].items()},
             "slots": {level: slots["chess"] for level, slots in ultimate["shopSlots"].items()},
+            "item_slots": {level: slots["item"] for level, slots in ultimate["shopSlots"].items()},
+            "equipment": equipment,
             "promotion": {key: economy["rewardOffer"][key] for key in ("count", "tierOffset", "maxTier")},
             "first_promotion_bonuses": {
                 band["name"]: buff["bb"]["count"]

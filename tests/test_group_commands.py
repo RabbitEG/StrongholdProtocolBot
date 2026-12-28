@@ -7,8 +7,24 @@ from stronghold.group_commands import (
 
 
 class GroupCommandsTest(unittest.TestCase):
+    def test_appendix_page_is_scoped_to_an_edition_or_reply(self):
+        self.assertEqual(parse_group_command("/appendix -task t28 -v 1 -p 2"),
+                         GroupCommand("task_appendix", "T28", 1, appendix_page=2))
+        self.assertEqual(parse_group_command("#appendix -p 3", command_scheme("hash_direct")),
+                         GroupCommand("task_appendix", appendix_page=3))
+        self.assertEqual(parse_group_command("/appendix -v 2"), GroupCommand("task_appendix", "", 2))
+        for bad in ("0", "-1", "1.5", "2 -p 1", "1000000000"):
+            self.assertEqual(parse_group_command("/appendix -p " + bad), GroupCommand("invalid", "/appendix"))
+
+    def test_cancel_targets_and_invalid_ids(self):
+        self.assertEqual(parse_group_command("/cancel"), GroupCommand("task_cancel"))
+        for text in ("/cancel t82", "/cancel -task T82", "/cancel --task T082"):
+            self.assertEqual(parse_group_command(text), GroupCommand("task_cancel", "T82"))
+        for text in ("/cancel T0", "/cancel all", "/cancel T1 T2", "/cancel T9999999999999999999"):
+            self.assertEqual(parse_group_command(text), GroupCommand("invalid", "/cancel"))
+
     def test_only_an_explicit_leading_command_is_accepted(self):
-        for text in ("", "帮我算伤害", "问的时候要打 /ask", "/ask伤害", "/unknown"):
+        for text in ("", "帮我算伤害", "问的时候要打 /ask", "/unknown"):
             with self.subTest(text=text):
                 self.assertIsNone(parse_group_command(text))
         self.assertEqual(parse_group_command("　/ASK　打哪一头\n先开技？ "), GroupCommand("ask", "打哪一头\n先开技？"))
@@ -22,7 +38,9 @@ class GroupCommandsTest(unittest.TestCase):
         self.assertEqual(parse_group_command("/resume 0"), GroupCommand("invalid", "/resume"))
         self.assertEqual(parse_group_command("/config"), GroupCommand("config"))
         self.assertEqual(parse_group_command("/config workers 32"), GroupCommand("config_set", "workers 32"))
-        self.assertEqual(parse_group_command("/config model"), GroupCommand("invalid", "/config"))
+        self.assertEqual(parse_group_command("/config model"), GroupCommand("config_choice", "model"))
+        self.assertEqual(parse_group_command("/config -reasoning"), GroupCommand("config_choice", "reasoning"))
+        self.assertEqual(parse_group_command("/config 1"), GroupCommand("config_choice", "1"))
 
     def test_memory_routes_require_exact_subcommands_and_ids(self):
         self.assertEqual(parse_group_command("/memory 精准狙击镜的实测条件"),
@@ -93,6 +111,19 @@ class GroupCommandsTest(unittest.TestCase):
             for syntax in COMMAND_USAGE["/help"]:
                 self.assertIn(scheme.render(syntax), usage_for("/help", scheme))
 
+    def test_explicit_question_modes(self):
+        for scheme in COMMAND_SCHEMES.values():
+            def parse(t):
+                return parse_group_command(scheme.prefix + t, scheme)
+            for text in ("follow 那换成 400 呢", "follow那换成 400 呢"):
+                self.assertEqual(parse(text + " -reason high"),
+                                 GroupCommand("ask", "那换成 400 呢", reasoning_effort="high", context_mode="follow"))
+            self.assertEqual(parse("ask -new 雪猎 -citations off"),
+                             GroupCommand("ask", "雪猎", ask_options=(("citations","off"),), context_mode="fresh"))
+            self.assertEqual(parse("ask -- -new 雪猎"), GroupCommand("ask", "-new 雪猎"))
+            for invalid in ("follow", "follow -new 问题", "ask -new", "ask -new -new 问题"):
+                self.assertEqual(parse(invalid).name, "invalid")
+
     def test_ask_strips_only_the_explicit_reasoning_option(self):
         expected = GroupCommand("ask", "雅雅 S3\n再比较 S2", reasoning_effort="high")
         for text in ("/ask -reason high 雅雅 S3\n再比较 S2", "/ask 雅雅 S3\n再比较 S2 --reasoning=HIGH"):
@@ -101,9 +132,24 @@ class GroupCommandsTest(unittest.TestCase):
         for text in ("/ask 雅雅 -reason", "/ask -reason high", "/ask -reason high 雅雅 -reason max"):
             self.assertEqual(parse_group_command(text), GroupCommand("invalid", "/ask"))
 
+    def test_ask_accepts_chinese_without_a_separator_for_every_scheme(self):
+        question = "假设华法琳开技能后叠几层？\n还要比较上限"
+        for scheme in COMMAND_SCHEMES.values():
+            with self.subTest(scheme=scheme.name):
+                prefix = scheme.prefix
+                self.assertEqual(parse_group_command(f"{prefix}ask{question}", scheme), GroupCommand("ask", question))
+                self.assertEqual(parse_group_command(f"　{prefix}ASK伤害 -reason HIGH", scheme),
+                                 GroupCommand("ask", "伤害", reasoning_effort="high"))
+                for suffix in ("abc", "1", "_hello", "-reason high 问题"):
+                    self.assertIsNone(parse_group_command(f"{prefix}ask{suffix}", scheme))
+                for command in ("help帮助", "config修改", "feedback反馈", "memory内容", "new讨论"):
+                    self.assertIsNone(parse_group_command(f"{prefix}{command}", scheme))
+                self.assertEqual(scheme.requires_mention, scheme.name.endswith("_mention"))
+
     def test_named_management_flags_and_alias_commands(self):
         commands = {
             "/config -reasoning high": GroupCommand("config_set", "reasoning high"),
+            "/config -image_limit 2": GroupCommand("config_set", "image_limit 2"),
             "/memory -list -id 42": GroupCommand("memory_list", "#42"),
             "/sessions -before 7": GroupCommand("sessions", "7"),
             "/resume -id #2": GroupCommand("resume", "2"),
@@ -123,6 +169,26 @@ class GroupCommandsTest(unittest.TestCase):
         for scheme in COMMAND_SCHEMES.values():
             for command, expected in commands.items():
                 self.assertEqual(parse_group_command(scheme.prefix + command[1:], scheme), expected)
+
+    def test_task_commands_are_distinct_from_discussion_commands_for_every_scheme(self):
+        for scheme in COMMAND_SCHEMES.values():
+            for command, name in (("status", "task_status"), ("resume", "task_resume"),
+                                  ("resend", "task_resend")):
+                for flag in ("-task", "--task"):
+                    with self.subTest(scheme=scheme.name, command=command, flag=flag):
+                        self.assertEqual(parse_group_command(f"{scheme.prefix}{command} {flag}", scheme),
+                                         GroupCommand(name))
+                        self.assertEqual(parse_group_command(f"{scheme.prefix}{command} {flag} t82", scheme),
+                                         GroupCommand(name, "T82"))
+                        self.assertEqual(parse_group_command(
+                            f"{scheme.prefix}{command} {flag} T9223372036854775807", scheme),
+                            GroupCommand(name, "T9223372036854775807"))
+                        for bad in ("T0", "T9223372036854775808", "T82 extra", "82", "T-1"):
+                            self.assertEqual(parse_group_command(f"{scheme.prefix}{command} {flag} {bad}", scheme),
+                                             GroupCommand("invalid", f"/{command}" + (" task" if command != "resend" else "")))
+            self.assertEqual(parse_group_command(f"{scheme.prefix}resume -id 2", scheme), GroupCommand("resume", "2"))
+            self.assertEqual(parse_group_command(f"{scheme.prefix}status", scheme), GroupCommand("status"))
+            self.assertEqual(parse_group_command(f"{scheme.prefix}resend", scheme), GroupCommand("invalid", "/resend"))
 
     def test_management_commands_have_separate_access_labels(self):
         self.assertEqual(COMMAND_REGISTRY["/ask"].access, CommandAccess.PLAYER)

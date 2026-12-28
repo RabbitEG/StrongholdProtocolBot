@@ -1,0 +1,10 @@
+[Unit]
+Description=Sync the verified Stronghold Bot release to GitHub
+
+[Service]
+Type=oneshot
+WorkingDirectory=@ROOT@
+ExecStart="@ROOT@/.venv/bin/python" -I "@ROOT@/ops/sync_public.py" --publish
+UMask=0077
+TimeoutStartSec=5min
+NoNewPrivileges=yes

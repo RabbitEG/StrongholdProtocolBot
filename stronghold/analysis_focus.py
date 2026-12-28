@@ -1,6 +1,7 @@
 """Select what measured evidence to show first while preserving the complete run."""
 
 from enum import StrEnum
+import json
 
 from .battle_archive import comparison_grid
 from .decision_context import battle_detail_index
@@ -44,6 +45,9 @@ def project_experiment(result: dict, focus: AnalysisFocus, names: set[str]) -> d
     """Rankings need every comparable value, with single-battle details available on demand."""
     if focus is not AnalysisFocus.RANKING or not result.get("complete") or "battle_result_id" not in result:
         return None
+    if result.get("matrix"):
+        from .experiment_matrix import matrix_view
+        return matrix_view(result)
     grid = comparison_grid(result, names)
     grid["targets"] = {
         key: {name: fields[name] for name in ("label", "boss_id", "state", "hp") if name in fields}
@@ -51,20 +55,71 @@ def project_experiment(result: dict, focus: AnalysisFocus, names: set[str]) -> d
     }
     for info, plan in zip(grid["plans"], result["plans"], strict=True):
         info["effective_output_s"] = plan.get("effective_output_s")
-        focused = sorted({unit["name"] for unit in plan["roster"] if unit["uid"] in plan["focus"]})
+        focused = sorted((unit["name"], unit["uid"]) for unit in plan["roster"] if unit["uid"] in plan["focus"])
         positions = plan.get("placements") or {}
-        info["focus_positions"] = [[positions.get(target, {}).get(name) for name in focused]
+        info["focus_positions"] = [[positions.get(target, {}).get(uid) for _, uid in focused]
                                    for target in grid["targets"]]
-        info["focus_names"] = focused
+        info["focus_names"] = [name for name, _ in focused]
     return grid
 
 
-def project_battle_detail(detail: dict, focus: AnalysisFocus) -> dict:
+def _skill_events(times):
+    stats = {"count": len(times), "first_s": times[:3], "last_s": times[-3:]}
+    if len(times) >= 2:
+        gaps = [b - a for a, b in zip(times, times[1:])]
+        stats.update(min_gap_s=round(min(gaps), 6), max_gap_s=round(max(gaps), 6),
+                     mean_gap_s=round(sum(gaps) / len(gaps), 6))
+    return stats
+
+
+def _compact_skill_times(view, source):
+    """Only change the model's default view. Never truncate the stored event lists."""
+    units = dict(view.get("units", {}))
+    changed = False
+    for slot, unit in units.items():
+        times = unit.get("skill_times_in_first_seed")
+        if not times or not any(len(row) > 48 for row in times.values()):
+            continue
+        changed = True
+        row = dict(unit)
+        del row["skill_times_in_first_seed"]
+        row["skill_time_summary_first_seed"] = {
+            kind: _skill_events(values) for kind, values in times.items()
+        }
+        units[slot] = row
+    if not changed:
+        return view
+    return dict(view, units=units, read_battle_result={
+        "battle_result_id": source["battle_result_id"], "plan_label": source["plan"],
+        "target": source["target"], "point_index": source["point_index"], "view": "full",
+    }, detail="高频技能时刻只列首种子各自次数、首尾各三次和间隔统计（战斗秒）。"
+              "涉及逐次触发、同步或覆盖时，按 read_battle_result 参数取完整时序，不能把均值当作固定间隔。")
+
+
+def project_battle_detail(detail: dict, focus: AnalysisFocus, wave_panels: dict | None = None) -> dict:
+    view = _compact_skill_times(_focused_view(detail, focus), detail)
+    panels = view.get("panels_first_seed")
+    if wave_panels is None or not panels:
+        return view
+    key = json.dumps(panels, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+    if len(key) < 2_000:
+        return view
+    if key not in wave_panels:
+        wave_panels[key] = dict(battle_result_id=detail["battle_result_id"], plan_label=detail["plan"],
+                                point_index=detail["point_index"], target=detail["target"])
+        return view
+    # Only this field is shared. Damage, timing and warnings remain scene specific.
+    shared = dict(view, same_panels_as=wave_panels[key])
+    del shared["panels_first_seed"]
+    return shared
+
+
+def _focused_view(detail: dict, focus: AnalysisFocus) -> dict:
     if focus not in FOCUS_GUIDANCE:
         return detail
     brief = battle_detail_index(detail)
     brief["detail"] = "用相同参数加 view=full 可取回完整面板、技能时点和种子数据。"
-    for key in ("target", "bonds", "target_profile", "warmup_s", "output_windows_s", "hit_cap_cancellations"):
+    for key in ("target", "bonds", "target_profile", "warmup_s", "output_windows_s", "hit_cap_cancellations", "mitigation_guide"):
         brief[key] = detail.get(key)
     if focus in (AnalysisFocus.DEFEAT_TIME, AnalysisFocus.DAMAGE_CAP):
         for key in ("times", "focus_timeline", "actual_span_s", "end_reasons", "focus_seed_values"):

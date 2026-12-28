@@ -106,8 +106,8 @@ class SettingsTests(unittest.TestCase):
             "MODEL_PUBLIC_SEARCH": "false",
         }, clear=True):
             router = make_topic_router()
-            self.assertEqual(router.mode, RoutingMode.JEV)
-            self.assertTrue(router.enabled)
+            self.assertEqual(router.mode, RoutingMode.MODEL)
+            self.assertFalse(router.enabled)
             asyncio.run(router.aclose())
             os.environ["JEV_MODE"] = "local"
             with patch("stronghold.settings.jev_config", side_effect=AssertionError("local must not read credentials")):
@@ -142,6 +142,19 @@ class SettingsTests(unittest.TestCase):
         self.assertIsNone(router._model_fallback)
         with self.assertRaisesRegex(ValueError, "JEV_SKILL_INTENT"):
             make_topic_router(values={**values, "JEV_SKILL_INTENT": "maybe"})
+
+    def test_bridge_database_mount_requires_existing_private_state(self):
+        from stronghold.__main__ import bridge_database_mount
+        from tempfile import TemporaryDirectory
+        self.assertEqual(bridge_database_mount(""), [])
+        with TemporaryDirectory() as directory:
+            path = Path(directory)
+            with self.assertRaises(ValueError):
+                bridge_database_mount(directory)
+            (path / "account.v3.db").write_bytes(b"SQLite format 3"+bytes(1))
+            option, mount = bridge_database_mount(directory)
+            self.assertEqual(option, "--mount")
+            self.assertEqual(mount, f"type=bind,source={path.resolve()},target=/llbot/data/plugin-data/@luckylillia-dev+plugin-nt-protocol/database")
 
     def test_bridge_receives_only_explicit_local_settings(self):
         settings = {

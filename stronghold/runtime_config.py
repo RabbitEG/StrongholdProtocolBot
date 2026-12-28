@@ -7,6 +7,8 @@ import logging
 import os
 import re
 from collections.abc import Callable, Mapping
+from contextlib import asynccontextmanager
+from copy import copy
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -29,13 +31,17 @@ if TYPE_CHECKING:
 
 
 LOGGER = logging.getLogger(__name__)
+# 「“全能的”可露希尔」终端主题普通话语音「模拟开始2」
+ASK_OPENING_NOTICE = "协议运行正常，我们开始吧！"
 _WORKERS_KEY = "STRONGHOLD_SIM_WORKERS"
 _SAFE_MODE_KEY = "STRONGHOLD_SAFE_MODE"
 _CITATIONS_KEY = "STRONGHOLD_SHOW_CITATIONS"
 _COMMAND_SCHEME_KEY = "QQ_COMMAND_SCHEME"
+_IMAGE_LIMIT_KEY = "QQ_REPORT_IMAGE_LIMIT"
+DEFAULT_REPORT_IMAGE_LIMIT = 2
 _PROVIDER_KEY = "MODEL_PROVIDER"
 _PROVIDERS = MODEL_PROVIDERS
-_PROVIDER_LABELS = {"openai": "OpenAI", "deepseek": "DeepSeek"}
+PROVIDER_LABELS = {"openai": "OpenAI", "deepseek": "DeepSeek"}
 _REASONING = {
     "openai": ("none", "minimal", "low", "medium", "high", "xhigh", "max"),
     "deepseek": ("high", "max"),
@@ -79,18 +85,41 @@ def _worker_value(value: str, provider: str) -> str:
     return str(int(value))
 
 
-_MODEL_HINT = "OpenAI 使用 gpt- 或 o 系列，DeepSeek 使用 deepseek- 系列。"
+def _image_limit_value(value: str, provider: str) -> str:
+    if value not in ("1", "2", "3", "4", "5", "6"):
+        raise ConfigError("image_limit 需要 1–6 的整数。")
+    return value
+
+
+MODEL_PRESETS = {
+    "openai": ("gpt-6.2-sol", "gpt-6.1-terra", "gpt-6-luna", "gpt-6.3-astra"),
+    "deepseek": ("deepseek-flash", "deepseek-v4-pro"),
+}
+_MODEL_HINT = "可按菜单选型号，也能填写自定义 ID。OpenAI 使用 gpt- 或 o 系列，DeepSeek 使用 deepseek- 系列。"
+
+
+def preset_model(provider: str, value: str) -> str | None:
+    """Accept the displayed model name or its compact spelling."""
+    def compact(text: str) -> str:
+        return re.sub(r"[-_ /]+", "", text.lower())
+
+    for model in MODEL_PRESETS[provider]:
+        if compact(value) in (compact(model), compact(model_display_name(model))):
+            return model
+    return None
 
 
 def _model_value(value: str, provider: str) -> str:
+    if model := preset_model(provider, value):
+        return model
     if not _MODEL_IDS[provider].fullmatch(value):
-        raise ConfigError("model 需要当前供应商的模型标识。" + _MODEL_HINT)
+        raise ConfigError("用 /config model 按编号选型号。常用 ID 有 " + "、".join(MODEL_PRESETS[provider]) + "。")
     return value
 
 
 def _provider_defaults(key: str) -> str:
     return " · ".join(f"{label} {DEFAULT_MODEL_SETTINGS[f'{provider.upper()}_{key}']}"
-                      for provider, label in _PROVIDER_LABELS.items())
+                      for provider, label in PROVIDER_LABELS.items())
 
 
 @dataclass(frozen=True)
@@ -111,7 +140,7 @@ class ConfigOption:
     @property
     def value_hint(self) -> str:
         if self.choices_by_provider is not None:
-            return "。".join(f"{_PROVIDER_LABELS[provider]} {' / '.join(choices)}"
+            return "。".join(f"{PROVIDER_LABELS[provider]} {' / '.join(choices)}"
                             for provider, choices in self.choices_by_provider.items())
         return " / ".join(self.choices) if self.choices else self.input_hint
 
@@ -133,17 +162,24 @@ CONFIG_OPTIONS = {
                             "32", SIM_WORKERS_DEFAULT, parse=_worker_value, input_hint=f"1–{SIM_WORKERS_MAX}"),
     "mode": ConfigOption(_SAFE_MODE_KEY, "资料模式", "计算与检索", "使用本地资料，或启用部署允许的网页检索。",
                           "local", "local" if DEFAULT_SAFE_MODE else "online", tuple(_SEARCH_MODE), stored_values=_SEARCH_MODE),
-    "jev": ConfigOption("JEV_MODE", "问题分流", "计算与检索", "本地分流、Jev 影子对照，或优先用 Jev，由小模型回退。",
-                         "shadow", DEFAULT_ROUTING_MODE.value, _JEV),
+    "jev": ConfigOption("JEV_MODE", "问题分流", "计算与检索", "model 主模型判断，local 本地判断，shadow 用 Jev 对照本地结果，jev 优先采用 Jev。",
+                         "model", DEFAULT_ROUTING_MODE.value, _JEV),
     "jev_skill_intent": ConfigOption(
         JEV_SKILL_INTENT_KEY, "Jev 技能识别", "计算与检索", "允许 Jev 辅助判断玩家在本次提问中指定的技能。",
         "on", "on" if DEFAULT_JEV_SKILL_INTENT else "off", tuple(_SWITCH), stored_values=_SWITCH,
     ),
     "citations": ConfigOption(_CITATIONS_KEY, "引用展示", "群内使用", "在答复底部显示或隐藏资料引用。",
                                "on", "on" if _DEFAULT_CITATIONS else "off", tuple(_SWITCH), stored_values=_SWITCH),
+    "image_limit": ConfigOption(_IMAGE_LIMIT_KEY, "每条消息图片数量", "群内使用", "超过这个页数或图片合计超过 4 MiB 时发 PDF 群文件。",
+                                "2", str(DEFAULT_REPORT_IMAGE_LIMIT), parse=_image_limit_value, input_hint="1–6"),
     "command_scheme": ConfigOption(_COMMAND_SCHEME_KEY, "指令方案", "群内使用", "切换输入方式，保存后使用新方案。",
                                     "hash_direct", DEFAULT_COMMAND_SCHEME, tuple(COMMAND_SCHEMES)),
 }
+
+
+_RUNTIME_KEYS = frozenset(
+    spec.key.format(prefix=provider.upper()) for spec in CONFIG_OPTIONS.values() for provider in MODEL_PROVIDERS
+)
 
 
 def _setting_change(option: str, value: str, provider: str) -> tuple[str, str]:
@@ -152,7 +188,7 @@ def _setting_change(option: str, value: str, provider: str) -> tuple[str, str]:
     if spec is None:
         raise ConfigError("没有这个群内设置。用 /config 查看可调整项。")
     if spec.only_provider is not None and provider != spec.only_provider:
-        raise ConfigError(f"{option} 用于 {_PROVIDER_LABELS[spec.only_provider]}。")
+        raise ConfigError(f"{option} 用于 {PROVIDER_LABELS[spec.only_provider]}。")
     if spec.parse is not None:
         value = spec.parse(value, provider)
     else:
@@ -176,24 +212,46 @@ class RuntimeConfig:
     def __init__(
         self, build_assistant: Callable[[Mapping[str, str]], Assistant], *,
         path: str | Path = CONFIG_PATH, base_env: Mapping[str, str] | None = None,
+        group_prefix: str = "", group_defaults: Mapping[str, str] | None = None,
     ):
         self._factory = build_assistant
         self._path = Path(path)
         self._base_env = dict(os.environ if base_env is None else base_env)
+        self._prefix = group_prefix
+        self._defaults = dict(group_defaults or {})
+        if self._prefix and not re.fullmatch(r"QQ_GROUP_[1-9][0-9]{0,19}_", self._prefix):
+            raise ValueError("群配置前缀无效")
         self._values = self._read_settings()
+        _image_limit_value(self._values.get(_IMAGE_LIMIT_KEY, str(DEFAULT_REPORT_IMAGE_LIMIT)).strip(), "")
         self._command_scheme = self._get_command_scheme(self._values)
         self._workers = configured_worker_count(self._values.get(_WORKERS_KEY, SIM_WORKERS_DEFAULT))
         self.assistant = self._factory(self._values)
         self._pool = open_simulation_pool(self._workers)
         self._lock = asyncio.Lock()
+        self._borrowed = 0
+        self._retired = []
 
     def _read_settings(self) -> dict[str, str]:
         disk = dotenv_values(self._path, interpolate=False, encoding="utf-8-sig")
-        return {**{key: value for key, value in disk.items() if value is not None}, **self._base_env}
+        values = {**{key: value for key, value in disk.items() if value is not None}, **self._base_env}
+        if self._prefix:
+            # Share deployment credentials, never inherit mutable switches from another group.
+            for key in _RUNTIME_KEYS:
+                values.pop(key, None)
+                if self._prefix + key in values:
+                    values[key] = values[self._prefix + key]
+                elif key in self._defaults:
+                    values[key] = self._defaults[key]
+        return values
 
     @property
     def show_citations(self) -> bool:
         return option_bool(_CITATIONS_KEY, _DEFAULT_CITATIONS, values=self._values)
+
+    @property
+    def image_limit(self) -> int:
+        value = self._values.get(_IMAGE_LIMIT_KEY, str(DEFAULT_REPORT_IMAGE_LIMIT)).strip()
+        return int(_image_limit_value(value, ""))
 
     @staticmethod
     def _get_command_scheme(values: Mapping[str, str]) -> CommandScheme:
@@ -219,6 +277,7 @@ class RuntimeConfig:
             "workers": str(self._workers),
             "effective_workers": str(self._pool.workers if self._pool is not None else 1),
             "citations": "on" if self.show_citations else "off",
+            "image_limit": str(self.image_limit),
             "command_scheme": self.command_scheme.name,
         }
         if router.skill_intent:
@@ -248,35 +307,111 @@ class RuntimeConfig:
         if tier and tier != DEFAULT_MODEL_SETTINGS["OPENAI_SERVICE_TIER"]:
             details.append(f"服务档位 {tier}")
         settings = " · ".join(details) or "默认模式"
-        return f"开始处理……（{model} {effort} · {settings}）"
+        return f"{ASK_OPENING_NOTICE}（{model} {effort} · {settings}）"
 
     async def set(self, option: str, value: str) -> dict[str, str]:
+        return await self.set_many({option: value})
+
+    async def set_model(self, provider: str, model: str, reasoning: str) -> dict[str, str]:
+        """Activate a complete selection with one client swap and one atomic write."""
+        choices = {"provider": provider, "model": model, "reasoning": reasoning}
+        if provider == "deepseek":
+            choices["thinking"] = "on"
+        return await self.set_many(choices)
+
+    def _changes(self, choices: Mapping[str, str]) -> dict[str, str]:
+        provider = _provider(self._values)
+        changes = {}
+        for option in sorted(choices, key=lambda name: name.lower() != "provider"):
+            key, normalized = _setting_change(option, choices[option], provider)
+            if key == _PROVIDER_KEY:
+                provider = normalized
+            if self._prefix + key in self._base_env:
+                if self._base_env[self._prefix + key] != normalized:
+                    raise ConfigError("这项由启动环境固定。请在服务器的启动配置中修改。")
+            else:
+                changes[key] = normalized
+        return changes
+
+    async def _with_credentials(self, values: dict[str, str]) -> None:
+        disk = await asyncio.to_thread(self._read_settings)
+        for setting in _CONNECTION_KEYS:
+            values.pop(setting, None)
+            if setting in disk:
+                values[setting] = disk[setting]
+
+    async def _drain_retired(self):
+        retired, self._retired = self._retired, []
+        for assistant, pool in retired:
+            if assistant is not None:
+                await _close_assistant(assistant)
+            if pool is not None:
+                await asyncio.to_thread(pool.close)
+
+    @asynccontextmanager
+    async def _borrow(self):
+        # Pin the current client and simulation pool, without blocking configuration writes.
         async with self._lock:
-            key, normalized = _setting_change(option, value, _provider(self._values))
-            if key in self._base_env and self._base_env[key] != normalized:
-                raise ConfigError("这项由启动环境固定。请在服务器的启动配置中修改。")
-            if key in self._base_env:
+            scoped = copy(self)
+            scoped._lock = asyncio.Lock()
+            scoped._borrowed = 0
+            scoped._retired = []
+            self._borrowed += 1
+        try:
+            yield scoped
+        finally:
+            self._borrowed -= 1
+            if not self._borrowed:
+                await self._drain_retired()
+
+    @asynccontextmanager
+    async def for_request(self, choices: Mapping[str, str]):
+        """Borrow the pool and conversation state, keeping the active configuration untouched."""
+        if set(choices) - {"provider", "model", "reasoning", "thinking", "tier", "citations", "jev", "jev_skill_intent"}:
+            raise ConfigError("这项设置不能用于单次提问。")
+        async with self._borrow() as scoped:
+            original = scoped.assistant
+            scoped._values = {**scoped._values, **scoped._changes(choices)}
+            if set(choices) - {"citations"}:
+                try:
+                    await scoped._with_credentials(scoped._values)
+                    scoped.assistant = scoped._factory(scoped._values)
+                except (OSError, RuntimeError, TypeError, ValueError):
+                    raise ConfigError("无法启用本次模型设置，请检查供应商凭据。") from None
+            try:
+                if hasattr(original, "conversations"):
+                    scoped.assistant.conversations = original.conversations
+                yield scoped
+            finally:
+                if scoped.assistant is not original:
+                    await _close_assistant(scoped.assistant)
+
+    async def set_many(self, choices: Mapping[str, str]) -> dict[str, str]:
+        async with self._lock:
+            changes = self._changes(choices)
+            if not changes:
                 return self.status()
             replacement = None
-            replacement_workers = int(normalized) if key == _WORKERS_KEY else self._workers
+            replacement_workers = int(changes.get(_WORKERS_KEY, self._workers))
             replacement_pool = self._pool
-            values = {**self._values, key: normalized}
+            values = {**self._values, **changes}
+            rebuild = changes.keys() - {_WORKERS_KEY, _CITATIONS_KEY, _COMMAND_SCHEME_KEY, _IMAGE_LIMIT_KEY}
             try:
+                if rebuild:
+                    await self._with_credentials(values)
                 if replacement_workers != self._workers:
                     replacement_pool = open_simulation_pool(replacement_workers)
-                if key not in (_WORKERS_KEY, _CITATIONS_KEY, _COMMAND_SCHEME_KEY):
-                    disk = await asyncio.to_thread(self._read_settings)
-                    for setting in _CONNECTION_KEYS:
-                        values.pop(setting, None)
-                        if setting in disk:
-                            values[setting] = disk[setting]
+                if rebuild:
                     replacement = self._factory(values)
             except (OSError, RuntimeError, TypeError, ValueError) as error:
+                if replacement_pool is not self._pool and replacement_pool is not None:
+                    await asyncio.to_thread(replacement_pool.close)
                 LOGGER.warning("Could not initialize a new runtime configuration (%s)", type(error).__name__)
                 raise ConfigError("新设置无法启用。请检查服务器上的运行配置及供应商凭据。") from None
 
             # Complete an in-flight atomic write even if the queue begins shutting down.
-            write = asyncio.create_task(asyncio.to_thread(save_config, {key: normalized}, self._path))
+            persisted = {self._prefix + key: value for key, value in changes.items()}
+            write = asyncio.create_task(asyncio.to_thread(save_config, persisted, self._path))
             cancelled = False
             try:
                 try:
@@ -296,30 +431,33 @@ class RuntimeConfig:
 
             self._values = values
             self._command_scheme = self._get_command_scheme(values)
+            old, old_pool = self.assistant, self._pool
             if replacement is not None:
-                old, self.assistant = self.assistant, replacement
-                await _close_assistant(old)
-            elif replacement_workers != self._workers:
-                old_pool, self._pool = self._pool, replacement_pool
-                self._workers = replacement_workers
-                if old_pool is not None:
-                    await asyncio.to_thread(old_pool.close)
+                self.assistant = replacement
+            self._pool, self._workers = replacement_pool, replacement_workers
+            if old is not self.assistant or old_pool is not self._pool:
+                self._retired.append((old if old is not self.assistant else None,
+                                      old_pool if old_pool is not self._pool else None))
+                if not self._borrowed:
+                    await self._drain_retired()
             if cancelled:
                 raise asyncio.CancelledError
             return self.status()
 
     async def answer(
         self, question: str, group_id: str, user_id: str, *, reasoning_effort: str | None = None,
-        reply_message_id: str | None = None,
+        reply_message_id: str | None = None, context_mode: str = "auto",
     ) -> str:
-        async with self._lock:
-            with use_simulation_pool(self._pool):
+        async with self._borrow() as scoped:
+            with use_simulation_pool(scoped._pool):
                 options = {}
+                if context_mode != "auto":
+                    options["context_mode"] = context_mode
                 if reasoning_effort is not None:
-                    options["reasoning_effort"] = self._request_reasoning(reasoning_effort)
+                    options["reasoning_effort"] = scoped._request_reasoning(reasoning_effort)
                 if reply_message_id is not None:
                     options["reply_message_id"] = reply_message_id
-                return await self.assistant.answer(question, group_id, user_id, **options)
+                return await scoped.assistant.answer(question, group_id, user_id, **options)
 
     async def aclose(self) -> None:
         async with self._lock:

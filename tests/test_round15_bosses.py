@@ -40,7 +40,7 @@ class Round15BossTests(unittest.TestCase):
                 direct = run_calculator("simulate_clementia_s3", {
                     **plan, "defense": boss["hidden_core_base_defense"],
                     "physical_reduction_percent": boss["physical_reduction_percent"],
-                    "battle_duration_s": 120, "trials": 8, "battle_checkpoints_s": [0, 60, 120],
+                    "battle_duration_s": 240, "trials": 8, "battle_checkpoints_s": [0, 60, 120],
                 })
                 self.assertEqual(row[side]["mean_dps"], direct["mean_dps"])
                 self.assertEqual(row[side]["battle_window"]["mean_damage"], direct["battle_window"]["mean_damage"])
@@ -50,7 +50,7 @@ class Round15BossTests(unittest.TestCase):
         self.assertEqual(equal["plan_a"]["mean_dps"], round(fmean(row["plan_a"]["mean_dps"] for row in rows), 2))
         self.assertEqual(equal["plan_b"]["battle_window"]["mean_dps"],
                          round(fmean(row["plan_b"]["battle_window"]["mean_dps"] for row in rows), 2))
-        self.assertEqual([point["battle_time_s"] for point in equal["plan_a"]["battle_window"]["timeline"]], [0, 60, 120])
+        self.assertEqual([point["battle_time_s"] for point in equal["plan_a"]["battle_window"]["timeline"]], [0, 60, 120, 180, 210, 240])
 
     def test_conditional_reductions_are_explicit_fixed_target_states(self):
         plan = {**PLAN_A, "start_time_s": 0}
@@ -59,7 +59,7 @@ class Round15BossTests(unittest.TestCase):
             gun_adds_present=False, machine_outer_armor=True, fin_shield_active=True,
         )
         profiles = [row["boss"] for row in result["bosses"]]
-        self.assertEqual([profile["physical_reduction_percent"] for profile in profiles], [0, 0, 0, 50, 0, 75])
+        self.assertEqual([profile["physical_reduction_percent"] for profile in profiles], [0, 0, 0, 50, 0, 70])
         self.assertEqual([profile["all_damage_reduction_percent"] for profile in profiles], [0, 0, 0, 50, 0, 0])
         self.assertTrue(all(row["battle_dps_delta_a_minus_b"] == 0 for row in result["bosses"]))
 

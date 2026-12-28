@@ -8,6 +8,8 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
+from .case_details import TABLE_ID as CASE_TABLE_ID, case_details
+from .chart_requests import chart_preference
 from .reply_citations import without_citations
 from .report_components import build_components
 from .report_image import Chart
@@ -18,8 +20,6 @@ _LAYER = re.compile(r"^(\d+)\s*层阿戈尔")
 _LAYER_ID = re.compile(r"^(comparison|chart)-(\d+)$")
 _PATCH = re.compile(r"\d{1,4}(?:\.\d{1,4}){1,3}")
 _FENCED_JSON = re.compile(r"\A```(?:json)?\s*\n(.*)\n```\s*\Z", re.I | re.S)
-_MAX_COMPONENTS = 128
-_MAX_BLOCKS = 48
 _CITATION_KINDS = {"sources", "references"}
 _MODE_LINE = re.compile(r"卫戍协议\s*[·・]\s*规程[^\n。！？]*序列\s*[ⅠI][^\n。！？]*模拟")
 
@@ -55,31 +55,179 @@ def citations_visible() -> bool:
     return _SHOW_CITATIONS.get()
 
 
+def report_enabled() -> bool:
+    return _ACTIVE_REPORT.get() is not None
+
+
 def _visible_components(report: Report) -> dict[str, dict]:
-    if report.show_citations:
-        return report.components
-    return {key: value for key, value in report.components.items() if value["kind"] not in _CITATION_KINDS}
+    visible = {key: value for key, value in report.components.items()
+            if not value.get("covered_by_verified_tables")
+            and (report.show_citations or value["kind"] not in _CITATION_KINDS)}
+    if "working-calculate_shop_odds" in visible and "working-lookup_ban_pool" in visible:
+        prior = visible["working-lookup_ban_pool"]
+        target = visible["working-calculate_shop_odds"].get("promotion_target")
+        if target and prior.get("retention_target") == target:
+            visible["working-lookup_ban_pool"] = dict(prior, appendix=True)
+    return visible
 
 
-def record_components(name: str, result: dict) -> None:
+def record_components(name: str, result: dict, *, extra_trial=False) -> None:
     report = _ACTIVE_REPORT.get()
     if report is None or result.get("error"):
         return
     try:
-        for component in build_components(name, result):
+        if name in ("run_battle_experiment", "measured_skill_axis"):
+            from .report_math import experiment_summary
+            try:
+                summary = experiment_summary(result)
+                if summary:
+                    report.components[summary["id"]] = summary
+            except (ArithmeticError, AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+                _LOG.info("Skipping incomplete comparison (%s)", type(exc).__name__)
+        components = build_components(name, result)
+        for component in components:
             if not report.show_citations and component["kind"] in _CITATION_KINDS:
                 continue
             component_id = component["id"]
-            if component_id in report.components or len(report.components) < _MAX_COMPONENTS:
-                report.components[component_id] = component
+            if name.startswith("plan_") or name in {"run_round_progress", "run_coop_assault"}:
+                component = dict(component, plan_group=components[0]["id"])
+            previous = report.components.get(component_id)
+            # Keep the requested calculation under the short ID. Every
+            # supplemental table can still be selected for comparison.
+            if previous and (trial := component.get("trial_id")):
+                if extra_trial:
+                    if previous.get("trial_id") != trial:
+                        report.components[trial] = dict(component, id=trial, appendix=True,
+                                                        title="补充试算 · " + component["title"])
+                    continue
+                if (old := previous.get("trial_id")) and old != trial:
+                    report.components[old] = dict(previous, id=old, appendix=True,
+                                                  title="补充试算 · " + previous["title"])
+                report.components.pop(trial, None)
+            if previous and component_id == "secondary-conversion-sources":
+                component["items"].extend(item for item in previous["items"] if item not in component["items"])
+            if type(result.get('battle_result_id')) is int:
+                component['experiment'] = result['battle_result_id']
+            report.components[component_id] = component
     except (AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
         _LOG.info("Could not compose report component from %s (%s)", name, type(exc).__name__)
+
+
+def record_working(components, *, packets=False):
+    report = _ACTIVE_REPORT.get()
+    if report is None:
+        return
+    if packets:
+        for key in ("working-change", "working-hit", "working-totals"):
+            report.components.pop(key, None)
+    for component in components:
+        report.components[component["id"]] = component
+
+
+def record_wait_tables(group) -> None:
+    report = _ACTIVE_REPORT.get()
+    if report is not None:
+        for table in group.tables():
+            report.components[table["id"]] = table
+
+
+def record_case_details(results):
+    """Build once at delivery, after rejected or conflicting runs are known."""
+    details = case_details(results)
+    if len(details.rows) > 1 or (details.rows and details.dispute):
+        return record_trial_table(details.table())
+
+
+def record_trial_table(table):
+    """Store the same paged trial for an image report or the text-only snapshot."""
+    report = _ACTIVE_REPORT.get()
+    if report is not None and table:
+        report.components[CASE_TABLE_ID] = table
+    return table
+
+
+def record_rates(result):
+    report = _ACTIVE_REPORT.get()
+    from .appendix import rate_tables, weight_checks
+    try:
+        checks = weight_checks(result)
+        if report:
+            for component in [*rate_tables(result), *checks]:
+                report.components[component['id']] = component
+        return checks
+    except (ValueError,IndexError,KeyError,TypeError,AttributeError) as exc:
+        _LOG.warning("Timing or weight details unavailable (%s)",type(exc).__name__)
+        return []
+
+
+def selected_experiments():
+    report = _ACTIVE_REPORT.get()
+    if not report:
+        return set()
+    return {report.components[key]['experiment'] for key, _ in report.layout
+            if 'experiment' in report.components.get(key, {})}
+
+
+def record_measured_tables(measures):
+    """Present audited values directly, with unselected raw totals left out."""
+    report = _ACTIVE_REPORT.get()
+    if report is None:
+        return False
+    allocation = any(t["id"] == "measured-allocation" for t in measures.tables)
+    transfer = any(t["id"].startswith("measured-transfer-") for t in measures.tables)
+    has_transfer_grid = any(re.fullmatch(r"measured-transfer-\d+", t["id"]) for t in measures.tables)
+    # The producer certifies complete coverage for individual raw component IDs.
+    # Keep the underlying component and layout entry so provenance and the
+    # model's accompanying prose remain available, while rendering it once.
+    covered = getattr(measures, "covered_raw_table_ids", frozenset())
+    replaced = set()
+    covered_notes = []
+    for key, item in report.components.items():
+        if (has_transfer_grid and isinstance(covered, (set, frozenset))
+                and key in covered and key.startswith("battle-targets-")
+                and item.get("kind") == "table" and item.get("experiment") in measures.experiments):
+            item["covered_by_verified_tables"] = True
+            if item.get("note") and item["note"] not in covered_notes:
+                covered_notes.append(item["note"])
+        if transfer and key.startswith("battle-targets-") and not item.get("covered_by_verified_tables"):
+            item["preserve_uncovered"] = True
+        if (key.startswith(("battle-targets-", "battle-peer-states-", "battle-grid-"))
+                and item.get("experiment") in measures.experiments):
+            # A transfer summary can cover only part of a batch. Preserve
+            # unmatched target tables and unique supplemental results.
+            if not transfer or item.get("covered_by_verified_tables"):
+                item["selection_required"] = True
+            if allocation:
+                # Raw engine labels can order plans differently from report
+                # numbers. Preserve the model's note but only show one key.
+                replaced.add(key)
+    if replaced:
+        report.layout[:] = [("" if key in replaced else key, note) for key,note in report.layout]
+    for table in measures.tables:
+        if covered_notes and re.fullmatch(r"measured-transfer-\d+", table["id"]):
+            table = dict(table)
+            table["note"] = " ".join(filter(None, [table.get("note", ""), *covered_notes]))
+            covered_notes.clear()
+        report.components[table["id"]] = table
+    report.layout[:0] = [(t["id"], "") for t in measures.tables]
+    return True
 
 
 def record_report_version(patch: object) -> None:
     report = _ACTIVE_REPORT.get()
     if report is not None and isinstance(patch, str) and _PATCH.fullmatch(patch):
         report.metadata = "规程 " + patch
+
+
+def record_operator_sheet(sheet: dict, lead: str, body: str) -> None:
+    report = _ACTIVE_REPORT.get()
+    if report is None:
+        return
+    report.title = sheet["name"] + " · 干员资料"
+    report.conclusion = lead
+    report.components["operator-sheet"] = {
+        "kind": "paragraph", "title": report.title, "text": body, "sheet": sheet,
+    }
 
 
 def record_local_report(
@@ -121,56 +269,141 @@ def layout_instructions(charts: Sequence[Chart]) -> str:
     catalog = {**_visible_components(report), **_chart_components(charts)}
     choices = {key: value["title"] for key, value in catalog.items()}
     return (
-        '\n\n最终答复使用紧凑 JSON：{"title":"问题的简要概括","conditions":["本题采用的条件"],'
+        '\n\n最终答复使用紧凑 JSON：{"title":"问题的简要概括","completion":"answered 或 partial","conditions":["本题采用的条件"],'
         '"conclusion":"直接回答问题，给出核心结果",'
         '"blocks":[{"id":"已有组件标识","note":"可选解释"},{"note":"其余必要解释"}]}。'
+        "完整的装备排名会自动附表。只解释影响选择的条件，勿在 note 逐行抄写已有名次和伤害。"
+        "结论之后优先选直接回答所问指标的图、对照或短表，条件和指标对不上就只写解释。"
+        "辅助验算不必放进正文，尤其不要用整场累计曲线解释某一跳的增量。多组固定靶时间线中，请用组件标识选出正文需要的图。"
+        "限伤先给临界两侧实际扣血和哪一段消失，追平先给两条曲线的交点区间，技能轴先给起止时刻和重叠时间，"
+        "配装先给最优组合与次选差距，概率先讲清事件和分母。复杂阵容先给同条件实测，再说明哪项变化会反转选择。"
+        "working- 开头的是程序根据实算生成的计算过程，选与本题相关的即可，不复述算式。"
+        "没有现成公式组件时，在 note 每次只解释一个条件，另起一行写一道带数值和单位的等式。"
+        "只能用工具已核对的数字，仿真只展示真实统计方法和结果，避免给虚构公式。简单题省略无用步骤。"
         "按阅读顺序选择和排列组件。前后必要解释写在 note 中。表格和图表里的数值由程序填充，"
         "把版本、模式、仿真输入及假设放在 conditions，已有仿真条件组件时只补充遗漏的条件。"
-        "在 conclusion 写实际结果或取舍，正文说明原因和适用范围。"
+        "若最终采用一个战斗基准，在顶层另填 baseline 对象，含本题 battle_result_id 整数和 plan_label 原名。多方案并列不填。"
+        "conclusion 给群友扫一眼就能懂的答案，最多两句，尽量在80字内。先给推荐或门槛，再说最影响选择的条件。"
+        "比较两边时先写共同前提，再并列两个结果，点明对象。只取一组代表值，把其余档位、分领袖数字、公式和验算放到正文。"
+        "正文需要的轮次试算、合战、换人或多份局面方案表，在 blocks 中明确选出。仅作机制验证的其他轮次留在明细。仅为验证条件而试的升本、付款、战斗方案留在明细。"
+        "决定数字是否成立的条件不能省。证据不足就直说还缺什么。核对旧结果但缺原文时，请玩家引用当时的答复并补充所问条件。"
         "标题概括问题，不逐字复述提问。不要输出 HTML 或自造组件。"
         "本轮已计算的组件标识：" + json.dumps(choices, ensure_ascii=False)
     )
 
 
-def accept_report_answer(text: str, charts: Sequence[Chart]) -> str:
+def parse_report_fields(text: str) -> dict:
+    """Allow one stray closing delimiter at a parser-reported boundary, never modify prose."""
+    raw = text.strip()
+    if len(raw) > 20_000:
+        return {}
+    fenced = _FENCED_JSON.match(raw)
+    raw = fenced[1] if fenced else raw
+    try:
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            if (not raw.startswith("{") or exc.msg != "Expecting ',' delimiter"
+                    or raw[exc.pos:exc.pos + 1] not in ("}", "]")):
+                return {}
+            data = json.loads(raw[:exc.pos] + raw[exc.pos + 1:])
+        return data if isinstance(data, dict) else {}
+    except (ValueError, RecursionError):
+        return {}
+
+
+def _repeats_ranking(note: str, component: dict) -> bool:
+    """Drop a mechanical copy only when each displayed rank, name and rounded value agrees."""
+    headers = component.get("headers", ())
+    rows = component.get("rows", ())
+    if (not note or component.get("kind") != "table" or not rows
+            or not all(h in headers for h in ("名次", "组合", "累计伤害"))):
+        return False
+    prefix = re.fullmatch(r"(?:均值|平均)?累计伤害(?:均值)?前[一二三四五六七八九十0-9]+[：:]\s*(.+?)[。]?", note)
+    if not prefix:
+        return False
+    pairs = re.split(r"[；;]\s*", prefix[1])
+    if len(pairs) != len(rows):
+        return False
+    columns = [headers.index(h) for h in ("名次", "组合", "累计伤害")]
+    for text, row in zip(pairs, rows):
+        match = re.fullmatch(r"(\d+)[.、]\s*(.+?)\s+([\d,]+(?:\.\d+)?)", text)
+        if not match or len(row) <= max(columns):
+            return False
+        rank, name, number = (str(row[i]) for i in columns)
+        if rank != match[1] or name != match[2]:
+            return False
+        try:
+            if f"{float(match[3].replace(',', '')):,.2f}" != number:
+                return False
+        except ValueError:
+            return False
+    return True
+
+
+def _lead(text: str) -> tuple[str, str]:
+    """Keep complete sentences together and move extra explanation into the body."""
+    if len(text) <= 90:
+        return text, ""
+    ends = [m.end() for m in re.finditer(r"[。！？；;]+[”」』]?|\n+", text)]
+    if not ends:
+        return text, ""
+    cut = ends[1] if len(ends) > 1 and ends[1] <= 110 else ends[0]
+    return text[:cut].strip(), text[cut:].strip()
+
+
+def _plain_table(component: dict) -> str:
+    table = [component["headers"], *component["rows"]]
+    return (component["title"] + "\n" + "\n".join(" / ".join(map(str, row)) for row in table)
+            + ("\n" + component["note"] if component.get("note") else ""))
+
+
+def accept_report_answer(text: str, charts: Sequence[Chart], *, partial=False) -> str:
     """Keep only bounded prose and references into the current verified catalog."""
     report = _ACTIVE_REPORT.get()
     if report is None or len(text) > 20_000:
         return text if citations_visible() else without_citations(text)
     clean = str.strip if report.show_citations else without_citations
-    fenced = _FENCED_JSON.match(text)
-    try:
-        data = json.loads(fenced[1] if fenced else text)
-    except (ValueError, RecursionError):
-        return text if report.show_citations else clean(text)
-    if not isinstance(data, dict) or not isinstance(data.get("blocks"), list):
+    data = parse_report_fields(text)
+    if not isinstance(data.get("blocks"), list):
         return text if report.show_citations else clean(text)
     title, conclusion = data.get("title"), data.get("conclusion")
     if not isinstance(title, str) or not isinstance(conclusion, str) or not conclusion.strip():
         return text if report.show_citations else clean(text)
     allowed = {*_visible_components(report), *_chart_components(charts)}
     placements = []
-    for block in data["blocks"][:_MAX_BLOCKS]:
+    for block in data["blocks"]:
         if not isinstance(block, dict):
             continue
         component_id, note = block.get("id"), block.get("note")
         key = component_id if isinstance(component_id, str) and component_id in allowed else ""
-        prose = clean(note)[:900] if isinstance(note, str) else ""
+        prose = clean(note) if isinstance(note, str) else ""
+        if key and _repeats_ranking(prose, report.components.get(key, {})):
+            prose = ""
         if key or prose:
             placements.append((key, prose))
     report.title = clean(title)[:80]
-    report.conclusion = clean(conclusion)[:1200]
+    report.conclusion, detail = _lead(clean(conclusion))
+    if detail:
+        placements.insert(0, ("", detail))
     if isinstance(conditions := data.get("conditions"), list):
-        report.conditions = [value for line in conditions[:8]
-                             if isinstance(line, str) and (value := clean(line)[:250])]
+        report.conditions = [value for line in conditions
+                             if isinstance(line, str) and (value := clean(line))]
     if isinstance(review := data.get("condition_review"), str):
-        review = clean(review)[:400]
+        review = clean(review)
         if review and all(review not in part for part in (report.conclusion, *report.conditions, *(n for _, n in placements))):
             placements.append(("", "复核说明：" + review))
     report.layout = placements
-    return "\n\n".join(part for part in (
-        report.conclusion, "\n".join(report.conditions), *(note for _, note in placements),
-    ) if part)
+    lines = [report.conclusion, "\n".join(report.conditions)]
+    # Partial replies normally go straight to text. Carry only the explicitly
+    # chosen plan tables, never other budgets or incomplete battle results.
+    remaining = _visible_components(report) if partial else {}
+    for key, note in placements:
+        component = remaining.pop(key, None)
+        if component and component.get("plan_group") and component["kind"] == "table" and component.get("rows"):
+            lines.append(clean(_plain_table(component)))
+        lines.append(note)
+    return "\n\n".join(filter(None, lines))
 
 
 def _component_order(component_id: str, component: dict) -> tuple[int, int, int]:
@@ -182,13 +415,48 @@ def _component_order(component_id: str, component: dict) -> tuple[int, int, int]
     return priorities.get(component["kind"], 2), 0, 0
 
 
+def _supplemental_plans(report):
+    """Preserve all tables of chosen plans together, including their follow-up steps."""
+    if not report.conclusion:
+        return set()
+    plans = {k: v for k, v in report.components.items() if v.get("plan_group")}
+    selected = {plans[k]["plan_group"] for k, _ in report.layout if k in plans}
+    # A single round-specific probe may only be checking a trigger in a
+    # different phase. Keep it in details unless the author picked it.
+    if not selected and (not report.layout or len({v["plan_group"] for v in plans.values()}) <= 1):
+        return {k for k, v in plans.items()
+                if v["plan_group"].startswith(("hidden-", "round-progress-", "assault-", "bounty-", "income-by-round-"))}
+    return {k for k, v in plans.items() if v["plan_group"] not in selected}
+
+
 def compose_report(report: Report, question: str, answer: str, charts: Sequence[Chart]) -> tuple[str, str, list[dict]]:
     catalog = {**_visible_components(report), **_chart_components(charts)}
+    chosen = {k for k, _ in report.layout}
+    for key in _supplemental_plans(report) & catalog.keys():
+        catalog[key] = dict(catalog[key], appendix=True)
+    # Multiple fixed-target trials may validate a mechanism with unrelated
+    # units or time windows. Keep their evidence available in the appendix.
+    timelines = [s for s in catalog.values() if s["kind"] == "chart" and s["chart"].fixed_timeline]
+    if len(timelines) > 1 and report.conclusion and chart_preference(question) is not True:
+        for section in timelines:
+            if section["id"] not in chosen:
+                section["appendix"] = True
+    for key in chosen:
+        if key in catalog and catalog[key].get("trial_id") == key:
+            catalog[key] = dict(catalog[key], appendix=False)
     appendix = {key: component for key, component in catalog.items()
-                if component.get("appendix") or component["kind"] in _CITATION_KINDS}
+                if (component.get("appendix") or component["kind"] in _CITATION_KINDS)
+                and (not component.get("selection_required") or key in chosen)}
     appendix_notes = {}
     clean = str.strip if report.show_citations else without_citations
-    title = clean(report.title) or clean(question).replace("\n", " ")[:64] or "数值回复"
+    title = clean(report.title)
+    if not title and "measured-skill-uptime" in catalog:
+        title = "技能开关时间与覆盖率"
+    if not title and (measured := catalog.get("measured-observations")):
+        labels = [s for s in measured["headers"][1:] if not s.startswith("后者减前者")]
+        actors = "、".join(labels)
+        title = (actors + "｜" if 0 < len(actors) <= 28 else "") + "固定靶累计伤害"
+    title = title or clean(question).replace("\n", " ")[:64] or "数值回复"
     conclusion = clean(report.conclusion)
     conditions = list(report.conditions)
     sections = []
@@ -216,35 +484,86 @@ def compose_report(report: Report, question: str, answer: str, charts: Sequence[
         conclusion, *body = re.split(r"\n\s*\n", clean(answer), maxsplit=1)
         if body:
             sections.append({"kind": "paragraph", "text": body[0]})
+        conclusion, detail = _lead(conclusion)
+        if detail:
+            sections.insert(0, {"kind": "paragraph", "text": detail})
 
+    # A rerun with corrected positions can have identical visible labels but
+    # different numbers. Only the explicitly cited runs of that table belong
+    # in the report. Keep separate windows, levels, targets and explicit pairs.
+    def battle_table(key):
+        if key.startswith("battle-targets-"):
+            component = catalog[key]
+            return (component.get("title"), tuple(component.get("headers", ())), component.get("note"),
+                    tuple(row[0] for row in component.get("rows", ()) if row))
+        return None
+
+    selected = {identity for key in used if (identity := battle_table(key))}
     sections.extend(catalog[key] for key in sorted(catalog, key=lambda key: _component_order(key, catalog[key]))
-                    if key not in used and key not in appendix and not catalog[key].get("selection_required"))
+                    if key not in used and key not in appendix and not catalog[key].get("selection_required")
+                    and (catalog[key].get("preserve_uncovered") or battle_table(key) not in selected))
     for key, component in appendix.items():
         sections.append(component)
         sections.extend({"kind": "paragraph", "text": note, "appendix": True}
                         for note in appendix_notes.get(key, ()))
     if conditions:
         sections.insert(0, {"kind": "conditions", "title": "", "lines": conditions})
+    # A single high-value exhibit before the assumptions. Never promote raw
+    # diagnostics, unrelated trials or appendix tables into the opening.
+    visible = [s for s in sections if not s.get("appendix") and s["kind"] != "conditions"]
+    proof = next((s for s in visible if s.get("id") == "working-hit"), None)
+    if proof and proof["id"] not in chosen:
+        sections.remove(proof)
+        sections.insert(int(bool(conditions)), proof)
+    totals = next((s for s in visible if s.get("id") == "working-totals"), None)
+    if totals and proof and totals["id"] not in chosen:
+        sections.remove(totals)
+        sections.insert(sections.index(proof) + 1, totals)
+    primary = next((s for s in visible if s.get("spotlight")), None)
+    chart = next((s for s in visible if s["kind"] == "chart" and
+                  s["title"].endswith("｜有效部署与实伤")), None)
+    if not primary and not chart:
+        primary = next((s for s in visible if s.get("id") == "working-rank"), None)
+    if not primary and not chart:
+        primary = next((s for s in visible if s.get("id") in chosen and
+                        (s["kind"] in ("metrics", "chart") or
+                         (s["kind"] == "table" and len(s.get("rows", [])) <= 5))), None)
+        if not primary:
+            primary = next((s for s in visible if s["kind"] == "chart" and s["chart"].connect_points), None)
+    for item in (primary, chart):
+        if item and len(sections) > 1:
+            sections[sections.index(item)] = dict(item, spotlight=True)
     return title, conclusion, sections
 
 
-def text_report(report: Report | None, answer: str) -> str:
+def text_report(report: Report | None, answer: str, *, details=False) -> str:
     """Retain the main measured values even if images cannot be delivered."""
     show_citations = report.show_citations if report is not None else citations_visible()
     if not show_citations:
         answer = without_citations(answer)
-    if report is None or not report.conclusion:
+    if report is None:
         return answer
     lines = []
     selected = {component_id for component_id, _ in report.layout}
+    supplemental = _supplemental_plans(report)
     for component_id, component in _visible_components(report).items():
-        if component.get("selection_required") and component_id not in selected:
+        detail_only = (component_id in supplemental or component_id == CASE_TABLE_ID or component_id.startswith(("rates-", "battle-shares-"))
+                       or (component_id == "working-lookup_ban_pool" and component.get("appendix"))
+                       or (component.get("trial_id") == component_id and component_id not in selected)
+                       or ((component_id.startswith("shop-wait-") or component_id == "measured-shop-window")
+                           and component.get("appendix")))
+        if ((detail_only and not details) or (component.get("selection_required") and component_id not in selected)):
             continue
         if component["kind"] == "metrics":
             lines.append(" · ".join(f"{item['label']} {item['value']}" for item in component["items"]))
+        elif component["kind"] == "derivation":
+            lines.append(component["title"] + "\n" + "\n".join(
+                f"{label}\n{expr}" for label, expr, _ in component["steps"]))
+        elif component["kind"] == "lane_map":
+            lines.append(component["title"] + "。原站位按行、列列出。" + "、".join(
+                f"{u['name']}({u['row']},{u['col']})" for u in component["board"]))
         elif component["kind"] == "table":
-            table = [component["headers"], *component["rows"]]
-            lines.append(component["title"] + "\n" + "\n".join(" / ".join(map(str, row)) for row in table))
+            lines.append(_plain_table(component))
         elif component["kind"] == "conditions":
             lines.append(component["title"] + "\n" + "\n".join(component["lines"]))
     if not lines:
@@ -252,8 +571,6 @@ def text_report(report: Report | None, answer: str) -> str:
     tables = "\n\n".join(lines)
     if not show_citations:
         tables = without_citations(tables)
-    if len(tables) > 2200:
-        tables = tables[:2200].rsplit("\n", 1)[0]
     return answer + "\n\n" + tables
 
 

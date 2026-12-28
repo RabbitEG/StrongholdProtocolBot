@@ -2,18 +2,21 @@ import asyncio
 import base64
 import hmac
 import json
+import socket
 import tempfile
 import unittest
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 import httpx
+import uvicorn
 from openai import AsyncOpenAI
 from PIL import Image
 
+from stronghold.__main__ import webhook_config
 from stronghold.answer_receipt import record_answer_exchange, record_answer_failure
 from stronghold.assistant import Assistant
 from stronghold.calculator import run_calculator
@@ -21,10 +24,11 @@ from stronghold.group_commands import command_scheme
 from stronghold.group_memory import GroupMemory
 from stronghold.progress import notify_progress
 from stronghold.providers import ModelTurn, OpenAIProvider
-from stronghold.qq import EVENT_PATH, _ReplyImages, _render_reply, create_app
+from stronghold.qq import EVENT_PATH, _compact_text, _plain_reply, _ReplyImages, _render_documents, _render_reply, create_app
 from stronghold.report_browser import ReportPageTooTall
 from stronghold.report_data import record_calculation
 from stronghold.report_layout import Report, record_components
+from stronghold.routing import Topic, TopicRouter
 from stronghold.store import KnowledgeStore
 from stronghold.usage import UsageTotals, mark_jev_call, record_jev_usage, track_api_call
 
@@ -36,6 +40,7 @@ TOKEN = "bridge-test-token"
 MENTION = {"type": "at", "data": {"qq": str(BOT)}}
 TEXT = {"type": "text", "data": {"text": " /ask 红蒂带二还是三？ "}}
 NOTICE = "收到了，正在处理。"
+QUEUE_NOTICE_PREFIX = "动力层的基站故障了，"
 
 
 def group_event(**changes):
@@ -67,8 +72,12 @@ async def post_event(client, event, **header_changes):
 
 class OneBotTest(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
+        environment = patch.dict("os.environ", {"LUCKYLILLIA_CONTAINER_IMAGE": ""})
+        environment.start()
+        self.addCleanup(environment.stop)
         self.calls = []
         self.sends = []
+        self.uploads = []
         self.sent = asyncio.Event()
 
     async def answer(self, question, group, user):
@@ -77,20 +86,19 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
 
     @asynccontextmanager
     async def service(self, answer=None, *, first_send_status=200, timeout_on_send=None,
-                      forwarded_images=None, readback_images=None, recall_status=200, **config):
+                      readback_images=None, recall_status=200, **config):
         async def record_send(request):
             self.sends.append((request.url.path, request.headers["authorization"], json.loads(request.content)))
+            if request.url.path == "/upload_group_file":
+                file = self.sends[-1][2]["file"]
+                self.uploads.append(base64.b64decode(file[9:]) if file.startswith("base64://") else Path(file).read_bytes())
             self.sent.set()
             if len(self.sends) == timeout_on_send:
                 raise httpx.ReadTimeout("OneBot did not acknowledge the image batch")
             status = first_send_status if len(self.sends) == 1 else 200
             message_id = -44 - len(self.sends)
             data = {"message_id": message_id}
-            if request.url.path == "/send_group_forward_msg":
-                data["forward_id"] = "forward-report"
-            elif request.url.path == "/get_forward_msg" and forwarded_images is not None:
-                data["messages"] = [{"content": [{"type": "image"}]} for _ in range(forwarded_images)]
-            elif request.url.path == "/get_msg" and readback_images is not None:
+            if request.url.path == "/get_msg" and readback_images is not None:
                 data.update(message_id=self.sends[-1][2]["message_id"], group_id=GROUP, sender={"user_id": BOT},
                             message=[{"type": "image"} for _ in range(readback_images)])
             elif request.url.path == "/delete_msg":
@@ -107,8 +115,45 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
             **config,
         )
         async with app.router.lifespan_context(app):
+            self.queue = app.state.queue
             async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
                 yield client
+
+    async def test_webhook_closes_idle_chat_connection_before_next_ask(self):
+        # ASGITransport skips the HTTP server's connection headers.
+        app = create_app(
+            self.answer, bot_qq=str(BOT), onebot_api_token=TOKEN, onebot_post_secret=SECRET,
+            allowed_groups=[str(GROUP)], transport=httpx.MockTransport(
+                lambda req: httpx.Response(200, json={"retcode": 0, "data": {"message_id": 42}})),
+        )
+        with socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            port = listener.getsockname()[1]
+            config = webhook_config(app, port)
+            config.timeout_keep_alive = 0.05
+            server = uvicorn.Server(config)
+            serving = asyncio.create_task(server.serve(sockets=[listener]))
+            try:
+                async with asyncio.timeout(5):
+                    while not server.started:
+                        if serving.done():
+                            await serving
+                            self.fail("Webhook server stopped during startup")
+                        await asyncio.sleep(0.01)
+                    async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{port}", trust_env=False) as client:
+                        chat = await post_event(client, group_event(message=[], message_id=-1))
+                        self.assertEqual(chat.status_code, 204)
+                        self.assertEqual(chat.headers.get("connection"), "close")
+                        await asyncio.sleep(0.1)
+                        for _ in range(2):
+                            result = await post_event(client, command_event("/ask 测试", message_id=-2))
+                            self.assertEqual(result.status_code, 204)
+                            self.assertEqual(result.headers.get("connection"), "close")
+                        await app.state.queue.join()
+                        self.assertEqual([q for q, _, _ in self.calls], ["测试"])
+            finally:
+                server.should_exit = True
+                await serving
 
     async def test_bot_service_switches_use_signed_admin_id_and_drop_old_queue_entries(self):
         bot_admin = 33445566
@@ -167,7 +212,7 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((path, auth, body["group_id"]), ("/send_group_msg", f"Bearer {TOKEN}", GROUP))
         [segment] = body["message"]
         self.assertEqual(segment["type"], "text")
-        content, footer = segment["data"]["text"].split("\n\n处理记录 · ", 1)
+        content, footer = segment["data"]["text"].split("\n处理记录 · ", 1)
         self.assertEqual(content, "对比结果 [CQ:at,qq=all]")
         self.assertIn("0 次", footer)
 
@@ -193,7 +238,7 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
                 await post_event(client, command_event("/alias -del -group 群雅", message_id=74, sender={"role": "owner"}))
             self.assertEqual(reopened.operator_aliases(str(GROUP)), {})
         texts = [body["message"][-1]["data"]["text"] for _, _, body in self.sends]
-        replies = [text for text in texts if not text.startswith("已排队")]
+        replies = [text for text in texts if not text.startswith(QUEUE_NOTICE_PREFIX)]
         self.assertIn("可以维护", replies[0])
         self.assertIn("已保存", replies[1])
         self.assertIn("群雅 → 霍尔海雅（本群）", replies[2])
@@ -281,7 +326,7 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(assistant._operator_aliases(str(GROUP)).expand("yxjc带几技能"), "引星棘刺带几技能")
 
         replies = [body["message"][-1]["data"]["text"] for _, _, body in self.sends
-                   if not body["message"][-1]["data"]["text"].startswith("已排队")]
+                   if not body["message"][-1]["data"]["text"].startswith(QUEUE_NOTICE_PREFIX)]
         for reply in replies[:3]:
             self.assertIn("帕拉斯", reply)
             self.assertIn("/yes", reply)
@@ -316,7 +361,7 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
                     await post_event(client, command_event(command, message_id=message_id, sender=admin))
             self.assertEqual(memory.operator_aliases(str(GROUP)), {alias: "烈夏"})
         replies = [body["message"][-1]["data"]["text"] for _, _, body in self.sends
-                   if not body["message"][-1]["data"]["text"].startswith("已排队")]
+                   if not body["message"][-1]["data"]["text"].startswith(QUEUE_NOTICE_PREFIX)]
         for line in ("1. 乌萨斯（盟约）", "2. 烈夏（干员）", "3. 维伊（干员）", "/yes 2", "/no"):
             self.assertIn(line, replies[0])
         self.assertIn("请选择候选编号", replies[1])
@@ -369,11 +414,11 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
                 await post_event(client, command_event("#skill -del 红蒂", message_id=94, sender={"role": "owner"}))
             self.assertFalse(memory.skill_preferences(str(GROUP)))
         replies = [text for _, _, body in self.sends if not
-                   (text := body["message"][-1]["data"]["text"]).startswith("已排队")]
+                   (text := body["message"][-1]["data"]["text"]).startswith(QUEUE_NOTICE_PREFIX)]
         for expected, reply in zip(("可以维护", "已保存", "默认 S3，备选 S2", "已清除"), replies, strict=True):
             self.assertIn(expected, reply)
 
-    async def test_processing_notice_precedes_answer_for_new_mentions_even_while_queued(self):
+    async def test_queue_receipt_replaces_opening_for_each_queued_question(self):
         started = asyncio.Event()
         released = asyncio.Event()
         sends_at_answer_start = []
@@ -390,20 +435,27 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await post_event(client, event)).status_code, 204)
                 await asyncio.wait_for(started.wait(), timeout=1)
                 self.assertEqual((await post_event(client, event)).status_code, 204)
-                self.sent.clear()
-                self.assertEqual((await post_event(client, command_event("/ask 第二条", message_id=-124))).status_code, 204)
-                await asyncio.wait_for(self.sent.wait(), timeout=1)
+                for number, question, message_id in zip(
+                    ("一", "两", "三"), ("第二条", "第三条", "第四条"), (-124, -125, -126), strict=True,
+                ):
+                    self.sent.clear()
+                    queued_event = command_event(f"/ask {question}", message_id=message_id)
+                    self.assertEqual((await post_event(client, queued_event)).status_code, 204)
+                    await asyncio.wait_for(self.sent.wait(), timeout=1)
+                    queued = self.sends[-1][2]["message"]
+                    self.assertEqual(queued[0], {"type": "reply", "data": {"id": str(message_id)}})
+                    self.assertEqual(queued[-1]["data"]["text"], (
+                        "动力层的基站故障了，人事部有简历非要我当面看，后勤部要升级终端，"
+                        f"华法琳找我也有事……等我把手头这{number}件事干完就来帮你。"
+                    ))
                 self.assertEqual(sends_at_answer_start, [1])
-                first, queued = [body["message"] for _, _, body in self.sends]
+                first = self.sends[0][2]["message"]
                 self.assertEqual(first[-1]["data"]["text"], NOTICE)
-                self.assertEqual(queued[0], {"type": "reply", "data": {"id": "-124"}})
-                self.assertIn("前面还有 1 条", queued[-1]["data"]["text"])
             finally:
                 released.set()
-        self.assertEqual(len(self.calls), 2)
-        self.assertEqual(sends_at_answer_start, [1, 4])
-        self.assertEqual([question for question, _, _ in self.calls], ["红蒂带二还是三？", "第二条"])
-        self.assertEqual(len(self.sends), 5)
+        self.assertEqual(sends_at_answer_start, [1, 5, 6, 7])
+        self.assertEqual([question for question, _, _ in self.calls], ["红蒂带二还是三？", "第二条", "第三条", "第四条"])
+        self.assertEqual(len(self.sends), 8)
         for path, auth, body in self.sends:
             self.assertEqual((path, auth, body["group_id"]), ("/send_group_msg", f"Bearer {TOKEN}", GROUP))
 
@@ -411,17 +463,34 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
         async with self.service(processing_notice=NOTICE, first_send_status=503) as client:
             self.assertEqual((await post_event(client, group_event())).status_code, 204)
         self.assertEqual(len(self.calls), 1)
-        self.assertEqual([body["message"][-1]["data"]["text"].split("\n\n", 1)[0] for _, _, body in self.sends], [
+        self.assertEqual([body["message"][-1]["data"]["text"].split("\n处理记录 · ", 1)[0] for _, _, body in self.sends], [
             NOTICE, "对比结果 [CQ:at,qq=all]",
         ])
 
+    async def test_ambiguous_opening_timeout_never_resends(self):
+        async with self.service(processing_notice=NOTICE, timeout_on_send=1) as client:
+            self.assertEqual((await post_event(client, group_event())).status_code, 204)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(len(self.sends), 2)
+        self.assertEqual(self.sends[0][2]["message"][-1]["data"]["text"], NOTICE)
+
+    def test_compact_group_text_preserves_code_and_indent(self):
+        example = "## 标题\r\n\r\n　\n```python\n# 保留\n\n    x = 2\n```\n\n结论\n"
+        self.assertEqual(_compact_text(example), "## 标题\n```python\n# 保留\n\n    x = 2\n```\n结论")
+        self.assertEqual(_plain_reply(example, "\n耗时\n \n费用"), "标题\n# 保留\n\n    x = 2\n结论\n耗时\n费用")
+
+    async def test_compact_processing_notice(self):
+        async with self.service(processing_notice="开始\n\n　\n计算") as client:
+            await post_event(client, group_event())
+        self.assertEqual(self.sends[0][2]["message"][-1]["data"]["text"], "开始\n计算")
+
     async def test_formatting_in_answers_is_sent_as_readable_text(self):
         async def formatted_answer(*_):
-            return "## 首开\n精锐早 **14 秒**。" + r"\(31-17=\mathbf{14}\)" + "\n[`技能表`](https://prts.wiki/skill)"
+            return "## 首开\n\n　\n精锐早 **14 秒**。" + r"\(31-17=\mathbf{14}\)" + "\n[`技能表`](https://prts.wiki/skill)"
 
         async with self.service(formatted_answer, show_citations=True) as client:
             self.assertEqual((await post_event(client, group_event())).status_code, 204)
-        self.assertEqual(self.sends[0][2]["message"][0]["data"]["text"].split("\n\n", 1)[0],
+        self.assertEqual(self.sends[0][2]["message"][0]["data"]["text"].split("\n处理记录 · ", 1)[0],
                          "首开\n精锐早 14 秒。31-17=14\n技能表 https://prts.wiki/skill")
 
     async def test_text_answers_hide_citations_by_default(self):
@@ -468,7 +537,9 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
                 await post_event(client, command_event("/config citations on", sender={"role": "owner"}, message_id=-124))
                 await post_event(client, command_event("/ask 再算一组", message_id=-125))
 
-        [hidden, settings, visible] = ["".join(call.args[0]) for call in render.call_args_list]
+        pages = ["".join(call.args[0]) for call in render.call_args_list]
+        [settings] = [page for page in pages if "citations" in page]
+        [hidden, visible] = [page for page in pages if page != settings]
         self.assertNotIn('class="sources"', hidden)
         self.assertNotIn("prts.wiki", hidden)
         self.assertIn("45 万", hidden)
@@ -502,8 +573,10 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
             image.verify()
 
     async def test_rejected_image_falls_back_to_text_with_its_footer(self):
-        async with self.service(render_images=True, first_send_status=415) as client:
-            self.assertEqual((await post_event(client, group_event())).status_code, 204)
+        # Test the transport rejection independently of the browser's PDF fallback.
+        with patch("stronghold.qq.render_report_pages", return_value=[b"page"]):
+            async with self.service(render_images=True, first_send_status=415) as client:
+                self.assertEqual((await post_event(client, group_event())).status_code, 204)
 
         first, second = [body["message"][0] for _, _, body in self.sends]
         self.assertEqual(first["type"], "image")
@@ -516,53 +589,57 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
                 await post_event(client, group_event())
         [(_, _, body), (_, _, notice)] = self.sends
         self.assertEqual(body["message"][0]["type"], "image")
-        self.assertIn("未确认送达", notice["message"][0]["data"]["text"])
+        self.assertIn("未能确认", notice["message"][0]["data"]["text"])
         self.assertNotIn("对比结果", notice["message"][0]["data"]["text"])
 
-    async def test_multi_page_report_keeps_sending_after_a_batch_times_out(self):
-        with patch("stronghold.qq.render_report_pages", return_value=[bytes([i]) for i in range(7)]):
-            async with self.service(render_images=True, timeout_on_send=2) as client:
+    def test_render_documents_uses_pdf_for_long_or_oversized_reports(self):
+        with (patch("stronghold.qq.render_report_pages", return_value=[b"one", b"two"]) as images,
+              patch("stronghold.qq.render_report_pdf", return_value=b"%PDF-report") as pdf):
+            short = _render_documents(["one", "two"], image_limit=2)
+            self.assertEqual(short.pages, [b"one", b"two"])
+            self.assertIsNone(short.pdf)
+            images.assert_called_once()
+            pdf.assert_not_called()
+            long = _render_documents(["one", "two", "three"], image_limit=2)
+            self.assertEqual(long.pages, [])
+            self.assertEqual(long.pdf, b"%PDF-report")
+            pdf.assert_called_once_with(["one", "two", "three"])
+            # A long report is printed directly without first rasterizing all pages.
+            images.assert_called_once()
+        with (patch("stronghold.qq.render_report_pages", return_value=[b"a" * (2 * 1024 * 1024 + 1),
+                                                                       b"b" * (2 * 1024 * 1024)]) as images,
+              patch("stronghold.qq.render_report_pdf", return_value=b"%PDF-large") as pdf):
+            large = _render_documents(["one", "two"], image_limit=2)
+            self.assertEqual(large.pages, [])
+            self.assertEqual(large.pdf, b"%PDF-large")
+            images.assert_called_once()
+            pdf.assert_called_once_with(["one", "two"])
+
+    async def test_long_report_uploads_pdf_once_without_forward_or_extra_images(self):
+        with patch("stronghold.qq._render_reply", return_value=_ReplyImages([], pdf=b"%PDF-report", title="克莱门莎装备排名")):
+            async with self.service(render_images=True) as client:
                 await post_event(client, group_event())
-        messages = [body["message"] for _, _, body in self.sends]
-        images = [base64.b64decode(s["data"]["file"][9:]) for message in messages for s in message if s["type"] == "image"]
-        self.assertEqual(images, [bytes([i]) for i in range(7)])
-        self.assertEqual([len(batch) for batch in messages[:-1]], [2, 2, 2, 1])
-        self.assertIn("第 3–4 页未确认送达", messages[-1][0]["data"]["text"])
-        self.assertIn("$0.00（约 ¥0.00）", messages[-1][0]["data"]["text"])
+        self.assertEqual([path for path, _, _ in self.sends], ["/upload_group_file"])
+        self.assertEqual(self.sends[0][2]["group_id"], GROUP)
+        self.assertEqual(self.sends[0][2]["name"], "克莱门莎装备排名.pdf")
+        self.assertEqual(self.uploads, [b"%PDF-report"])
 
-    async def test_long_report_sends_a_conclusion_then_forwards_only_self_message_ids(self):
-        images = _ReplyImages([b"first-detail", b"second-detail"], overview_html="结论页")
-        with patch("stronghold.qq._render_reply", return_value=images):
-            with patch("stronghold.qq.render_report_pages", return_value=[b"conclusion-page"]):
-                async with self.service(render_images=True, forwarded_images=2) as client:
-                    await post_event(client, group_event())
-        self.assertEqual([path for path, _, _ in self.sends], [
-            "/send_private_msg", "/send_private_msg", "/send_group_msg", "/send_group_forward_msg", "/get_forward_msg",
-        ])
-        first, second, summary, bundle, read = [body for _, _, body in self.sends]
-        self.assertEqual([summary["group_id"], first["user_id"], second["user_id"], bundle["group_id"]],
-                         [GROUP, BOT, BOT, GROUP])
-        self.assertEqual([base64.b64decode(row["message"][0]["data"]["file"][9:]) for row in (summary, first, second)],
-                         [b"conclusion-page", *images.pages])
-        self.assertEqual(bundle["messages"], [{"type": "node", "data": {"id": str(n)}} for n in (-45, -46)])
-        self.assertEqual(read, {"message_id": "forward-report"})
-
-    def test_long_report_overview_contains_only_the_conclusion_and_full_pages_keep_the_footer(self):
+    def test_long_pdf_keeps_all_sections_and_footer(self):
         sections = [{"kind": "table", "title": f"场景 {i}", "headers": ["目标", "数值"],
                      "rows": [[f"领袖 {j}", "200 万"] for j in range(30)]} for i in range(9)]
-        with (
-            patch("stronghold.qq.compose_report", return_value=("验证报告", "先看结论。", sections)),
-            patch("stronghold.qq.render_report_pages", side_effect=lambda pages: [p.encode() for p in pages]) as render,
-        ):
-            images = _render_reply(Report(), "问题", "回答", [], "本次费用")
-        render.assert_called_once()
-        self.assertGreater(len(images.pages), 6)
-        self.assertIn("先看结论。".encode(), images.pages[0])
-        self.assertTrue(all("本次费用".encode() not in page for page in images.pages[:-1]))
-        self.assertIn("<footer><p>本次费用</p></footer>".encode(), images.pages[-1])
-        self.assertIn("先看结论。", images.overview_html)
-        self.assertNotIn("本次费用", images.overview_html)
-        self.assertNotIn("<table>", images.overview_html)
+        with (patch("stronghold.qq.compose_report", return_value=("验证报告", "先看结论。", sections)),
+              patch("stronghold.qq.render_report_pages") as images,
+              patch("stronghold.qq.render_report_pdf", side_effect=lambda pages: "".join(pages).encode()) as pdf):
+            rendered = _render_reply(Report(), "问题", "回答", [], "本次费用", image_limit=2)
+        documents = pdf.call_args.args[0]
+        self.assertGreater(len(documents), 2)
+        self.assertEqual(rendered.pages, [])
+        self.assertIn("先看结论。".encode(), rendered.pdf)
+        self.assertEqual(rendered.title, "验证报告")
+        self.assertIn("场景 8".encode(), rendered.pdf)
+        self.assertTrue(all("本次费用" not in page for page in documents[:-1]))
+        self.assertIn("本次费用", documents[-1])
+        images.assert_not_called()
 
     def test_structure_survives_a_chromium_page_height_overflow(self):
         with (
@@ -571,34 +648,20 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
                   side_effect=[ReportPageTooTall("第 1 页太高"), [b"page-1", b"page-2"]]),
             patch("stronghold.qq.render_report") as fallback,
         ):
-            images = _render_reply(Report(), "问题", "回答", [], "本次费用")
-        self.assertEqual(images.pages, [b"page-1", b"page-2"])
-        self.assertIsNone(images.overview_html)
+            rendered = _render_reply(Report(), "问题", "回答", [], "本次费用", image_limit=2)
+        self.assertEqual(rendered.pages, [b"page-1", b"page-2"])
+        self.assertIsNone(rendered.pdf)
         self.assertTrue(paginate.call_args.kwargs["compact"])
         self.assertEqual(paginate.call_args.args[3], "本次费用")
         fallback.assert_not_called()
 
-    async def test_long_report_falls_back_to_group_images_if_forwarding_is_incomplete(self):
-        images = _ReplyImages([b"first-detail", b"second-detail"], overview_html="结论页")
-        for probe_options in ({"timeout_on_send": 2}, {"forwarded_images": 1}):
-            with self.subTest(probe_options=probe_options):
-                self.sends.clear()
-                with patch("stronghold.qq._render_reply", return_value=images):
-                    with patch("stronghold.qq.render_report_pages", return_value=[b"conclusion-page"]) as overview:
-                        async with self.service(render_images=True, **probe_options) as client:
-                            await post_event(client, group_event())
-                paths = [path for path, _, _ in self.sends]
-                if "timeout_on_send" in probe_options:
-                    self.assertEqual(paths, ["/send_private_msg", "/send_private_msg", "/send_group_msg"])
-                    overview.assert_not_called()
-                else:
-                    self.assertEqual(paths, ["/send_private_msg", "/send_private_msg", "/send_group_msg",
-                                             "/send_group_forward_msg", "/get_forward_msg",
-                                             "/delete_msg", "/delete_msg", "/send_group_msg"])
-                    recalled = {str(body["message_id"]) for path, _, body in self.sends if path == "/delete_msg"}
-                    self.assertEqual(recalled, {"-47", "-48"})
-                self.assertEqual([base64.b64decode(s["data"]["file"][9:]) for s in self.sends[-1][2]["message"]],
-                                 images.pages)
+    async def test_pdf_upload_timeout_is_reported_without_resending(self):
+        with patch("stronghold.qq._render_reply", return_value=_ReplyImages([], pdf=b"%PDF-report")):
+            async with self.service(render_images=True, timeout_on_send=1) as client:
+                await post_event(client, group_event())
+        self.assertEqual([path for path, _, _ in self.sends].count("/upload_group_file"), 1)
+        self.assertEqual(self.uploads, [b"%PDF-report"])
+        self.assertTrue(any("未能确认" in str(body) for path, _, body in self.sends if path == "/send_group_msg"))
 
     async def test_successful_image_is_associated_with_the_answer_instead_of_its_notices(self):
         bound = []
@@ -615,69 +678,87 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
         with patch("stronghold.qq.render_report_pages", return_value=[b"answer"]) as render:
             async with self.service(answer, memory=Memory(), processing_notice=NOTICE, render_images=True) as client:
                 await post_event(client, group_event())
-        opening, computing, final = [body["message"][0]["type"] for _, _, body in self.sends]
-        self.assertEqual((opening, computing, final), ("reply", "text", "image"))
-        self.assertEqual(bound, [(str(GROUP), 11, "-47")])
+        opening, final = [body["message"][0]["type"] for _, _, body in self.sends]
+        self.assertEqual((opening, final), ("reply", "image"))
+        self.assertEqual(bound, [(str(GROUP), 11, "-46")])
         self.assertIn("Response#11", render.call_args.args[0][0])
 
-    async def test_report_pages_are_delivered_in_one_ordered_group_message(self):
-        pages = [f"page-{i}".encode() for i in range(1, 7)]
-        with patch("stronghold.qq.render_report_pages", return_value=pages):
-            async with self.service(render_images=True, readback_images=6) as client:
+    async def test_two_report_pages_share_one_ordered_group_message(self):
+        pages = [b"page-one", b"page-two"]
+        with patch("stronghold.qq._render_reply", return_value=_ReplyImages(pages)):
+            async with self.service(render_images=True, readback_images=2) as client:
                 self.assertEqual((await post_event(client, group_event())).status_code, 204)
-
         [(sent, _, body), (read, _, lookup)] = self.sends
         self.assertEqual((sent, read, lookup["message_id"]), ("/send_group_msg", "/get_msg", -45))
         self.assertEqual(body["group_id"], GROUP)
-        self.assertEqual([segment["type"] for segment in body["message"]], ["image"] * 6)
-        self.assertEqual([base64.b64decode(segment["data"]["file"][9:]) for segment in body["message"]],
-                         pages)
+        self.assertEqual([segment["type"] for segment in body["message"]], ["image", "image"])
+        self.assertEqual([base64.b64decode(segment["data"]["file"][9:]) for segment in body["message"]], pages)
 
-    async def test_incomplete_multi_image_message_is_detected_even_when_bridge_reports_success(self):
-        pages = [f"page-{i}".encode() for i in range(1, 6)] + [b"page-6 with footer"]
+    async def test_incomplete_two_image_message_only_becomes_pdf_after_confirmed_recall(self):
+        pages = [b"page-one", b"page-two"]
         for status in (200, 503):
             with self.subTest(recall_status=status):
                 self.sends.clear()
-                with patch("stronghold.qq.render_report_pages", return_value=pages):
-                    async with self.service(render_images=True, readback_images=5, recall_status=status) as client:
+                self.uploads.clear()
+                with (patch("stronghold.qq._render_reply", return_value=_ReplyImages(pages)),
+                      patch("stronghold.qq.images_to_pdf", return_value=b"%PDF-images") as convert):
+                    async with self.service(render_images=True, readback_images=1, recall_status=status) as client:
                         await post_event(client, group_event())
-                sent, read, recall, *remaining = self.sends
-                self.assertEqual([sent[0], read[0], recall[0]], ["/send_group_msg", "/get_msg", "/delete_msg"])
-                self.assertEqual(recall[2], {"message_id": -45})
+                self.assertEqual([item[0] for item in self.sends[:3]], ["/send_group_msg", "/get_msg", "/delete_msg"])
+                self.assertEqual(self.sends[2][2], {"message_id": -45})
                 if status == 200:
-                    self.assertEqual([len(body["message"]) for _, _, body in remaining], [2, 2, 2])
-                    self.assertEqual([base64.b64decode(s["data"]["file"][9:]) for _, _, body in remaining
-                                      for s in body["message"]], pages)
+                    convert.assert_called_once_with(pages)
+                    self.assertEqual(self.sends[3][0], "/upload_group_file")
+                    self.assertEqual(self.uploads, [b"%PDF-images"])
                 else:
-                    [(_, _, notice)] = remaining
-                    self.assertEqual(notice["message"][0]["type"], "text")
-                    self.assertIn("第 1–6 页", notice["message"][0]["data"]["text"])
-                    self.assertIn("$0.00（约 ¥0.00）", notice["message"][0]["data"]["text"])
+                    convert.assert_not_called()
+                    self.assertEqual(self.uploads, [])
+                    self.assertEqual(self.sends[3][0], "/send_group_msg")
+                    self.assertIn("未能确认", str(self.sends[3][2]))
 
-    async def test_multi_image_message_splits_on_rejection_but_does_not_resend_on_timeout(self):
-        pages = [f"page-{i}".encode() for i in range(1, 7)]
+    async def test_two_image_rejection_converts_to_pdf_but_timeout_does_not_retry(self):
+        pages = [b"page-one", b"page-two"]
         for options in ({"first_send_status": 413}, {"timeout_on_send": 1}):
             with self.subTest(options=options):
                 self.sends.clear()
-                with patch("stronghold.qq.render_report_pages", return_value=pages):
+                self.uploads.clear()
+                with (patch("stronghold.qq._render_reply", return_value=_ReplyImages(pages)),
+                      patch("stronghold.qq.images_to_pdf", return_value=b"%PDF-images") as convert):
                     async with self.service(render_images=True, **options) as client:
                         await post_event(client, group_event())
-                messages = [body["message"] for _, _, body in self.sends]
-                batches = [[base64.b64decode(s["data"]["file"][9:]) for s in message if s["type"] == "image"]
-                           for message in messages]
+                self.assertEqual(self.sends[0][0], "/send_group_msg")
                 if "first_send_status" in options:
-                    self.assertEqual(batches, [pages, pages[:2], pages[2:4], pages[4:]])
+                    convert.assert_called_once_with(pages)
+                    self.assertEqual(self.sends[1][0], "/upload_group_file")
+                    self.assertEqual(self.uploads, [b"%PDF-images"])
                 else:
-                    self.assertEqual(batches, [pages, []])
-                    self.assertIn("第 1–6 页未确认送达", messages[-1][0]["data"]["text"])
+                    convert.assert_not_called()
+                    self.assertEqual(self.uploads, [])
+                    self.assertIn("未能确认", str(self.sends[-1][2]))
 
     async def test_timeout_reply_still_shows_processing_details(self):
         calls = 0
+        deadline = None
+
+        class ControlledTimeouts:
+            # Keep the real asyncio timeout and production exception path, but arm the
+            # answer deadline only once the second HTTP request has actually started.
+            def __getattr__(self, name):
+                return getattr(asyncio, name)
+
+            def timeout(self, delay):
+                nonlocal deadline
+                if delay == 60:
+                    deadline = asyncio.timeout(None)
+                    return deadline
+                return asyncio.timeout(delay)
 
         async def model(request):
             nonlocal calls
             calls += 1
             if calls == 2:
+                self.assertIsNotNone(deadline)
+                deadline.reschedule(asyncio.get_running_loop().time())
                 await asyncio.Event().wait()
             return httpx.Response(200, json={
                 "id": "resp_test", "object": "response", "status": "completed",
@@ -697,12 +778,13 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
                 await provider.request("提示", [], [])
                 await provider.request("提示", [], [])
 
-            with patch("stronghold.qq._render_reply") as renderer:
-                async with self.service(slow_answer, answer_timeout=1, render_images=True) as webhook:
+            with patch("stronghold.qq._render_reply") as renderer, patch("stronghold.qq.asyncio", ControlledTimeouts()):
+                async with self.service(slow_answer, answer_timeout=60, render_images=True) as webhook:
                     self.assertEqual((await post_event(webhook, group_event())).status_code, 204)
             renderer.assert_not_called()
+        self.assertEqual(calls, 2)
         text = self.sends[0][2]["message"][0]["data"]["text"]
-        self.assertTrue(text.startswith("这次计算超时了，请再问一次。\n\n处理记录 · "))
+        self.assertTrue(text.startswith("怎么超时了？！再试试……\n处理记录 · "))
         self.assertIn("API 2 次", text)
         self.assertIn("/ 500 out", text)
         self.assertIn("$0.01（约 ¥0.06） · 已计价 1/2", text)
@@ -724,7 +806,7 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(replies), 2)
         self.assertIn("第 3 轮模型调用连接中断", replies[0])
         self.assertIn("第 3 轮模型调用被取消", replies[1])
-        self.assertNotIn("正在生成回复", "\n".join(replies))
+        self.assertNotIn("别急，我把报告整理好了再给你。", "\n".join(replies))
 
     async def test_group_cost_carries_over_between_restarts_and_excludes_unknown_calls(self):
         async def measured_answer(question, group, user):
@@ -761,11 +843,13 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await post_event(second, command_event("/help", message_id=3))).status_code, 204)
             self.assertEqual(reopened.record_group_usage("different-group", UsageTotals()), UsageTotals())
 
-        first, second, help_page = (body["message"][0]["data"]["text"] for _, _, body in self.sends)
+        first, *remaining = (body["message"][0]["data"]["text"] for _, _, body in self.sends)
+        [help_page] = [text for text in remaining if "快速入门" in text]
+        [second] = [text for text in remaining if text != help_page]
         self.assertIn("Token 1,000+55,800 in / 300+37 out · $0.01（约 ¥0.05）", first)
-        self.assertIn("本群累计 $0.01 + ￥0.00", first)
-        self.assertIn("这次处理遇到问题", second)
-        self.assertEqual(second.splitlines()[-1], "本群累计 $0.01 + ￥0.25")
+        self.assertIn("本群累计 OpenAI $0.0050 · DeepSeek ￥0.00 · Jev $0.002344", first)
+        self.assertIn("别急有点bug我要de一下。", second)
+        self.assertEqual(second.splitlines()[-1], "本群累计 OpenAI $0.0100 · DeepSeek ￥0.25 · Jev $0.002344 · 本期待核 2 次")
         self.assertNotIn("本群累计", help_page)
 
     async def test_other_events_and_fake_mentions_are_ignored(self):
@@ -837,38 +921,34 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
                 overload = full.json()
                 self.assertEqual({k: v for k, v in overload.items() if k != "reply"},
                                  {"auto_escape": True, "at_sender": False})
-                self.assertTrue(overload["reply"].startswith("当前待算的问题较多，请稍后再问。\n\n处理记录 · "))
+                queue_full = (
+                    "动力层的基站故障了，人事部有简历非要我当面看，后勤部要升级终端，华法琳找我也有事……"
+                    "博士，能不能麻烦你把办公室灯光调暗点，我补五分钟觉再帮你……呜……"
+                )
+                self.assertTrue(overload["reply"].startswith(queue_full + "\n处理记录 · "))
                 self.assertEqual(self.sends, [])
             finally:
                 released.set()
         self.assertEqual(len(self.calls), 1)
         self.assertEqual(len(self.sends), 1)
 
-    async def test_progress_messages_are_plain_group_messages_with_short_labels(self):
+    async def test_repeated_phases_send_only_receipt_and_final_image(self):
         async def show_progress(question, group, user):
-            await notify_progress("calculating")
-            await notify_progress("calculating")
-            await notify_progress("reasoning")
-            self.sent.clear()
-            await asyncio.wait_for(self.sent.wait(), timeout=1)
+            for number in range(1, 36):
+                await notify_progress(f"round:{number}")
+                await notify_progress("retrieving")
+                await notify_progress("calculating")
+                await notify_progress("tool_finished")
             return await self.answer(question, group, user)
 
-        with (
-            patch("stronghold.qq._LONG_STAGE_SECONDS", 0.01),
-            patch("stronghold.qq._RENDER_NOTICE_SECONDS", 0),
-            patch("stronghold.qq.render_report_pages", return_value=[b"answer"]),
-        ):
+        with patch("stronghold.qq.render_report_pages", return_value=[b"answer"]):
             async with self.service(show_progress, processing_notice=NOTICE, render_images=True) as client:
                 await post_event(client, group_event())
-        start, computing, analyzing, rendering, final = [body["message"] for _, _, body in self.sends]
+        start, final = [body["message"] for _, _, body in self.sends]
         self.assertEqual(start[0], {"type": "reply", "data": {"id": "-123"}})
-        self.assertEqual([computing, analyzing, rendering], [
-            [{"type": "text", "data": {"text": text}}]
-            for text in ("计算中……", "分析中……", "正在生成回复……")
-        ])
         self.assertEqual([segment["type"] for segment in final], ["image"])
 
-    async def test_openai_proxy_notice_is_plain_and_final_reply_explains_recovery(self):
+    async def test_proxy_recovery_is_reported_once_in_final_reply_only(self):
         async def answer(question, group, user):
             await notify_progress("proxy_switch")
             await notify_progress("proxy_restored")
@@ -876,11 +956,23 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
 
         async with self.service(answer) as client:
             await post_event(client, group_event())
-        notice, reply = [body["message"] for _, _, body in self.sends]
-        self.assertEqual(notice, [{"type": "text", "data": {
-            "text": "连接 OpenAI 重试 5 次后仍失败，正在尝试备用代理……",
-        }}])
+        reply, = [body["message"] for _, _, body in self.sends]
         self.assertIn("已通过备用代理继续处理", reply[-1]["data"]["text"])
+        self.assertEqual(reply[-1]["data"]["text"].count("主线路重试"), 1)
+
+    async def test_typesafe_routing_failure_is_reported_in_final_reply_only(self):
+        router = TopicRouter("test-key", transport=httpx.MockTransport(lambda _: httpx.Response(451)))
+        self.addAsyncCleanup(router.aclose)
+
+        async def answer(*_):
+            topic = await router.classify("精锐克莱门莎 S3")
+            return f"本地分流结果 {topic.value}"
+
+        async with self.service(answer) as client:
+            await post_event(client, group_event())
+        reply, = [body["message"] for _, _, body in self.sends]
+        self.assertIn("TypeSafe 分流不可用", reply[0]["data"]["text"])
+        self.assertIn(f"本地分流结果 {Topic.STRONGHOLD.value}", reply[0]["data"]["text"])
 
     async def test_direct_commands_stay_in_the_allowed_group_and_ignore_other_mentions(self):
         direct = [{"type": "text", "data": {"text": "/ask Ban 位怎么抽"}}]
@@ -921,7 +1013,7 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
         texts = [body["message"][-1]["data"]["text"] for _, _, body in self.sends]
         self.assertIn("@Bot #help", texts[0])
         self.assertTrue(any("@Bot #feedback -id 答复编号 评价内容" in text for text in texts))
-        self.assertIn("@Bot #config -command_scheme", texts[-1])
+        self.assertTrue(any("@Bot #config -command_scheme" in text for text in texts))
 
     async def test_default_help_is_a_single_branded_card_without_usage(self):
         with (
@@ -933,10 +1025,68 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.calls, [])
         self.assertEqual(self.sends[0][2]["message"][0]["type"], "image")
         [html] = render.call_args.args[0]
-        for text in ("卫戍协议数值计算", "made by 光绫", "/ask", "/feedback", "/memory", "/status", "/help -alias", "/help -admin"):
+        for text in ("卫戍协议数值计算", "made by 光绫", "/ask", "/feedback", "/memory", "/status", "/cancel", "/help -task", "/help -alias", "/help -admin"):
             self.assertIn(text, html)
         for text in ("/config -reasoning", "/new", "处理记录", "API 0 次", "$0.00"):
             self.assertNotIn(text, html)
+
+    async def test_cancel_help_variants_show_instructions_without_cancelling(self):
+        started, finish = asyncio.Event(), asyncio.Event()
+
+        async def answer(*args):
+            started.set()
+            await finish.wait()
+            return "正常完成"
+
+        async with self.service(answer, max_pending=1) as client:
+            await post_event(client, command_event("/ask 测试"))
+            await asyncio.wait_for(started.wait(), 2)
+            try:
+                for mid, text in enumerate(("/help cancel", "/help -cancel", "/help -task"), 1):
+                    self.sent.clear()
+                    await post_event(client, command_event(text, message_id=mid))
+                    await asyncio.wait_for(self.sent.wait(), 2)
+                    guide = self.sends[-1][2]["message"][0]["data"]["text"]
+                    self.assertIn("任务与排队", guide)
+                    self.assertIn("/cancel T82", guide)
+                    self.assertNotIn("API ", guide)
+            finally:
+                finish.set()
+        self.assertIn("正常完成", self.sends[-1][2]["message"][0]["data"]["text"])
+
+    async def test_long_help_uploads_pdf_without_calling_model_or_usage(self):
+        documents = ["help-1", "help-2", "help-3"]
+        with (patch("stronghold.qq.help_html_pages", return_value=documents),
+              patch("stronghold.qq.render_report_pdf", return_value=b"%PDF-help") as pdf,
+              patch("stronghold.qq.render_report_pages") as images,
+              patch("stronghold.qq.measure_usage", side_effect=AssertionError("Help must bypass usage recording"))):
+            async with self.service(render_images=True) as client:
+                await post_event(client, command_event("/help -all"))
+        self.assertEqual(self.calls, [])
+        pdf.assert_called_once_with(documents)
+        images.assert_not_called()
+        self.assertEqual([path for path, _, _ in self.sends], ["/upload_group_file"])
+        self.assertEqual(self.uploads, [b"%PDF-help"])
+
+    async def test_two_image_help_uses_pdf_after_explicit_rejection(self):
+        pages = [b"help-one", b"help-two"]
+        with (patch("stronghold.qq.help_html_pages", return_value=["help-1", "help-2"]),
+              patch("stronghold.qq.render_report_pages", return_value=pages),
+              patch("stronghold.qq.images_to_pdf", return_value=b"%PDF-help") as convert):
+            async with self.service(render_images=True, first_send_status=413) as client:
+                await post_event(client, command_event("/help -all"))
+        convert.assert_called_once_with(pages)
+        self.assertEqual([path for path, _, _ in self.sends], ["/send_group_msg", "/upload_group_file"])
+        self.assertEqual(self.uploads, [b"%PDF-help"])
+
+    async def test_help_pdf_upload_timeout_is_reported_without_resending(self):
+        with (patch("stronghold.qq.help_html_pages", return_value=["help-1", "help-2", "help-3"]),
+              patch("stronghold.qq.render_report_pdf", return_value=b"%PDF-help")):
+            async with self.service(render_images=True, timeout_on_send=1) as client:
+                await post_event(client, command_event("/help -all"))
+        self.assertEqual([path for path, _, _ in self.sends].count("/upload_group_file"), 1)
+        self.assertEqual(self.uploads, [b"%PDF-help"])
+        self.assertTrue(any("未能确认" in str(body) for path, _, body in self.sends if path == "/send_group_msg"))
 
     async def test_help_topic_renders_plain_content_when_image_fails(self):
         with patch("stronghold.qq.render_report_pages", side_effect=RuntimeError("browser unavailable")):
@@ -1009,6 +1159,88 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(any("授权的账号可以更改配置" in text for text in output))
         self.assertTrue(any("这条用 32 个进程" in text for text in output))
         self.assertTrue(any("这条用 1 个进程" in text for text in output))
+
+    async def test_model_menu_is_per_member_and_saves_only_after_preview(self):
+        class Config:
+            workers = "2"
+
+            def status(self):
+                return dict(provider="openai", model="gpt-6.1-terra", reasoning="low", workers=self.workers,
+                            effective_workers="1")
+
+            set_model = AsyncMock()
+            set = AsyncMock()
+
+        config = Config()
+        other = MEMBER + 1
+        scheme = command_scheme("slash_direct")
+        async with self.service(configuration=config, command_scheme=scheme, config_users=[MEMBER, other]) as client:
+            number = 600
+
+            async def post(value, user=MEMBER, *, ignored=False):
+                nonlocal number
+                number += 1
+                self.sent.clear()
+                await post_event(client, group_event(
+                    user_id=user, message_id=number, message=[{"type": "text", "data": {"text": value}}],
+                ))
+                await asyncio.wait_for(self.queue.join(), timeout=2)
+                if ignored:
+                    self.assertFalse(self.sent.is_set())
+                    return
+                self.assertTrue(self.sent.is_set())
+                return self.sends[-1][2]["message"][-1]["data"]["text"]
+
+            menu = await post("/config")
+            self.assertIn("选择模型", menu)
+            self.assertIn("实际 1", menu)
+            self.assertIn("供应商", await post("1"))
+            await post("1", other, ignored=True)
+            await post("其他群聊内容", ignored=True)
+            self.assertIn("gpt-6.2-sol", await post("openai"))
+            self.assertIn("推理档位", await post("gpt6.2sol"))
+            self.assertIn("请从当前选项", await post("99"))
+            self.assertIn("gpt-6.1-terra", await post("返回"))
+            self.assertIn("high", await post("1"))
+            preview = await post("high")
+            self.assertIn("OpenAI / GPT-6.2 Sol / High", preview)
+            self.assertIn("供应商", await post("/config model", other))
+            self.assertIn("DeepSeek V4.1 Flash", await post("2", other))
+            self.assertIn("已取消", await post("取消", other))
+            config.set_model.assert_not_awaited()
+            self.assertIn("配置已保存", await post("保存"))
+            config.set_model.assert_awaited_once_with("openai", "gpt-6.2-sol", "high")
+            await post("保存", ignored=True)
+            self.assertIn("确认以下设置", await post("/config openai/gpt/6.2/sol/high"))
+            self.assertIn("已取消", await post("/config 取消"))
+            self.assertIn("1–64", await post("/config -workers"))
+            self.assertIn("2 → 16", await post("16"))
+            await post("保存")
+            config.set.assert_awaited_once_with("workers", "16")
+            self.assertIn("确认以下设置", await post("/config openai/gpt/6.2/sol/high", other))
+            config.workers = "16"
+            self.assertIn("重新选择", await post("保存", other))
+            self.assertEqual(config.set_model.await_count, 1)
+        self.assertEqual(self.calls, [])
+
+    async def test_mention_scheme_accepts_only_the_current_menu_quote_or_mention(self):
+        class Config:
+            def status(self):
+                return dict(provider="openai", model="gpt-6.2-sol", reasoning="high")
+
+        async with self.service(configuration=Config(), config_users=[MEMBER],
+                                command_scheme=command_scheme("hash_mention")) as client:
+            await post_event(client, command_event("#config model"))
+            await asyncio.wait_for(self.queue.join(), 1)
+            self.sent.clear()
+            choice = {"type": "text", "data": {"text": "1"}}
+            await post_event(client, group_event(message=[choice], message_id=1))
+            await post_event(client, group_event(message=[{"type": "reply", "data": {"id": "-777"}}, choice], message_id=2))
+            await post_event(client, group_event(message=[{"type": "reply", "data": {"id": "-45"}}, choice], message_id=3))
+            await asyncio.wait_for(self.queue.join(), 1)
+            await post_event(client, group_event(message=[{"type": "reply", "data": {"id": "-45"}}, choice], message_id=4))
+        self.assertEqual(len(self.sends), 2)
+        self.assertIn("GPT-6.2 Sol", self.sends[-1][2]["message"][-1]["data"]["text"])
 
     async def test_shared_context_controls_require_admin_and_keep_signed_group_scope(self):
         calls = []
@@ -1114,14 +1346,22 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
             async with self.service(second.answer, memory=second) as client:
                 await post_event(client, command_event("/memory list #1", user_id=99887766, message_id=-125))
                 await post_event(client, command_event("/ask 那精准狙击镜先前的说法是什么意思？", user_id=99887766, message_id=-126))
+                await self.queue.join()
                 await post_event(client, command_event("/new", sender={"role": "admin"}, message_id=-127))
+                await self.queue.join()
                 await post_event(client, command_event("/ask 卫戍协议里的攻速是什么意思？", message_id=-128))
+                await self.queue.join()
                 await post_event(client, command_event("/resume #1", sender={"role": "member"}, message_id=-129))
+                await self.queue.join()
                 await post_event(client, command_event("/sessions", user_id=99887766, message_id=-130))
                 await post_event(client, command_event("/resume #1", sender={"role": "admin"}, message_id=-131))
+                await self.queue.join()
                 await post_event(client, command_event("/ask 那精准狙击镜是什么意思？", message_id=-132))
+                await self.queue.join()
                 await post_event(client, command_event("/resume 2", sender={"role": "admin"}, message_id=-133))
+                await self.queue.join()
                 await post_event(client, command_event("/ask 那攻速是什么意思？", message_id=-134))
+                await self.queue.join()
 
         history, fresh, restored, second_restored = second_model.inputs
         self.assertIn("先按靶场记录的站位", history)
@@ -1212,6 +1452,7 @@ class OneBotTest(unittest.IsolatedAsyncioTestCase):
             with patch("stronghold.qq.render_report_pages", return_value=[b"answer"]):
                 async with self.service(assistant.answer, memory=assistant, render_images=True, first_send_status=415) as client:
                     await post_event(client, group_event())
+                    await self.queue.join()  # Feedback refers to an already delivered message.
                     await post_event(client, quoted_feedback(-45, "图片发送失败", -124, user_id=99887766))
                     await post_event(client, quoted_feedback(-46, "请补上整场普攻", -125, user_id=99887766))
                     await post_event(client, command_event("/feedback 我也想看完整技能轴", message_id=-126))

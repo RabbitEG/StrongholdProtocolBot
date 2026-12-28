@@ -113,7 +113,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
             http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
         ) as client:
             provider = OpenAIProvider(client, "gpt-6.2-sol", "default", "max")
-            router = make_topic_router(values={}, model_provider=provider)
+            router = make_topic_router(values={"JEV_MODE": "jev"}, model_provider=provider)
             self.addAsyncCleanup(router.aclose)
             with measure_usage() as usage:
                 result = await router.route("卫戍协议的叙拉古要转谢还是转维？")
@@ -179,7 +179,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
                 with patch("stronghold.settings.DefaultAsyncHttpxClient", transport):
                     provider = make_provider(values={"OPENAI_API_KEY": "fixture-api-key-for-token-count"})
                 history = [
-                    {"role": "user", "content": "核对上轮实测结果"},
+                    {"role": "user", "content": "核对上轮实测结果" * 12000},
                     {"type": "function_call", "call_id": "call_1", "name": "lookup", "arguments": "{}"},
                     provider.tool_result("call_1", '{"armor":500}'),
                 ]
@@ -193,7 +193,7 @@ class ProviderTests(unittest.IsolatedAsyncioTestCase):
                             await provider.request("system", history, [FUNCTION_TOOL])
                 self.assertEqual(requests[:2], [("/v1/responses/input_tokens", {
                     "model": "gpt-6.2-sol", "instructions": "system", "input": history, "tools": [FUNCTION_TOOL],
-                    "reasoning": {"effort": "max"},
+                    "parallel_tool_calls": True, "reasoning": {"effort": "max"},
                 })] * 2)
                 allowed = token_count == 271_999
                 self.assertEqual((len(requests), usage.calls), (2 + allowed, int(allowed)))

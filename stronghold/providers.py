@@ -1,6 +1,9 @@
 """Provider-specific model calls and tool continuation formats."""
 
+import json
 import logging
+import re
+import unicodedata
 from contextlib import AsyncExitStack, asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -14,7 +17,7 @@ from openai import APIConnectionError, APIStatusError, APITimeoutError, AsyncOpe
 from .answer_receipt import record_answer_event
 from .battle_engine import BATTLE_NAME
 from .progress import notify_progress
-from .usage import OPENAI_LONG_CONTEXT_TOKENS, track_api_call
+from .usage import OPENAI_LONG_CONTEXT_TOKENS, provider_call
 
 
 PUBLIC_SEARCH_DOMAINS = ("prts.wiki", "ak.hypergryph.com", "arknights.hypergryph.com")
@@ -26,6 +29,71 @@ _INPUT_COUNT_ARGUMENTS = (
     "model", "instructions", "input", "tools", "reasoning", "text", "tool_choice", "parallel_tool_calls", "truncation",
 )
 LOGGER = logging.getLogger(__name__)
+
+
+_DSML_TAG = re.compile(
+    r"<\s*/?\s*\|\s*\|?\s*DSML\s*\|\s*\|?\s*(?:function[_\s]*calls?|calls?|invoke|parameter)\b",
+    re.I,
+)
+
+
+def contains_invalid_tool_markup(text: object) -> bool:
+    """Identify leaked DeepSeek protocol tags, never interpret their contents."""
+    return isinstance(text, str) and bool(_DSML_TAG.search(unicodedata.normalize("NFKC", text)))
+
+
+def _small_text_input(body, limit):
+    """Screen only self-contained text. Remote counting remains authoritative near the cap."""
+    history = body.get("input")
+    tools = body.get("tools", [])
+    if not isinstance(history, list) or not isinstance(tools, list) or "previous_response_id" in body:
+        return False
+    if any(t.get("type") != "function" for t in tools):
+        return False
+    for item in history:
+        if not isinstance(item, dict):
+            return False
+        kind = item.get("type", "message")
+        if kind == "message":
+            content = item.get("content")
+            if not isinstance(content, str) and not (
+                isinstance(content, list) and all(isinstance(part, dict) and
+                part.get("type") in {"input_text", "output_text"} for part in content)
+            ):
+                return False
+        elif kind == "function_call_output":
+            if not isinstance(item.get("output"), str):
+                return False
+        elif kind == "reasoning":
+            if not item.get("encrypted_content"):
+                return False
+        elif kind != "function_call":
+            return False
+    # Count the entire serialized payload, including replay and schemas, in UTF-8
+    # bytes. Leave extra room for hidden framing, tool conversion and normalization.
+    size = len(json.dumps(body, ensure_ascii=False).encode("utf-8"))
+    return size + 8192 + 128 * len(history) + 512 * len(tools) <= limit * 3 // 4
+
+
+async def validate_flash_response(response: httpx.Response):
+    """Detect HTTP 200 keep-alive only / torn JSON while the SDK still owns retries."""
+    if response.status_code != 200 or not response.request.url.path.endswith("/chat/completions"):
+        return
+    if "text/event-stream" in response.headers.get("content-type", ""):
+        return
+    await response.aread()
+    try:
+        body = response.json()
+    except ValueError:
+        reason = "truncated_json" if response.content.strip() else "empty_body"
+    else:
+        if not isinstance(body, dict) or body.get("error") or body.get("usage"):
+            return
+        if body.get("choices"):
+            return
+        reason = "missing_choices"
+    record_answer_event("model_transport_error", provider="deepseek", reason=reason)
+    raise httpx.RemoteProtocolError("Incomplete DeepSeek response: " + reason, request=response.request)
 
 
 @dataclass
@@ -102,6 +170,7 @@ class OpenAIProvider:
     response_format: dict[str, Any] | None = None
     backup_proxy: httpx.Proxy | None = field(default=None, repr=False)
     input_token_limit: int | None = None
+    billing_db: str | None = field(default=None, repr=False)
     requires_tool_reasoning_replay = False
     supports_web_search = True
     supports_public_search = False
@@ -121,7 +190,8 @@ class OpenAIProvider:
             tools=tools,
             include=["reasoning.encrypted_content"],
             **({"tool_choice": "required", "max_tool_calls": 3} if native_search_only else {}),
-            **({"tool_choice": "required", "parallel_tool_calls": False} if battle_only else {}),
+            **({"tool_choice": "required"} if battle_only else {}),
+            **({"parallel_tool_calls": True} if any(t.get("type") == "function" for t in tools) else {}),
             **({"text": {"format": self.response_format}} if self.response_format is not None else {}),
             max_output_tokens=output_limit,
             store=False,
@@ -166,9 +236,14 @@ class OpenAIProvider:
             if self.input_token_limit is None:
                 return
             started = monotonic()
+            body = {key: arguments[key] for key in _INPUT_COUNT_ARGUMENTS if key in arguments}
+            if _small_text_input(body, self.input_token_limit):
+                record_answer_event("model_input_screen", method="local_bytes", limit=self.input_token_limit,
+                                    duration_s=round(monotonic() - started, 3))
+                return
             count = await client.post(
                 "/responses/input_tokens", cast_to=object,
-                body={key: arguments[key] for key in _INPUT_COUNT_ARGUMENTS if key in arguments},
+                body=body,
             )
             input_tokens = count.get("input_tokens") if isinstance(count, dict) else None
             if type(input_tokens) is not int or input_tokens < 0:
@@ -186,11 +261,12 @@ class OpenAIProvider:
             if not checked:
                 await check_input(client)
                 checked = True
-            with track_api_call() as meter:
+            async with provider_call(self.billing_db, "openai", self.model) as meter:
+                started = monotonic()
                 response = await client.responses.create(**arguments)
-            report = self._report(response, output_limit)
-            if meter is not None:
-                meter.record_openai(report)
+                report = self._report(response, output_limit, monotonic() - started)
+                if meter is not None:
+                    meter.record_openai(report)
             return response, report
 
         async def send_backup(client, *, switched: bool):
@@ -234,14 +310,19 @@ class OpenAIProvider:
             session.backup_clients[self.client] = backup
             return await send_backup(backup, switched=True)
 
-    def _report(self, response, output_limit: int) -> dict:
+    def _report(self, response, output_limit: int, duration: float | None = None) -> dict:
         usage = response.usage
         input_details = usage.input_tokens_details if usage else None
         details = usage.output_tokens_details if usage else None
         report = {
             "provider": "openai",
             "endpoint": "/v1/responses",
-            "model": response.model,
+            "duration_s": round(duration, 3) if duration is not None else None,
+            "model": response.model or self.model,
+            "response_id": response.id,
+            "created_at": response.created_at,
+            "web_search_calls": sum(item.type == "web_search_call" and getattr(item, "status", None) == "completed"
+                                    for item in response.output),
             "requested_tier": self.service_tier,
             "served_tier": response.service_tier,
             "requested_reasoning_effort": self.reasoning_effort,
@@ -268,8 +349,9 @@ class OpenAIProvider:
             raise IncompleteModelResponse(getattr(response.incomplete_details, "reason", None))
         if response.status != "completed":
             raise ValueError(f"Response status: {response.status}")
-        expected_tier = {"fast": "priority"}.get(self.service_tier, self.service_tier)
-        if expected_tier in {"default", "ultrafast", "priority"} and response.service_tier != expected_tier:
+        fast = {"fast", "priority"}
+        accepted = fast if self.service_tier in fast else {self.service_tier}
+        if self.service_tier in fast | {"default", "ultrafast"} and response.service_tier not in accepted:
             raise ValueError(f"API served the request on tier {response.service_tier!r}")
 
 
@@ -281,6 +363,7 @@ class DeepSeekProvider:
     thinking: bool = True
     think_in_compact_replies: bool = False
     billing_currency: str = "USD"
+    billing_db: str | None = field(default=None, repr=False)
     supports_web_search = False
     supports_public_search = True
 
@@ -303,10 +386,25 @@ class DeepSeekProvider:
             completion = await self._create(messages, tools, retry_limit, thinking=thinking)
         choice = self._choice(completion)
         message = choice.message
-        replay = {"role": "assistant", "content": message.content}
+        contaminated = contains_invalid_tool_markup(message.content)
+        if contaminated and not message.tool_calls:
+            record_answer_event("model_fallback", reason="invalid_tool_markup")
+            # The broken response is neither parsed nor replayed. The retry
+            # uses the original conversation and receives only a format hint.
+            retry_messages = [*messages, {"role": "user", "content": (
+                "上一次回复的格式无效。请重新处理上一个问题。需要工具时使用接口原生工具调用，"
+                "不要把工具调用标记或参数输出为正文；不需要工具时直接给出正常答复。"
+            )}]
+            completion = await self._create(retry_messages, tools, output_limit, thinking=thinking)
+            choice = self._choice(completion)
+            message = choice.message
+            contaminated = contains_invalid_tool_markup(message.content)
+            if contaminated and not message.tool_calls:
+                raise IncompleteModelResponse("invalid_tool_markup")
+        replay = {"role": "assistant", "content": None if contaminated else message.content}
         reasoning = getattr(message, "reasoning_content", None)
         if reasoning is not None:
-            replay["reasoning_content"] = reasoning
+            replay["reasoning_content"] = "" if contains_invalid_tool_markup(reasoning) else reasoning
 
         calls = []
         if message.tool_calls:
@@ -320,7 +418,7 @@ class DeepSeekProvider:
                     "id": call.id,
                     "function": {"name": call.function.name, "arguments": call.function.arguments},
                 })
-        return ModelTurn(message.content or "", calls, [replay])
+        return ModelTurn("" if contaminated else (message.content or ""), calls, [replay])
 
     async def probe(self) -> dict:
         completion = await self._create([{"role": "user", "content": "Reply with OK only."}], [], 512, thinking=self.thinking)
@@ -341,17 +439,18 @@ class DeepSeekProvider:
         if not terms:
             raise ValueError("请提供检索词")
         domains = " OR ".join(f"site:{domain}" for domain in PUBLIC_SEARCH_DOMAINS)
-        with track_api_call() as meter:
+        async with provider_call(self.billing_db, "deepseek", "search") as meter:
             payload = await self.client.post(
                 "/v1/tools/search",
                 cast_to=object,
                 body={"query": f"{terms[:127 - len(domains)]} {domains}", "count": 6, "need_content": False},
                 options={"timeout": 12.0},
             )
-        if meter is not None:
-            meter.missing_usage["搜索接口未返回模型用量"] += 1
-        if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
-            raise ValueError("DeepSeek returned an invalid search response")
+            if not isinstance(payload, dict) or not isinstance(payload.get("results"), list):
+                raise ValueError("DeepSeek returned an invalid search response")
+            if meter is not None:
+                meter.record_search({"model": "search"}, currency=self.billing_currency)
+            record_answer_event("search_response", provider="deepseek", currency=self.billing_currency)
 
         results = {}
         for item in payload["results"]:
@@ -402,26 +501,29 @@ class DeepSeekProvider:
             ]
             if not thinking and len(tools) == 1 and tools[0].get("name") == BATTLE_NAME:
                 request["tool_choice"] = "required"
-        with track_api_call() as meter:
+        async with provider_call(self.billing_db, "deepseek", self.model) as meter:
+            started = monotonic()
             completion = await self.client.chat.completions.create(**request)
-        usage = completion.usage
-        cached = getattr(usage, "prompt_cache_hit_tokens", None)
-        if cached is None and usage:
-            cached = getattr(usage.prompt_tokens_details, "cached_tokens", None)
-        report = {
-            "model": completion.model,
-            "input_tokens": usage.prompt_tokens if usage else None,
-            "output_tokens": usage.completion_tokens if usage else None,
-            "reasoning_tokens": getattr(usage.completion_tokens_details, "reasoning_tokens", None) if usage else None,
-            "effort": self.reasoning_effort if thinking else None,
-            "cached_input_tokens": cached,
-            "uncached_input_tokens": getattr(usage, "prompt_cache_miss_tokens", None),
-            "created_at": completion.created,
-            "max_output_tokens": max_tokens,
-            "finish_reason": completion.choices[0].finish_reason if completion.choices else None,
-        }
-        if meter is not None:
-            meter.record_deepseek(report, currency=self.billing_currency)
+            usage = completion.usage
+            cached = getattr(usage, "prompt_cache_hit_tokens", None)
+            if cached is None and usage:
+                cached = getattr(usage.prompt_tokens_details, "cached_tokens", None)
+            report = {
+                "model": completion.model or self.model,
+                "response_id": completion.id,
+                "duration_s": round(monotonic() - started, 3),
+                "input_tokens": usage.prompt_tokens if usage else None,
+                "output_tokens": usage.completion_tokens if usage else None,
+                "reasoning_tokens": getattr(usage.completion_tokens_details, "reasoning_tokens", None) if usage else None,
+                "effort": self.reasoning_effort if thinking else None,
+                "cached_input_tokens": cached,
+                "uncached_input_tokens": getattr(usage, "prompt_cache_miss_tokens", None),
+                "created_at": completion.created,
+                "max_output_tokens": max_tokens,
+                "finish_reason": completion.choices[0].finish_reason if completion.choices else None,
+            }
+            if meter is not None:
+                meter.record_deepseek(report, currency=self.billing_currency)
         record_answer_event("model_response", provider="deepseek", **report)
         return completion
 

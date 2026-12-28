@@ -119,7 +119,7 @@ class CovenantMechanicsTests(unittest.IsolatedAsyncioTestCase):
 
         model = ProbeModel()
         app = Assistant(model, store, public_search=False, require_numeric_workflow=True)
-        question = "阿戈尔干员如果因为突袭从原位离开的话，能不能吃到战斗开始前吃的其它阿戈尔干员的加成"
+        question = "阿戈尔干员因突袭离开原位后，能不能吃到战斗开始前吃的其它阿戈尔干员的加成"
         with capture_answer_receipt() as receipt:
             reply = await app.answer(question, "test", "member")
         self.assertIn("保留开战吞噬", reply)

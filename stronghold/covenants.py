@@ -12,12 +12,27 @@ ACTIVATION_COUNTS = {
     "远见": 2, "奇迹": 2, "投资人": 3, "突袭": 2, "不屈": 2,
     "调和": 1, "协防干员": 2, "独行": 1, "绝技": 2, "聚合": 2, "奥术": 2,
 }
+# act3autochess-v3_1_1/bonds.json, noStack. An exempt ban slot does not imply noStack.
+NO_STACK = frozenset({"调和", "协防干员", "独行", "绝技"})
+# shared/constants.js layerGainRoom, server/match/player/economy.js addLayers.
+FIXED_LAYER_CAP = 999
+
 DEPLOY_TYPES = ("近战位", "远程位", "全部位")
+
+# Keep short reference answers consistent with regulation_rules and the
+# simulator defaults. These are controller assumptions, not skill costs.
+MANUAL_CAST_RULE = (
+    "卫戍手动触发技能由系统代开。规程模拟按机制草稿，普通操作对同一干员暂取2战斗秒冷却"
+    "（上游引擎默认3秒，敏感时用 manual_cooldown_s=3 对照），同队普通操作间距另按至少0.2秒近似。"
+    "个人冷却限制下一次普通开技，满技力、有剩余充能也要等。它不延迟技能结束回技，不是命中、叠层的冷却。"
+    "等待补技力和等操作冷却可重叠，还须满足目标及动作条件。自动触发技能不套用，额外代开另查。"
+    "该时距是仿真假设，不能据此确定实机间隔。"
+)
 
 COVENANT_TOOL = {
     "type": "function",
     "name": "evaluate_covenant",
-    "description": "按规程序列Ⅰ计算当前全部26个盟约的条件数值、层数收益和门槛。涉及战斗或整备时点的触发条件只作说明。",
+    "description": "计算26个盟约的数值、门槛和固定层上限。fixed_layers 标明局内余量，区别于公式外推。静态题按题设现值，问一跳或变化时给 after_event，返回事件前后数值和差分。触发量须先核实。",
     "strict": False,
     "parameters": {
         "type": "object",
@@ -45,6 +60,15 @@ COVENANT_TOOL = {
         "required": ["covenant", "layers"],
         "additionalProperties": False,
     },
+}
+
+
+_PROPERTIES = COVENANT_TOOL["parameters"]["properties"]
+_EVENT_INPUTS = {k: v for k, v in _PROPERTIES.items() if k not in ("covenant", "layers")}
+_PROPERTIES["after_event"] = {
+    "type": "object", "minProperties": 1, "additionalProperties": False,
+    "description": "题目要求计算一次变化时使用。layer_delta 是这次净增层数，其余字段填事件后的状态，未填沿用题设。",
+    "properties": {**_EVENT_INPUTS, "layer_delta": {"type": "integer"}},
 }
 
 
@@ -104,7 +128,13 @@ OTHER_COVENANTS = {
         "threshold": {"minimum_members": 6, "incoming_damage_converted_to_health_loss_percent": LayerValue(15, 0.05),
                       "converted_health_loss_duration_s": 10, "temporary_layers_per_defeat": 4,
                       "arts_damage_per_second_to_blocked_enemy_attack_percent": LayerValue(50, 0.25)},
-        "event_rules": ["盟约干员击倒单位时增加临时层数。延迟生命流失跳过真伤，在伤害来源被击倒后停止；阻挡时对被阻挡敌人造成周期伤害。"],
+        "event_rules": [
+            "盟约干员击倒单位或击倒自己时增加临时层数。六人时每秒按阻挡者当前攻击力对每个仍被阻挡的敌人结算一跳法伤。加攻和每跳倍率都随层数变化。若只看叠层多出的伤害，比较两档各自的攻击力乘当档倍率和附伤之和，再相减。按当前层数的整跳增幅不能代替这个差值。",
+            # 8c3c6696 bonds/regulation.js installUrsus. The local HP-loss patch leaves this loop intact.
+            "当前模拟器把这跳记作阻挡者本人的周期法伤（periodic），没有附加伤害标记。判定其他效果时检查阻挡者的盟约归属、目标存活与触发条件。承伤转化的生命流失另算。",
+            "六人时每次非真伤分开转化。来源被击倒只停止该来源的流失。元素损伤条不作扣血。",
+            "引擎暂按减伤和屏障后分摊，每秒结算一次，无来源伤害也可分摊。",
+        ],
     },
     "伊比利亚": {
         "base": {"arts_damage_per_second_attack_percent": LayerValue(11, 0.06),
@@ -201,7 +231,11 @@ OTHER_COVENANTS = {
         "base": {"additional_arts_damage_attack_percent": LayerValue(20, 0.4), "target_scope": "奥术干员"},
         "threshold": {"minimum_members": 3, "enemy_resistance_reduction_per_damage": 1,
                       "enemy_resistance_reduction_cap": LayerValue(30, 0.05)},
-        "event_rules": ["附加伤害不会触发额外法伤；元素伤害不会触发降法抗。对奥术干员范围内的敌人解除隐匿效果。"],
+        "event_rules": [
+            # 8c3c6696 bonds/addon/battle.js, bonds/regulation.js arcaneRider and installArcaneExtra.
+            "当前模拟器按奥术成员造成的有效伤害逐段追加法伤。已取消的伤害、生命流失、附加伤害不触发。周期伤害本身不排除，符合条件时按触发时攻击力在下一帧追加，目标须仍存活。",
+            "三人档降法抗另判，非成员的有效伤害也能叠。元素伤害、生命流失不叠。每段结算后才改变后续法抗，未叠满时不能全程按上限算。三人档可解除奥术成员范围内敌人的隐匿。",
+        ],
     },
 }
 
@@ -227,6 +261,29 @@ def _eligible(first: bool | None, second: bool | None) -> bool | None:
     return False
 
 
+def _event_comparison(before: dict, after: dict) -> dict:
+    def overview(result):
+        return {k: result[k] for k in ("layers", "member_count", "activation_met", "base", "threshold") if k in result}
+
+    changes = {}
+    if before["activation_met"] != after["activation_met"]:
+        changes["activation_met"] = {"before": before["activation_met"], "after": after["activation_met"]}
+    for group in ("base", "threshold"):
+        for key, new in after.get(group, {}).items():
+            old = before[group].get(key)
+            if old == new:
+                continue
+            item = {"before": old, "after": new}
+            if type(old) in (int, float) and type(new) in (int, float):
+                item["delta"] = round(new - old, 8)
+            changes[f"{group}.{key}"] = item
+    return {
+        "before": overview(before), "after": overview(after), "parameter_changes": changes,
+        "interpretation": "差分仅为公式参数变化，百分比差用百分点。先判断激活、门槛和受益资格，再计算实际收益。"
+                          "不自动重放开场、经营或前轮效果。",
+    }
+
+
 def evaluate_covenant(
     *,
     covenant: str,
@@ -236,6 +293,7 @@ def evaluate_covenant(
     target_is_member: bool | None = None,
     target_deploy_type: str | None = None,
     target_in_agility_aura: bool | None = None,
+    after_event: dict | None = None,
 ) -> dict:
     """Return formula values and their eligibility in the supplied scenario."""
     if not isinstance(covenant, str) or covenant not in ACTIVATION_COUNTS:
@@ -267,6 +325,18 @@ def evaluate_covenant(
         "sources": [COVENANTS],
         "coverage": "conditional_parameters_only",
         "numeric_coverage": "layer_formula" if covenant in COVENANT_FORMULAS else "fixed_parameters_and_thresholds",
+    }
+
+    # Static comparisons also allow theoretical layer counts. Keep those
+    # values intact and report what can actually be credited separately.
+    stackable = covenant not in NO_STACK
+    cap = FIXED_LAYER_CAP if stackable else 0
+    fixed = result["fixed_layers"] = {
+        "stackable": stackable, "cap": cap, "remaining": max(0, cap - layers),
+        "within_cap": layers <= cap,
+        "rule": ("社区引擎按每个盟约单独封顶。问开战时的固定层数只计开战前已到账的增量，超过剩余空间的部分不再增加。"
+                 "单条特质的触发上限、临时层、未激活条件另核。超限的公式参数仅作理论对比。"
+                 if stackable else "规程中该盟约不叠层。"),
     }
 
     if covenant == "阿戈尔":
@@ -335,7 +405,8 @@ def evaluate_covenant(
             "true_damage_per_proc": true_damage,
             "nominal_long_run_mean_damage_per_eligible_event": true_damage * 3 / 100,
             "fear_duration_s": 3,
-            "proc_rule": "隐匿期间及脱离隐匿后的加成窗口内，仅普通伤害参与；叙拉古干员共享计数器，触发后清零。",
+            "proc_rule": "隐匿期间和脱隐后 10 秒内，普通伤害参与判定。同一战斗共享失败计数，触发后清零。",
+            "grace_refresh": "窗口内干员自身异常效果或异常免疫发生变化时，重新计时 10 秒。",
             "prd_base_percent": 0.139,
             "prd_increase_percentage_points_on_miss": 0.139,
             "prd_guaranteed_by_attempt": 720,
@@ -361,7 +432,13 @@ def evaluate_covenant(
             "target_scope": "所有干员技能结束时可获得的额外回复。",
             "effect": "PRTS 给出两项同概率效果，未说明两项判定是否共用同一次随机结果。",
         }
-        result["event_rules"] = ["需要等各干员技能结束事件才进行回技判定。"]
+        result["event_rules"] = [
+            "技能结束时回技无视阻回。40 层起成员两项暂按独立判定。满技力仍需满足技能触发条件。",
+            "40层起，非成员单次最多回15，成员两笔都触发最多回27。回技能跨多个充能档，实际到账以剩余容量为限。查普通释放和蓄满门槛，自动技能也可受益。",
+            "普通充能每次用一份。重岳S1满三份才全耗并打三段，斥罪S1蓄满强化一击。一次施放只结算一次技能结束，强化看下次开技前的存量。",
+            MANUAL_CAST_RULE,
+            "比较连发时保持迅捷激活，核对不带冻河、冻河S3和S2。S2额外每6帧尝试开启手动技能，自动技能只受攻速等影响。"
+        ]
     else:
         documented = OTHER_COVENANTS[covenant]
         result["base"] = _evaluate_fields(documented["base"], layers)
@@ -370,6 +447,12 @@ def evaluate_covenant(
             result["count_basis"] = documented["count_basis"]
         if "threshold" in documented:
             threshold = _evaluate_fields(documented["threshold"], layers)
+            if covenant == "乌萨斯":
+                key = "incoming_damage_converted_to_health_loss_percent"
+                threshold[key] = min(100, threshold[key])
+            if covenant == "奥术":
+                key = "enemy_resistance_reduction_cap"
+                threshold[key] = min(100, threshold[key])
             if "minimum_members" in threshold:
                 count = member_count
                 if covenant == "助力":
@@ -387,4 +470,20 @@ def evaluate_covenant(
             result["base"]["single_distinct_member_condition_met"] = member_count == 1
 
     result["interpretation"] = "数值按各分支条件成立计算。触发、随机事件、效果叠加和跨回合历史需另行按实战时序结算。"
+    if after_event is not None:
+        if not isinstance(after_event, dict) or not after_event or after_event.keys() - _EVENT_INPUTS.keys() - {"layer_delta"}:
+            raise ValueError("请明确一跳的 layer_delta 或改变后的成员、覆盖条件。")
+        delta = after_event.get("layer_delta", 0)
+        if type(delta) is not int:
+            raise ValueError("layer_delta 必须是整数。")
+        state = dict(member_count=member_count, threshold_member_count=threshold_member_count,
+                     target_is_member=target_is_member, target_deploy_type=target_deploy_type,
+                     target_in_agility_aura=target_in_agility_aura)
+        state.update({k: v for k, v in after_event.items() if k in _EVENT_INPUTS})
+        after = evaluate_covenant(covenant=covenant, layers=layers + delta, **state)
+        if delta >= 0 and fixed["within_cap"]:
+            gained = min(delta, fixed["remaining"])
+            fixed["if_eligible_fixed_gain"] = {"credited": gained, "total": layers + gained}
+        result["event"] = _event_comparison(result, after)
+        result["interpretation"] = result["event"]["interpretation"]
     return result

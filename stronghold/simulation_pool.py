@@ -11,6 +11,8 @@ from pathlib import Path
 from threading import BoundedSemaphore, Lock
 from typing import TypeVar
 
+from .cancellation import check_cancelled
+
 
 LOGGER = logging.getLogger(__name__)
 SIM_WORKERS_DEFAULT = "2"
@@ -53,9 +55,18 @@ class _SimulationPool:
         self._executor = None
         self._closed = False
 
+    @contextmanager
+    def worker_slot(self):
+        """Resident simulators and the Python pool share a single concurrency limit."""
+        with self._slots:
+            if self._closed:
+                raise RuntimeError("仿真进程池已关闭")
+            yield
+
     def _submit(self, function, batch):
         self._slots.acquire()
         try:
+            check_cancelled()
             with self._lock:
                 if self._closed:
                     raise RuntimeError("仿真进程池已关闭")
@@ -90,6 +101,10 @@ class _SimulationPool:
 
 
 _ACTIVE_POOL: ContextVar[_SimulationPool | None] = ContextVar("simulation_pool", default=None)
+
+
+def active_pool():
+    return _ACTIVE_POOL.get()
 
 
 def configured_worker_count(value: str | None = None) -> int:
@@ -135,5 +150,9 @@ def simulation_pool():
 def run_simulation_batches(function: Callable[[_Batch], _Result], batches: Iterable[_Batch]) -> list[_Result]:
     pool = _ACTIVE_POOL.get()
     if pool is None:
-        return [function(batch) for batch in batches]
+        results = []
+        for batch in batches:
+            check_cancelled()
+            results.append(function(batch))
+        return results
     return pool.run(function, batches)

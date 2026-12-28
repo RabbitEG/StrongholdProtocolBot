@@ -43,8 +43,11 @@ th code + code { margin-top: 3px; }
 .detail-title { color: var(--ink); font-weight: 700; }
 .detail-line, .permission { margin-top: 4px; color: var(--muted); font-size: 18px; }
 .permission { border-left: 3px solid var(--yellow); padding-left: 7px; }
+.quick section.panel { margin-top: 9px; padding-bottom: 5px; }
+.quick .navigation div { padding-block: 2px; }
 .quick th { width: 38%; }
-.quick th, .quick td { padding-block: 5px; }
+.quick th, .quick td { padding-block: 3px; }
+.quick .navigation div { display: flex; flex-wrap: wrap; align-items: center; column-gap: 6px; }
 .navigation { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 18px; }
 .navigation div { min-width: 0; border-bottom: 1px solid; }
 .navigation p { margin-top: 2px; color: var(--muted); }

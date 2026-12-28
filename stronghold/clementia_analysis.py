@@ -1,11 +1,12 @@
 """Prepare comparisons for the common 40 agility versus elite choice."""
 
+from .battle_clock import DEFAULT_WINDOW
 from .calculator import DEFAULT_CLEMENTIA_TRIALS, clementia_agility_examples, clementia_tradeoff_inputs
 from .round15_bosses import compare_round15_clementia_bosses
 from .swallow_scan import calculate_swallow_sensitivity
 
 
-_WINDOW_SECONDS = 120
+_WINDOW_SECONDS = DEFAULT_WINDOW
 _SWALLOW_SAMPLES = [4500, 4700, 4716, 4900]
 PREPARED_ROUND15 = "prepared_round15_tradeoff"
 
@@ -36,7 +37,7 @@ def prepare_round15_tradeoff(layers: tuple[int, ...], *, trials: int = DEFAULT_C
                     plan_b=dict(plans["B"], aegir_layers=layers_,
                                 **({"agility_layers": coverage} if coverage is not None else {})),
                     battle_duration_s=_WINDOW_SECONDS, trials=trials, seed=seed,
-                    battle_checkpoints_s=[0, 17, 31, 45, 60, 90, 105, 120],
+                    battle_checkpoints_s=[0, 17, 31, 45, 60, 90, 105, 120, 180, 210, _WINDOW_SECONDS],
                 ),
             }
             for layers_, coverage in scenarios

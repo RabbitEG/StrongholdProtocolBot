@@ -34,6 +34,9 @@ class ComponentTests(unittest.TestCase):
         report.layout.append((table["id"], ""))
         self.assertEqual(compose_report(report, "", report.conclusion, ())[2], [table])
         self.assertIn("奥术200｜全队", text_report(report, report.conclusion))
+        plans[0]["label"], plans[1]["label"] = "奥尔佳S1", "塔露拉 S3"
+        [table] = build_components("run_battle_experiment", result)
+        self.assertEqual(table["headers"], ["领袖／状态", "奥尔佳 S1", "塔露拉 S3", "奥术200｜全队"])
 
     def test_named_tables_distinguish_fixed_layers_in_separate_batches(self):
         point = {"x": None, "fights": [{"target": key, "warnings": []} for key in ("a", "b")],
@@ -58,13 +61,13 @@ class ComponentTests(unittest.TestCase):
         by_id = {section["id"]: section for section in build_components("clementia_agility_examples", self.examples)}
         self.assertEqual([item["value"] for item in by_id["first-open"]["items"]], ["31 秒", "17 秒", "14 秒"])
         panel = by_id["comparison-500"]
-        self.assertEqual(panel["headers"], ["配置", "技能 DPS", "60 秒累计", "120 秒累计", "窗口 DPS"])
+        self.assertEqual(panel["headers"], ["配置", "技能 DPS", "120 战斗秒累计", "240 战斗秒累计", "窗口 DPS"])
         self.assertEqual(len(panel["rows"]), 3)
         case = next(row for row in self.examples["cases"] if row["aegir_layers"] == 500 and row["elite_agility_layers"] == 20)
         window = case["battle_window"]["B"]
-        at_60 = next(row["mean_cumulative_damage"] for row in window["timeline"] if row["battle_time_s"] == 60)
+        at_120 = next(row["mean_cumulative_damage"] for row in window["timeline"] if row["battle_time_s"] == 120)
         self.assertEqual(panel["rows"][2], [
-            "精锐 · 20 层灵巧", f"{case['B']['mean_dps']:,.0f}", f"{at_60 / 10_000:,.2f} 万",
+            "精锐 · 20 层灵巧", f"{case['B']['mean_dps']:,.0f}", f"{at_120 / 10_000:,.2f} 万",
             f"{window['mean_damage'] / 10_000:,.2f} 万", f"{window['mean_dps']:,.0f}",
         ])
         self.assertEqual(by_id["sources"]["items"][-1]["url"], self.examples["sources"][-1]["revision_url"])
@@ -122,7 +125,7 @@ class ComponentTests(unittest.TestCase):
         )
         components = {section["id"]: section for section in build_components("compare_round15_clementia_bosses", result)}
         main, appendix = components["round15-mean"], components["round15-bosses-pair"]
-        self.assertEqual(main["headers"], ["配置", "60 秒累计", "120 秒累计", "窗口 DPS", "技能 DPS"])
+        self.assertEqual(main["headers"], ["配置", "60 战斗秒累计", "240 战斗秒累计", "窗口 DPS", "技能 DPS"])
         boss = result["equal_mean"]["plan_a"]["battle_window"]
         at_60 = next(row["mean_cumulative_damage"] for row in boss["timeline"] if row["battle_time_s"] == 60)
         self.assertEqual(main["rows"][0][:4],

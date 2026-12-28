@@ -1,3 +1,4 @@
+import asyncio
 import os
 import tempfile
 import unittest
@@ -6,6 +7,7 @@ from unittest.mock import patch
 
 from dotenv import dotenv_values
 
+from stronghold.config_profiles import PROFILES, export_settings, parse_config_json, resolve_settings
 from stronghold.runtime_config import CONFIG_OPTIONS, ConfigError, RuntimeConfig, _setting_change
 from stronghold.settings import make_provider, make_topic_router, save_config
 from stronghold.simulation_pool import _ACTIVE_POOL
@@ -60,6 +62,28 @@ class RuntimeConfigTest(unittest.IsolatedAsyncioTestCase):
                     with self.assertRaises(ConfigError):
                         _setting_change(name, option.example, other)
 
+    async def test_hot_swap_keeps_active_request_client_alive(self):
+        runtime = self.runtime()
+        original = runtime.assistant
+        started, release = asyncio.Event(), asyncio.Event()
+
+        async def wait_for_answer(*args):
+            started.set()
+            await release.wait()
+            return "完成"
+
+        original.answer = wait_for_answer
+        task = asyncio.create_task(runtime.answer("问题", "群", "用户"))
+        await asyncio.wait_for(started.wait(), 2)
+        try:
+            await asyncio.wait_for(runtime.set("reasoning", "low"), 2)
+            self.assertIsNot(original, runtime.assistant)
+            self.assertFalse(original.provider.client.is_closed())
+        finally:
+            release.set()
+            self.assertEqual(await task, "完成")
+        self.assertTrue(original.provider.client.is_closed())
+
     async def test_hot_changes_are_persisted_without_mutating_process_environment(self):
         previous_mode = os.getenv("STRONGHOLD_SAFE_MODE")
         app = self.runtime()
@@ -87,19 +111,19 @@ class RuntimeConfigTest(unittest.IsolatedAsyncioTestCase):
 
     async def test_opening_shows_model_and_only_nondefault_options(self):
         app = self.runtime()
-        self.assertEqual(app.opening_notice(), "开始处理……（GPT-6.2 Sol Max · 默认模式）")
-        self.assertIn("gpt-6.1-terra", app.status()["jev_status"])
+        self.assertEqual(app.opening_notice(), "协议运行正常，我们开始吧！（GPT-6.2 Sol Max · 默认模式）")
+        self.assertEqual(app.status()["jev_status"], "gpt-6.2-sol 主模型分流")
         await app.set("reasoning", "xhigh")
-        self.assertEqual(app.opening_notice(), "开始处理……（GPT-6.2 Sol Xhigh · 默认模式）")
+        self.assertEqual(app.opening_notice(), "协议运行正常，我们开始吧！（GPT-6.2 Sol Xhigh · 默认模式）")
         await app.set("mode", "online")
         await app.set("jev", "local")
-        self.assertEqual(app.opening_notice(), "开始处理……（GPT-6.2 Sol Xhigh · 联网资料 · 本地分流）")
+        self.assertEqual(app.opening_notice(), "协议运行正常，我们开始吧！（GPT-6.2 Sol Xhigh · 联网资料 · 本地分流）")
 
     async def test_request_reasoning_shows_in_notice_and_preserves_runtime_config(self):
         app = self.runtime()
         original = app.assistant
         before = self.path.read_bytes()
-        self.assertEqual(app.opening_notice(reasoning_effort="high"), "开始处理……（GPT-6.2 Sol High · 默认模式）")
+        self.assertEqual(app.opening_notice(reasoning_effort="high"), "协议运行正常，我们开始吧！（GPT-6.2 Sol High · 默认模式）")
         self.assertEqual(await app.answer("问题", "group", "user", reasoning_effort="HIGH"), "gpt-6.2-sol / 1 / high")
         self.assertEqual(await app.answer("追问", "group", "user"), "gpt-6.2-sol / 1")
         with self.assertRaisesRegex(ConfigError, "-reason"):
@@ -125,6 +149,72 @@ class RuntimeConfigTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(app.status()["thinking"], "off")
         self.assertNotIn("sk-fake", str(app.status()))
         self.assertEqual(dotenv_values(self.path)["MODEL_PROVIDER"], "deepseek")
+
+    async def test_presets_exclude_jev_and_can_restore_the_export(self):
+        save_config({"DEEPSEEK_API_KEY": "sk-fake-deepseek-key-for-runtime-test",
+                     "JEV_SKILL_INTENT":"true", "JEV_ANALYSIS_FOCUS":"true"}, self.path)
+        app = self.runtime()
+        saved = export_settings(app.status())
+        for key in PROFILES:
+            status = await app.set_many(resolve_settings({"preset":key}, app.status()["provider"]))
+            self.assertEqual(status["jev"], "model")
+            self.assertEqual(status["model"], PROFILES[key][1]["model"])
+            self.assertIs(app.assistant.router._model_primary.client, app.assistant.provider.client)
+            if status["provider"] == "openai":
+                main = app.assistant.provider
+                route = app.assistant.router._model_primary
+                self.assertEqual((route.model, route.reasoning_effort, route.service_tier),
+                                 (main.model, "low", main.service_tier))
+                self.assertEqual((main.reasoning_effort, main.service_tier),
+                                 (PROFILES[key][1]["reasoning"], PROFILES[key][1]["tier"]))
+                self.assertEqual(parse_config_json(export_settings(status), "openai")["model"], main.model)
+            self.assertFalse(app.assistant.router.skill_intent)
+            self.assertFalse(app.assistant.router.analysis_focus)
+        self.assertEqual(export_settings(await app.set_many(parse_config_json(saved, "openai"))), saved)
+
+    async def test_batch_with_pool_and_provider_rolls_back_and_commits_together(self):
+        app = self.runtime()
+        original = app.assistant
+        before = self.path.read_bytes()
+        choices = parse_config_json('{"preset":"deepseek","workers":3,"image_limit":4}', "openai")
+        with patch("stronghold.runtime_config.open_simulation_pool") as pool, self.assertRaises(ConfigError):
+            await app.set_many(choices)
+        pool.return_value.close.assert_called_once()
+        self.assertEqual(self.path.read_bytes(), before)
+        save_config({"DEEPSEEK_API_KEY":"sk-fake-deepseek-key-for-runtime-test"}, self.path)
+        before = self.path.read_bytes()
+        with patch("stronghold.runtime_config.save_config", side_effect=OSError), self.assertRaises(ConfigError):
+            await app.set_many(choices)
+        self.assertIs(app.assistant, original)
+        self.assertEqual(app.status()["workers"], "1")
+        self.assertEqual(self.path.read_bytes(), before)
+        with patch("stronghold.runtime_config.save_config", wraps=save_config) as save:
+            status = await app.set_many(choices)
+            save.assert_called_once()
+        self.assertEqual((status["workers"], status["model"], app.image_limit), ("3", "deepseek-flash", 4))
+        self.assertTrue(original.provider.client.is_closed())
+
+    async def test_model_selection_activates_and_saves_the_entire_combination_once(self):
+        app = self.runtime()
+        before = self.path.read_bytes()
+        with self.assertRaises(ConfigError):
+            await app.set_model("deepseek", "deepseek-flash", "max")
+        self.assertEqual(self.path.read_bytes(), before)
+        save_config({"DEEPSEEK_API_KEY": "sk-fake-deepseek-key-for-runtime-test", "DEEPSEEK_THINKING": "false"}, self.path)
+        with patch("stronghold.runtime_config.save_config", wraps=save_config) as write:
+            result = await app.set_model("deepseek", "deepseek-v4-pro", "high")
+        self.assertEqual(write.call_count, 1)
+        self.assertEqual(result["model"], "deepseek-v4-pro")
+        self.assertEqual(result["thinking"], "on")
+        self.assertEqual(self.runtime().status(), result)
+        before = self.path.read_bytes()
+        with patch("stronghold.runtime_config.save_config", side_effect=OSError):
+            with self.assertRaises(ConfigError):
+                await app.set_model("openai", "gpt6.2sol", "high")
+        self.assertEqual(app.status(), result)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual((await app.set_model("openai", "GPT 6.2 Sol", "high"))["model"], "gpt-6.2-sol")
+        self.assertEqual((await app.set("model", "gpt6.2sol"))["model"], "gpt-6.2-sol")
 
     async def test_openai_proxy_saved_after_startup_is_used_on_settings_reload(self):
         app = self.runtime()
@@ -203,6 +293,35 @@ class RuntimeConfigTest(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ConfigError, "command_scheme"):
             await app.set("command_scheme", "arbitrary")
         self.assertEqual(app.command_scheme.name, "hash_direct")
+
+    async def test_image_limit_defaults_validates_persists_and_keeps_the_current_assistant(self):
+        app = self.runtime()
+        original = app.assistant
+        self.assertEqual(app.image_limit, 2)
+        self.assertEqual(app.status()["image_limit"], "2")
+        for value in ("1", "2", "3", "4", "5", "6"):
+            self.assertEqual((await app.set("image_limit", value))["image_limit"], value)
+            self.assertEqual(app.image_limit, int(value))
+        self.assertEqual(dotenv_values(self.path)["QQ_REPORT_IMAGE_LIMIT"], "6")
+        self.assertEqual(self.runtime().image_limit, 6)
+        self.assertIs(app.assistant, original)
+        before = self.path.read_bytes()
+        for value in ("0", "7", "-1", "1.5", "２", "", "01"):
+            with self.subTest(value=value), self.assertRaisesRegex(ConfigError, "image_limit"):
+                await app.set("image_limit", value)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(app.image_limit, 6)
+
+    async def test_image_limit_respects_process_override(self):
+        app = self.runtime(base_env={"QQ_REPORT_IMAGE_LIMIT": "3"})
+        self.assertEqual(app.image_limit, 3)
+        with self.assertRaisesRegex(ConfigError, "启动环境"):
+            await app.set("image_limit", "2")
+        self.assertEqual(app.image_limit, 3)
+
+    def test_invalid_image_limit_is_rejected_at_startup(self):
+        with self.assertRaisesRegex(ConfigError, "image_limit"):
+            self.runtime(base_env={"QQ_REPORT_IMAGE_LIMIT": "7"})
 
     async def test_invalid_settings_and_failed_persistence_retain_active_client(self):
         app = self.runtime()

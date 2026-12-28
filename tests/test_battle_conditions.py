@@ -26,6 +26,14 @@ class FixedDistanceConditionsTest(unittest.TestCase):
         self.assertEqual(condition.distance_mismatches(battle), [])
         self.assertFalse(requested_battle_conditions("三格外能不能触发精准镜？", set(), None).description)
 
+    def test_common_explicit_distance_wording_and_negation(self):
+        for question in ("两人始终距离boss超过3格", "两人都在3格外输出", "贝洛内和斥罪攻击距离大于3格"):
+            with self.subTest(question=question):
+                self.assertEqual(requested_battle_conditions(question, set(), None).outside_distance, 3)
+        for question in ("两人不在3格外", "距离不超过3格"):
+            with self.subTest(question=question):
+                self.assertEqual(requested_battle_conditions(question, set(), None).outside_distance, 0)
+
 
 class BattleConditionsTest(unittest.TestCase):
     @classmethod

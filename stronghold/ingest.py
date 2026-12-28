@@ -9,6 +9,8 @@ import time
 from contextlib import closing, contextmanager
 from copy import deepcopy
 from dataclasses import dataclass
+
+from .knowledge_versions import activate, identity
 from datetime import datetime
 from http.client import IncompleteRead
 from pathlib import Path
@@ -542,9 +544,45 @@ def _index_mechanics(connection: sqlite3.Connection, wiki: Wiki) -> None:
     }, ensure_ascii=False),))
 
 
+def _validate_snapshot_replacement(connection: sqlite3.Connection, database: Path) -> None:
+    """Do not silently replace an existing snapshot with reduced source coverage."""
+    if not database.is_file():
+        return
+    try:
+        with closing(sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)) as previous:
+            old_sources = set(previous.execute("SELECT kind, title FROM sources"))
+            new_sources = set(connection.execute("SELECT kind, title FROM sources"))
+            missing = sorted(old_sources - new_sources)
+
+            def coverage(db: sqlite3.Connection) -> str | None:
+                row = db.execute("SELECT value FROM metadata WHERE key = 'operator_coverage'").fetchone()
+                return json.loads(row[0]) if row else None
+
+            old_coverage, new_coverage = coverage(previous), coverage(connection)
+            if old_coverage == "roster" and new_coverage != "roster":
+                missing.append(("coverage", f"干员覆盖由 roster 降为 {new_coverage}"))
+            has_roster = lambda db: db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='roster_entries' AND type='table'"
+            ).fetchone() is not None
+            if has_roster(previous) and has_roster(connection):
+                old_count = previous.execute("SELECT count(*) FROM roster_entries").fetchone()[0]
+                new_count = connection.execute("SELECT count(*) FROM roster_entries").fetchone()[0]
+                if new_count < old_count:
+                    missing.append(("roster", f"结构化名册由 {old_count} 条减少为 {new_count} 条"))
+    except (sqlite3.Error, ValueError, TypeError) as exc:
+        raise RuntimeError("无法核对旧资料库的覆盖情况，保留原资料库。") from exc
+    if missing:
+        examples = "、".join(f"{kind}: {title}" for kind, title in missing[:8])
+        raise RuntimeError(
+            f"新资料库的覆盖比原资料库少，共 {len(missing)} 项（{examples}）。"
+            "已保留原资料库；请重试完整刷新，或通过 --db 保存到新路径并核对版本变化。"
+        )
+
+
 def refresh(database: Path, delay: float, all_operators: bool = False) -> None:
     database.parent.mkdir(parents=True, exist_ok=True)
     wiki = Wiki(delay)
+    previous_sha = identity(database)
     with tempfile.TemporaryDirectory(prefix=".knowledge-", dir=database.parent) as directory:
         staging = Path(directory) / database.name
         connection = sqlite3.connect(staging)
@@ -593,15 +631,17 @@ def refresh(database: Path, delay: float, all_operators: bool = False) -> None:
             connection.commit()
             if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise RuntimeError("SQLite integrity check failed. Keep the previous database.")
+            _validate_snapshot_replacement(connection, database)
         finally:
             connection.close()
-        staging.replace(database)
+        activate(database, staging, previous_sha)
 
 
 @contextmanager
 def _upgrade_snapshot(database: Path):
     if not database.is_file():
         raise RuntimeError("Missing knowledge database. Run a full refresh first.")
+    previous_sha = identity(database)
     with tempfile.TemporaryDirectory(prefix=".knowledge-", dir=database.parent) as directory:
         staging = Path(directory) / database.name
         with closing(sqlite3.connect(staging)) as connection:
@@ -612,7 +652,8 @@ def _upgrade_snapshot(database: Path):
             connection.commit()
             if connection.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
                 raise RuntimeError("SQLite integrity check failed. Keep the previous database.")
-        staging.replace(database)
+            _validate_snapshot_replacement(connection, database)
+        activate(database, staging, previous_sha)
 
 
 def _snapshot_source_id(connection: sqlite3.Connection, source: Source) -> int:

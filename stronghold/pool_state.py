@@ -27,6 +27,15 @@ def snapshot(version: str | None = None) -> dict:
     return data[0]
 
 
+def shop_price(config, name, tier):
+    """Regulation I 1.0.1, ordinary shop before player-wide discounts.
+
+    Match.player.priceOf dispatches the offered operator's SERVER_PRICE
+    before other modifiers. Checked against all 142 visible base pieces.
+    """
+    return 1 if name in ("真理", "至简") else config["buy_prices"][str(tier)]
+
+
 @dataclass(frozen=True)
 class Bond:
     name: str

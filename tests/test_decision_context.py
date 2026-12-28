@@ -3,10 +3,44 @@ import os
 import unittest
 
 from stronghold.analysis_focus import AnalysisFocus, project_battle_detail, project_experiment
-from stronghold.decision_context import battle_detail, compact_tool_result
+from stronghold.decision_context import battle_detail, compact_tool_result, promotion_review
 
 
 class DecisionContextTest(unittest.TestCase):
+    def test_promotion_review_uses_panels_and_gear_across_batches(self):
+        def batch(elite, items, complete=True):
+            fight = dict(panels_first_seed={"A": dict(elite=elite), "B": dict(elite=not elite)})
+            plan = dict(label="普通", focus=["A"], points=[dict(fights=[fight])],
+                        roster=[dict(name="甲", uid="A", items=items), dict(name="乙", uid="B", items=[])])
+            return dict(complete=complete, plans=[plan])
+
+        runs = [batch(True, []), batch(True, ["转职器", "基础"]), batch(True, ["转职器", "进阶"]),
+                batch(False, [], False), batch(None, [])]
+        note = promotion_review(runs)
+        self.assertIn("甲共3套配装，只有精锐3套", note)
+        self.assertNotIn("乙", note)
+        self.assertIn("两档都有0套", note)
+        runs.extend([batch(False, []), batch(False, ["基础", "转职器"])])
+        self.assertIn("只有精锐1套，只有普通0套，两档都有2套", promotion_review(runs))
+        self.assertFalse(promotion_review([batch(None, [])]))
+
+    def test_python_table_keeps_every_value_and_does_not_mutate_report_or_errors(self):
+        grid = [dict(target_state=f"领袖{i}", skill_start_seconds=None if i==0 else i/20,
+                     damage_by_type={"物理": i**4, "元素": .002*i}, legal=i%2==0) for i in range(40)]
+        source = dict(result=dict(samples=grid, seed=42), execution="isolated_python", warnings=["条件限制"])
+        original = json.dumps(source)
+        view = compact_tool_result("calculate_python", source)
+        table = view["result"]["samples"]
+        self.assertLess(len(json.dumps(view)), len(original)*.85)
+        self.assertEqual([dict(zip(table["columns"], row)) for row in table["rows"]], grid)
+        self.assertEqual(view["warnings"], source["warnings"])
+        self.assertEqual(view["result"]["seed"], 42)
+        self.assertEqual(json.dumps(source), original)
+        error = dict(source, error="执行失败")
+        self.assertIs(compact_tool_result("calculate_python", error), error)
+        del grid[5]["legal"]
+        self.assertIs(compact_tool_result("calculate_python", source), source)
+
     def test_catalog_reuses_only_unchanged_rows(self):
         seen = {}
         base = {"id": "normal", "name": "乙", "elite": False, "default_skill": 1}
@@ -44,7 +78,7 @@ class DecisionContextTest(unittest.TestCase):
         self.assertEqual(time_view["read_battle_result"]["battle_result_id"], 1)
         ranking_view = project_experiment(result, AnalysisFocus.RANKING, {"贝洛内"})
         self.assertEqual(set(ranking_view["targets"]), set(result["targets"]))
-        self.assertEqual(ranking_view["plans"][0]["rows"][0][0][:2], [round(row[0]), round(row[1])])
+        self.assertEqual(ranking_view["plans"][0]["rows"][0][0][:2], row[:2])
         self.assertIsNone(project_experiment(result, AnalysisFocus.DAMAGE_CAP, {"贝洛内"}))
         self.assertEqual(compact_tool_result(BATTLE_NAME, dict(result, battle_result_id=2),
                                              seen_references=seen)["previous_battle_result"], 1)

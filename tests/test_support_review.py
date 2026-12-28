@@ -67,14 +67,16 @@ class SupportCoverageTests(unittest.IsolatedAsyncioTestCase):
             app = Assistant(model, self.store, public_search=False, router=TopicRouter(mode="local"),
                             battle_engine=self.engine, group_memory=memory, require_numeric_workflow=True)
             with capture_answer_receipt() as receipt:
-                reply = await app.answer("精二红蒂和精二魔王谁更适合阿戈尔，精二魔王带2", "test", "tester")
+                reply = await app.answer("精二红蒂和精二魔王谁更适合阿戈尔阵容？精二魔王带2", "test", "tester")
             [artifact] = list((path / "battle-runs").glob("*.json.gz"))
             with gzip.open(artifact, "rt") as handle:
                 run = json.load(handle)
         self.assertEqual(model.windows, {25: (19, 17), 40: (20, 32)})
         self.assertIn("25 秒", reply)
         self.assertTrue(run["result"]["complete"])
-        self.assertTrue(next(r for r in receipt.trace if r["stage"] == "verified_answer")["l2_measured"])
+        verified = next(r for r in receipt.trace if r["stage"] == "verified_answer")
+        self.assertFalse(verified["l2_measured"])
+        self.assertTrue(verified["condition_review_measured"])
 
     async def test_reciprocal_devour_observes_bomb_hits_and_revivals(self):
         class Probe:
@@ -85,7 +87,7 @@ class SupportCoverageTests(unittest.IsolatedAsyncioTestCase):
         app = Assistant(Probe(), self.store, public_search=False, router=TopicRouter(mode="local"),
                         battle_engine=self.engine, require_numeric_workflow=True)
         with capture_answer_receipt() as receipt:
-            await app.answer("阿戈尔boss战，鱼头是红蒂吃克莱门莎，比起克莱门莎吃红蒂好在哪", "test", "tester")
+            await app.answer("阿戈尔领袖战，鱼头选红蒂吃克莱门莎，比起克莱门莎吃红蒂好在哪", "test", "tester")
         self.assertTrue(next(e for e in receipt.trace if e["stage"] == "plan")["review_conditions"])
         self.assertTrue(any(e["stage"] == "partial_answer" for e in receipt.trace))
 
@@ -117,19 +119,17 @@ class SupportCoverageTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(count["inspired_leader_hit_pulses"], sum(len(b["leader_hits_s"]) for b in inspired))
             self.assertTrue(all(len(b["leader_hits_s"]) <= 3 for b in launches))
 
-        for reverse, plan in enumerate(args["plans"]):
-            coordinates = [(3, 6 + reverse), (3, 7 - reverse), (4, 6), (2, 4), (2, 5), (5, 6)]
-            for op, (r, c) in zip(plan["units"], coordinates, strict=True):
-                op.update(row=r, col=c)
+        for plan in args["plans"]:
             plan["layers"] = {"阿戈尔": 300}
-        args.update(model="L3", metric="leader_damage",
-                    target={"kind": "round15", "boss_ids": ["boss_9"], "stage": "act3autochess_m03"})
+        args.update(model="L2", metric="leader_damage",
+                    target={"kind": "round15_profile", "boss_ids": ["boss_9"]})
         mapped = self.engine.run(BATTLE_NAME, args)
         self.assertTrue(mapped["complete"], mapped.get("warnings"))
-        detail = battle_detail(mapped, "0", "boss_9")["units"]["克莱门莎"]
+        detail = battle_detail(mapped, "0", "boss_9:base")["units"]["克莱门莎"]
         counts = detail["bombardment_counts_by_seed"][0]
         self.assertGreater(counts["inspired_locks"], 0)
-        self.assertEqual(counts["inspired_leader_hit_pulses"], 0)
+        self.assertGreater(counts["inspired_leader_hit_pulses"], 0)
+        self.assertGreater(mapped["plans"][0]["points"][0]["fights"][0]["add_counts"]["wave"], 0)
         self.assertTrue(any(b["hits_s"] for b in detail["bombardments_first_seed"]))
         self.assertIn("杂兵", compact_tool_result(BATTLE_NAME, mapped)["bombardment_model"])
 
@@ -150,7 +150,7 @@ class SupportCoverageTests(unittest.IsolatedAsyncioTestCase):
                 if provider.turn == 3:
                     self.assertTrue(json.loads(history[-1]["output"])["complete"])
                 if provider.turn == 4:
-                    self.assertIn("condition_review_pending", json.loads(history[-1]["output"]))
+                    self.assertEqual(json.loads(history[-1]["output"])["model"], "L2")
                 if provider.turn == 6:
                     measured = json.loads(history[-1]["output"])
                     self.assertEqual(measured["target_kind"], "round15_profile")
@@ -176,7 +176,7 @@ class SupportCoverageTests(unittest.IsolatedAsyncioTestCase):
         app = Assistant(Provider(), self.store, router=TopicRouter(mode="local"), battle_engine=self.engine,
                         public_search=False, require_numeric_workflow=True)
         with capture_answer_receipt() as receipt:
-            reply = await app.answer("阿戈尔boss战，鱼头是红蒂吃克莱门莎，比起克莱门莎吃红蒂好在哪", "test", "tester")
+            reply = await app.answer("阿戈尔领袖战，鱼头选红蒂吃克莱门莎，比起克莱门莎吃红蒂好在哪", "test", "tester")
         self.assertIn("40 秒输出窗", reply)
         verified = next(e for e in receipt.trace if e["stage"] == "verified_answer")
         self.assertEqual(verified["review_models"], ["L2"])

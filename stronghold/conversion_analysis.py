@@ -2,11 +2,15 @@
 
 from decimal import Decimal
 from math import fsum, isfinite
+import re
 
+from .battle_inputs import BattleInputs
+from .battle_scope import layer_turns
 from .calculator import RULESET
 from .combat_rules import calculate_combat_attribute, calculate_damage_packet
 from .covenants import evaluate_covenant
 from .equipment_rules import EQUIPMENT_SOURCE, HELP_SOURCE, evaluate_equipment
+from .question_edits import layer_delta, member_counts
 from .round15_bosses import lookup_round15_bosses
 
 
@@ -24,7 +28,7 @@ CONVERSION_ANALYSIS_TOOL = {
     "name": "compare_secondary_conversion",
     "description": (
         "比较同一主C不转职、转谢拉格、转维多利亚的解析收益与寒冷伤害覆盖临界。"
-        "默认给贝洛内S3和荒芜拉普兰德S2的实算武器收益。已知单次攻击参数时用hit_profile重算重锤。"
+        "附带示例不能作为干员技能或面板默认值。已知单次攻击参数时用hit_profile重算重锤。"
         "不知道寒冷占比时省略，工具返回区间、扫描及单件不融冰的触发算例。仅给同口径的条件结果。"
     ),
     "strict": False,
@@ -226,6 +230,7 @@ def _worked_examples(
             ],
         })
     return {
+        "primary_layers": primary_layers,
         "cold_damage_share": _value(share),
         "conditions": (
             f"叙拉古 {scenario['primary_members']} 人、{primary_layers} 层，"
@@ -424,3 +429,146 @@ def compare_secondary_conversion(
         result["worked_examples"] = worked
         result["sources"].append(source)
     return result
+
+
+_LAYER_KEYS = {"叙拉古": "primary_layers", "谢拉格": "kjerag_layers", "维多利亚": "victoria_layers"}
+
+
+def requested_conversion_layers(question, previous_questions=()):
+    return _conversion_inputs(question, previous_questions)[0]
+
+
+def _conversion_inputs(question, previous_questions):
+    """Merge explicit player inputs from the selected question chain, never answer or preview text."""
+    layers, members = {}, {}
+    for text in layer_turns(question, previous_questions, secondary=("谢拉格", "维多利亚")):
+        if reset := re.fullmatch(r"取消(.+?)层数", text):
+            layers.pop(reset[1], None)
+            continue
+        delta = layer_delta(text)
+        if delta:
+            value = delta.apply(layers.pop(delta.name, None))
+            if value is not None:
+                layers[delta.name] = value
+            continue
+        if re.search(r"(?<!不)(?<!别)(?<!没)(?:层数|条件|设定|数据).{0,6}(?:清空|重置|不用了|恢复默认)", text):
+            layers.clear()
+            members.clear()
+        counts = {name: count for name, count in member_counts(text).items() if name in _LAYER_KEYS}
+        for name, count in counts.items():
+            if count is None:
+                members.pop(name, None)
+            else:
+                members[name] = count
+        if counts and not re.search(r"层|扫描|范围|多档", re.sub(r"层数(?:不变|照旧|沿用)", "", text)):
+            continue
+        current = _literal_layers(text)
+        if not current and re.search(r"层|叙拉古|谢拉格|维多利亚|[叙谢维]\s*\d|\d{2,}\s*[叙谢维]", text):
+            # A new range or unresolved change must not inherit the old point.
+            layers.clear()
+        layers.update(current)
+    return layers, members
+
+
+def _literal_layers(question):
+    text = re.sub(r"\s+", "", question)
+    if "层" not in text or re.search(
+        r"取消|排除|忽略|不(?:要|是|按|用|算|取|看|带|考虑)|暂不|原来|之前|上次|原先|假如|"
+        r"扫描|范围|每层|多档|分别|不同层|左右|以上|以下|至少|至多|超过|不到|"
+        r"\d+层?(?:[/／、,，~～至到–—-]|和|与|或|还是|对比|变成?)\d+层|\d+层[+＋]",
+        text,
+    ):
+        return {}
+    explicit = {int(x) for x in re.findall(r"(?<![\d.])([0-9]{1,5})层", text)}
+    if not explicit:
+        return {}
+    parsed = BattleInputs.parse(text.replace("改到", "改成").replace("、", "，")).layers
+    layers = {name: parsed[name][0] for name in _LAYER_KEYS if name in parsed}
+    # Extra values may be an unnamed second sample, or an edit to a different unit.
+    return layers if set(layers.values()) == explicit else {}
+
+
+class ConversionTrials:
+    """Track whole layer combinations. A sensitivity point is not a full comparison table."""
+
+    def __init__(self, question, previous_questions=()):
+        self.requested, self.members = _conversion_inputs(question, previous_questions)
+        self.observed = []
+        self.matched = False
+
+    def observe(self, result):
+        """Return whether this table matches the current input, or None if it can't be checked."""
+        if not (self.requested or self.members) or result.get("method") != "analytical_same_damage_scope" or result.get("error"):
+            return None
+        scenario = result["scenario"]
+        worked = result.get("worked_examples", {})
+        values = {name: worked.get(key, scenario.get(key)) for name, key in _LAYER_KEYS.items()
+                  if name in self.requested}
+        counts = {name: scenario.get(_LAYER_KEYS[name].replace("_layers", "_members")) for name in self.members}
+        if values == self.requested and all(request.matches(counts[name]) for name, request in self.members.items()):
+            self.matched = True
+            return True
+        if None in values.values() or None in counts.values():
+            return None
+        if (values, counts) not in self.observed:
+            self.observed.append((values, counts))
+        return False
+
+    def note(self):
+        if self.matched or not self.observed:
+            return ""
+
+        def describe(levels, counts):
+            parts = [f"{name} {level} 层" for name, level in levels.items()]
+            parts.extend(f"{name} {n} 人" for name, n in counts.items())
+            return "、".join(parts)
+
+        expected = describe(self.requested, {n: c.number for n, c in self.members.items()})
+        actual = "或".join(describe(*row) for row in self.observed[:3])
+        if len(self.observed) > 3:
+            actual += f"等 {len(self.observed)} 组"
+        return f"本问指定{expected}。转职比较表采用{actual}，没有一组与题设相符。"
+
+
+def _threshold_text(crossing):
+    share = crossing.get("cold_damage_share")
+    if share is not None and 0 <= share <= 1:
+        return f"占比达到 {share:.2%} 时持平"
+    return {"victoria_always_higher": "转维多利亚始终更高", "kjerag_always_higher": "转谢拉格始终更高",
+            "tie_all": "两种转职在所有占比下都持平"}.get(crossing.get("status"), "")
+
+
+def boundary_text(result):
+    """Preview the same comparison the model and player will see in the table."""
+    s = result["scenario"]
+    worked = result.get("worked_examples", {})
+    level = worked.get("primary_layers", s.get("primary_layers"))
+    layers = "" if level is None else f"{level}层"
+    setup = (f"{s['primary']}{s['primary_members']}人{layers}，谢拉格{s['kjerag_members']}人{s['kjerag_layers']}层，"
+             f"维多利亚{s['victoria_members']}人{s['victoria_layers']}层")
+    if worked.get("rows"):
+        lines = [f"{row['label']}，{text}" for row in worked["rows"]
+                 if (text := _threshold_text(row["crossover"]))]
+        if not lines:
+            return ""
+        scope = "单次伤害示例" + ("，已计重锤加攻" if worked["rows"][0]["victoria_attack_percent_add"] else "")
+        finding = "。".join(lines)
+    else:
+        if result["modeled_cases"][0].get("damage") == 0:
+            return f"初算 · {setup}。基准伤害为 0，三种方案的估算伤害都为 0。接下来核对基准条件。"
+        finding = _threshold_text(result["crossover"])
+        if not finding:
+            return ""
+        if profile := result.get("hit_profile"):
+            target = "防御" if profile["damage_type"] == "physical" else "法抗"
+            scope = f"单次攻击，面板 {profile['baseline_attack']:g}，目标{target} {profile['mitigation_stat']:g}"
+            if profile["victoria_attack_percent_add"]:
+                scope += f"，重锤加攻 {profile['victoria_attack_percent_add']:g}%"
+        else:
+            loadout = result["equipment"]["equipment_effects_and_opportunity_cost"]
+            scope = ("只比副盟约倍率，未另计重锤加攻" if loadout["kjerag"] == loadout["victoria"] == 1
+                     else "按本次换装倍率估算")
+    fits = result["roster_constraints"]["fits_if_only_carry_overlaps"] or {}
+    limit = "若仅主力同时属于两个盟约，部署位不足。" if False in fits.values() else ""
+    return (f"初算 · {setup}。{scope}。占比按寒冷或冻结期间打出的可受益基准伤害计算。"
+            f"{finding}。{limit}未模拟整场战斗，接下来核对配装与适用条件。")

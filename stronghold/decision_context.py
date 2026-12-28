@@ -3,11 +3,65 @@
 import hashlib
 import json
 
+from .battle_archive import comparison_grid, indexed_view
+from .battle_sweeps import sweep_observations
+from .experiment_matrix import matrix_view
+from .mitigation import GUIDE as MITIGATION_GUIDE, compact_inputs
+
 
 _REFERENCE_LIMITS = {"matches": 4, "supplemental_matches": 3, "cached_matches": 3}
 _REFERENCE_TOOLS = {"search_reference", "search_web_reference"}
 _TIMELINE_COLUMNS = ("battle_time_s", "mean_cumulative_damage")
 _EXCERPT_SEPARATOR = "\n……（省略中段）……\n"
+
+
+PROMOTION_GUIDE = (
+    "\n「进阶」可能指干员普通→精锐，也可能指装备基础→进阶。先看修饰对象和上下文，"
+    "如「进阶狙击镜」只改装备品质，列了装备名本身不能确定进阶对象。"
+    "仍有歧义时，优先算更可能显著改变所问指标或排名的一项，说明假设。"
+    "若各套配装都要区分进阶与否，尤其含空装，优先逐套对照同一干员普通与精锐。"
+    "两种解释都合理且代价低就分别测，别把两项同时改变的差额归给一项。"
+)
+
+
+def promotion_review(results):
+    """Report observed ranks by loadout, without inferring intent from plan labels."""
+    by_actor = {}
+    for result in results:
+        if not result.get("complete") or result.get("error"):
+            continue
+        for plan in result.get("plans", ()):
+            # Roster and operator rank are fixed within a plan, including layer sweeps.
+            points = plan.get("points") or ()
+            fights = points[0].get("fights") if points else None
+            if not fights:
+                continue
+            panels = fights[0].get("panels_first_seed", {})
+            for unit in plan.get("roster", ()):
+                slot, name = unit.get("uid"), unit.get("name")
+                if not name or slot not in plan.get("focus", ()):
+                    continue
+                elite = panels.get(slot, {}).get("elite")
+                if type(elite) is not bool:
+                    continue
+                items = unit.get("items")
+                if not isinstance(items, list):
+                    continue
+                ids = [item.get("id") if isinstance(item, dict) else item for item in items]
+                if not all(isinstance(item, str) for item in ids):
+                    continue
+                gear = tuple(sorted(ids))
+                by_actor.setdefault(name, {}).setdefault(gear, set()).add(elite)
+    if not by_actor:
+        return ""
+    lines = []
+    for name, gear in by_actor.items():
+        ranks = list(gear.values())
+        lines.append(f"{name}共{len(gear)}套配装，只有精锐{ranks.count({True})}套，"
+                     f"只有普通{ranks.count({False})}套，两档都有{ranks.count({True, False})}套")
+    return ("\n按实测面板和装备ID汇总主力档位（含空装）。" + "。".join(lines)
+            + "。仅统计档位，另核对技能、目标、时窗和队友。若要比较干员进阶，"
+              "不能只换装备。保留已算结果并补齐缺档。若题目明确只比较装备，保持干员档位固定。")
 
 
 def _digest(value) -> str:
@@ -122,15 +176,37 @@ def _paired_view(result: dict) -> dict:
     return {key: _simulation_view(data) if key in {"plan_a", "plan_b"} else data for key, data in result.items()}
 
 
+def _goal_view(fight):
+    return {side: {k: v for k, v in stats.items() if k != "first_s_by_seed"}
+            for side, stats in fight["goal"].items()}
+
+
+_MOTE_MODEL = (
+    "魔王S2鼓舞看攻击范围，微尘碰撞看旋转轨道。每帧扩径0.01格。"
+    "部署时从右起转、固定角位独立重生、按中心或巨型受击矩形判定为近似。"
+    "与浊心斯卡蒂同时攻击鼓舞时取较高倍率，等倍率暂保留在先生效者。"
+    "read_battle_result 可查首种子碰撞时刻和各样本扣血。束缚统计含技能期自身其他伤害，施加次数含刷新，不等于控制秒数。"
+)
+
+
+def _has_motes(result):
+    return any("mote_counts_by_seed" in unit
+               for plan in result["plans"] for point in plan["points"] for fight in point["fights"][:1]
+               for unit in fight["units"].values())
+
+
 def _battle_view(result: dict) -> dict:
     view = {key: value for key, value in result.items() if key != "plans"}
+    view.update(sweep_observations(result))
+    if _has_motes(result):
+        view["mote_model"] = _MOTE_MODEL
     if any("bombardment_counts_by_seed" in unit
            for plan in result["plans"] for point in plan["points"] for fight in point["fights"][:1]
            for unit in fight["units"].values()):
         view["bombardment_model"] = (
-            "锁定版引擎取消领袖自身受到的侵蚀积累。独立固定领袖场没有杂兵，无法测到杂兵爆条引发的炮击。"
-            "地图实战可用 read_battle_result 查看实际锁定时的鼓舞和造成领袖扣血的炮击段数。"
-            "此规则来自上游引擎，跨规程适用性待独立核验。"
+            ("规程领袖可受侵蚀。" if result.get("rules_revision") else "存档未标记规则修订号，须按现版重算。")
+            + "L1 只含主目标，L2 地面杂兵爆条也可能引发炮击。"
+            "使用 read_battle_result 核实锁定、鼓舞、实际命中与领袖爆条，首弹延迟0.5秒为假设。"
         )
     view["targets"] = {
         key: {field: value for field, value in target.items() if field not in {"template", "unscaled"}}
@@ -139,10 +215,17 @@ def _battle_view(result: dict) -> dict:
     view["plans"] = []
     metric = result["metric"]
     types = "leader_types" if metric == "leader_damage" else "types"
-    on_map = result["model"] == "L3"
+    on_map = result["model"] == "L2"
     scenes = sum(len(point["fights"]) for plan in result["plans"] for point in plan["points"])
-    if scenes > 8:
+    if scenes <= 8 and any(u.get("mitigation") for plan in result["plans"] for p in plan["points"]
+                           for fight in p["fights"] for u in fight["units"].values()):
+        view["mitigation_guide"] = MITIGATION_GUIDE
+    if result.get("sweep") and "observations" in view:
+        # Legacy "brackets" included every tie, even when a series never led.
+        view.pop("comparisons", None)
+    if scenes > 8 and "comparisons" in view:
         view["comparisons"] = [_crossing_summary(pair) for pair in result.get("comparisons", [])]
+    if scenes > 8:
         view["plans"] = [_battle_grid(plan, metric, types) for plan in result["plans"]]
         view["detail_scope"] = (
             "每个 by_target 行依次为统计焦点伤害、同场全队伤害、焦点种子范围、各干员结果。"
@@ -159,13 +242,20 @@ def _battle_view(result: dict) -> dict:
             fights = {}
             for fight in point["fights"]:
                 row = {"focus": fight["focus"][metric], "team": fight["team"][metric], "range": fight["range"]}
+                if "goal" in fight and not fight.get("warnings"):
+                    row["goal"] = _goal_view(fight)
+                if fight.get("checkpoints"):
+                    row["checkpoints"] = fight["checkpoints"]
+                if fight.get("add_counts"):
+                    row.update(add_counts=fight["add_counts"], leader_damage=fight["focus"]["leader_damage"],
+                               total_damage=fight["focus"]["damage"])
                 if fight["hit_cap_cancellations"]:
                     row["hit_cap_cancellations"] = fight["hit_cap_cancellations"]
                 if detail:
                     row.update(
                         focus_by_type=fight["focus"][types], window_dps=fight["window_dps"],
                         effective_dps=fight["effective_dps"], focus_share=fight["focus_share"],
-                        units={slot: dict(_unit_damage_view(unit, metric, types, on_map),
+                        units={slot: dict(_unit_damage_view(unit, metric, types, on_map, slot in plan["focus"]),
                                           team_share=_team_share(unit, fight["team"][metric], metric))
                                for slot, unit in fight["units"].items()},
                     )
@@ -217,8 +307,15 @@ def _battle_grid(plan: dict, metric: str, types: str) -> dict:
         row["by_target"] = {}
         for fight in point["fights"]:
             team = fight["team"][metric]
+            if "goal" in fight and not fight.get("warnings"):
+                row.setdefault("goal_by_target", {})[fight["target"]] = _goal_view(fight)
             units = [[unit[metric], _team_share(unit, team, metric)] if (unit := fight["units"].get(slot)) else None
                      for slot in slots]
+            if fight.get("checkpoints") and not fight.get("warnings"):
+                row.setdefault("focus_at_checkpoints_s", {})[fight["target"]] = [c["focus"] for c in fight["checkpoints"]]
+            if fight.get("add_counts"):
+                row.setdefault("leader_and_total", {})[fight["target"]] = [
+                    fight["focus"]["leader_damage"], fight["focus"]["damage"]]
             row["by_target"][fight["target"]] = [fight["focus"][metric], team, fight["range"], units]
         if point["fights"] and index in (0, len(plan["points"]) - 1):
             fight = point["fights"][0]
@@ -233,8 +330,22 @@ def _battle_grid(plan: dict, metric: str, types: str) -> dict:
     return view
 
 
-def _unit_damage_view(unit: dict, metric: str, types: str, on_map: bool) -> dict:
+def _unit_damage_view(unit: dict, metric: str, types: str, on_map: bool, include_inputs=False) -> dict:
     view = {metric: unit[metric], types: unit[types], "attempts": unit["attempts"]}
+    if include_inputs and (rows := compact_inputs(unit, metric)):
+        view["mitigation"] = rows
+    if "rate_metric" in unit and any(unit.get(k) is not None for k in ("skill_dps","warmed_dps","cycle_dps")):
+        view["rate_metric"] = unit["rate_metric"]
+    for name in ("leader_bursts", "leader_elemental_sources", "first_leader_burst_s_first_seed"):
+        if unit.get(name):
+            view[name] = unit[name]
+    if unit.get("skill_stats"):
+        view["skill_stats"] = unit["skill_stats"]
+    if unit.get("siracusa"):
+        view["siracusa"] = unit["siracusa"]
+    for field in ("leader_erosion_applied", "leader_erosion_bursts"):
+        if field in unit and (unit[field] or "bombardment_counts_by_seed" in unit):
+            view[field] = unit[field]
     for field in ("skill_dps", "cycle_dps", "warmed_dps", "cold_damage"):
         if unit[field] is not None and (field != "cold_damage" or unit[field]):
             view[field] = unit[field]
@@ -250,6 +361,8 @@ def _unit_damage_view(unit: dict, metric: str, types: str, on_map: bool) -> dict
     if revive_samples := unit.get("egir_revives_s_by_seed"):
         view["egir_revives_observed"] = sum(len(times) for times in revive_samples)
         view["egir_revives_s_first_seed"] = revive_samples[0]
+    if counts := unit.get("mote_counts_by_seed"):
+        view["mote_mean_per_seed"] = {key: sum(row[key] for row in counts) / len(counts) for key in counts[0]}
     if counts := unit.get("bombardment_counts_by_seed"):
         view["bombardment_mean_per_seed"] = {
             key: sum(row[key] for row in counts) / len(counts) for key in counts[0]
@@ -279,10 +392,14 @@ def battle_detail(result: dict, plan_label: str, target: str, point_index: int =
         if "seed_values" in unit:
             units[slot]["seed_values"] = unit["seed_values"]
         for key in ("deployments_first_seed", "egir_revives_s_by_seed",
-                    "bombardments_first_seed", "bombardment_counts_by_seed"):
+                    "bombardments_first_seed", "bombardment_counts_by_seed",
+                    "mote_contacts_first_seed", "mote_counts_by_seed", "mitigation"):
             if key in unit:
                 units[slot][key] = unit[key]
     return {
+        **{k: result[k] for k in ("rules_revision", "rules", "clock") if k in result},
+        **({"mote_model": _MOTE_MODEL} if any("mote_counts_by_seed" in u for u in units.values()) else {}),
+        **({"mitigation_guide": MITIGATION_GUIDE} if any("mitigation" in u for u in units.values()) else {}),
         "model": result["model"], "metric": metric, "plan": plan_label, "focus": plan["focus"],
         "point_index": point_index, "x": point["x"], "layers": plan["layers"], "bonds": point["bonds"],
         "target": target, "target_profile": {key: val for key, val in result["targets"][target].items()
@@ -291,6 +408,7 @@ def battle_detail(result: dict, plan_label: str, target: str, point_index: int =
         "effective_output_s": plan["effective_output_s"], "warmup_s": plan.get("warmup_s"),
         "output_windows_s": plan.get("output_windows_s"), "actual_span_s": fight["actual_span_s"],
         "end_reasons": fight["end_reasons"],
+        **{k: fight[k] for k in ("checkpoints", "add_counts", "wave_template", "ticks_first_seed", "goal", "skill_axis") if k in fight},
         "focus_value": fight["focus"][metric], "team": team, "units": units,
         "focus_seed_values": fight["seed_values"], "team_seed_values": fight.get("team_seed_values"),
         "panels_first_seed": fight["panels_first_seed"], "positions": plan.get("placements", {}).get(target),
@@ -304,6 +422,7 @@ def battle_detail_index(detail: dict) -> dict:
     """Keep the exact scene address and measured totals after the full detail has been read."""
     metric = detail["metric"]
     return {
+        **{k: detail[k] for k in ("rules_revision", "rules", "clock") if k in detail},
         "read_battle_result": {
             "battle_result_id": detail["battle_result_id"], "plan_label": detail["plan"],
             "target": detail["target"], "point_index": detail["point_index"],
@@ -319,6 +438,21 @@ def battle_detail_index(detail: dict) -> dict:
     }
 
 
+def _python_tables(value, depth=0):
+    """Factor repeated field names out of dense result arrays, retaining exact cells."""
+    if depth > 8:
+        return value
+    if isinstance(value, dict):
+        return {key: _python_tables(item, depth+1) for key, item in value.items()}
+    if not isinstance(value, list):
+        return value
+    if len(value) >= 6 and isinstance(value[0], dict) and value[0]:
+        columns = list(value[0])
+        if all(isinstance(row, dict) and list(row) == columns for row in value):
+            return {"columns": columns, "rows": [list(row.values()) for row in value]}
+    return [_python_tables(item, depth+1) for item in value]
+
+
 def compact_tool_result(
     name: str, result: dict, *, seen_references: dict[str, str] | None = None, focused: bool = False,
 ) -> dict:
@@ -328,6 +462,23 @@ def compact_tool_result(
     evidence and tool results. Earlier excerpts remain in that request's history.
     """
     if result.get("error"):
+        return result
+    if name == "calculate_shop_odds":
+        # The sandbox reads the complete distribution locally. Keep the
+        # hundreds of numerical pairs out of the model's tool transcript.
+        return {k: v for k, v in result.items() if k not in {"row_distribution", "joint_rows"}}
+    if name == "lookup_ban_pool" and "plot_rows" in result.get("equipment_shop", {}):
+        # The local chart shares the exact calculation. Only the requested
+        # budgets need to travel back to the model.
+        shop = {k: v for k, v in result["equipment_shop"].items() if k != "plot_rows"}
+        return dict(result, equipment_shop=shop)
+    if name == "calculate_python" and result.get("execution") == "isolated_python" and "result" in result:
+        original = result["result"]
+        size = len(json.dumps(original, ensure_ascii=False, separators=(",", ":")))
+        if size >= 1500:
+            packed = _python_tables(original)
+            if len(json.dumps(packed, ensure_ascii=False, separators=(",", ":"))) < .85 * size:
+                return dict(result, result=packed, table_format="columns 为字段，rows 按相同顺序列出每行原值。")
         return result
     if name == "initial_evidence":
         return _initial_view(result, seen_references, focused=focused)
@@ -356,6 +507,21 @@ def compact_tool_result(
             view[field] = rows
         return view
     if name == "run_battle_experiment":
+        if result.get("rules", {}).get("skill_axis") and result.get("complete"):
+            from .skill_axis import view as axis_view
+            summary = {k: result[k] for k in ("battle_result_id","model","seeds","clock","rules","complete",
+                       "simulations","skills_missing_for_comparison","batch_progress") if k in result}
+            summary["skill_axis"] = axis_view(result)
+            if _has_motes(result):
+                summary["mote_model"] = _MOTE_MODEL
+            summary["elite_slots"] = result.get("matrix", {}).get("elite_slots", [])
+            summary["detail"] = "read_battle_result 查逐轮空窗、首种子回技、开技、复活、精锐减耗和实际锁定。"
+            return summary
+        if result.get("matrix"):
+            return indexed_view(result, matrix_view(result))
+        if result.get("complete") is False and result.get("warnings") and "battle_result_id" in result:
+            # Do not pass invalid totals, timelines or crossing estimates to the next round.
+            return comparison_grid(result, set())
         view = _battle_view(result)
         if seen_references is None or "battle_result_id" not in view:
             return view

@@ -21,7 +21,7 @@ from stronghold.qq import EVENT_PATH, create_app
 from stronghold.report_data import capture_charts
 from stronghold.report_html import report_html_pages
 from stronghold.report_layout import capture_report, compose_report
-from stronghold.routing import AnalysisProfile, RouteResult, Topic
+from stronghold.routing import AnalysisProfile, RouteResult, Topic, TopicRouter
 from stronghold.store import KnowledgeStore
 from stronghold.usage import measure_usage
 
@@ -56,6 +56,192 @@ def model_response(output, service_tier="ultrafast", **fields):
 
 
 class AssistantTest(unittest.IsolatedAsyncioTestCase):
+    @unittest.skipUnless(os.getenv("STRONGHOLD_ENGINE_ROOT"), "未配置独立引擎")
+    async def test_mode_talent_lookup_exposes_resolved_loadout_without_hit_objectives(self):
+        from stronghold.battle_engine import BattleEngine
+        from tests.test_route_paths import response
+        router = TopicRouter(mode="model", model_primary=TracingProvider([response(paths=["lookup"])]))
+        self.addAsyncCleanup(router.aclose)
+        provider = TracingProvider([ModelTurn("按当前配置核对天赋原文。", [], [])])
+        assistant = Assistant(provider, KnowledgeStore(), router=router, public_search=False,
+                              battle_engine=BattleEngine.configured())
+        await assistant.answer("规程里精锐蓝毒的天赋效果是什么？", "room", "actor")
+        request = provider.requests[0]
+        evidence = json.dumps(request["history"], ensure_ascii=False)
+        self.assertIn("卫戍当前配置下的天赋和特质", evidence)
+        self.assertIn("中毒", evidence)
+        self.assertIn("潜能", evidence)
+        self.assertIn("天赋与卫戍特质分别核对", request["instructions"])
+
+    async def test_controller_reference_available_without_named_unit_only_in_mode(self):
+        from stronghold.operator_aliases import OperatorAliases
+        from stronghold.covenants import MANUAL_CAST_RULE
+        store = SampleStore()
+        store.search = lambda query, **kwargs: []
+        assistant = Assistant(TracingProvider([]), store, public_search=False)
+        aliases = OperatorAliases()
+        for text in ("手动触发后有操作间隔么", "自动施放的条件", "充能技能的释放"):
+            with self.subTest(text=text):
+                data = await assistant._evidence(text, limit=2, core=True, aliases=aliases)
+                self.assertFalse(data["matches"])
+                self.assertEqual(data["manual_cast_rule"], MANUAL_CAST_RULE)
+        for text, core in (("手动触发", False), ("刷新概率", True)):
+            data = await assistant._evidence(text, limit=2, core=core, aliases=aliases)
+            self.assertNotIn("manual_cast_rule", data)
+        for core in (False, True):
+            data = await assistant._evidence("单段上限是如何处理的", limit=2, core=core, aliases=aliases)
+            self.assertEqual("hit_limit_rule" in data, core)
+            if core:
+                self.assertIn("固定训练靶默认关闭", data["hit_limit_rule"])
+                self.assertIn("领袖仿真始终启用", data["hit_limit_rule"])
+
+    async def test_covenant_identity_uses_roster_before_model_and_saves_original_question(self):
+        store = SampleStore()
+        store.operator_names = lambda: ["波登可", "锏"]
+        store.covenant_operator_aliases = lambda: {
+            "迅捷聚合": ("波登可",), "卡西米尔莱塔尼亚谢拉格": ("锏",),
+        }
+        route = TracingProvider([ModelTurn(json.dumps({
+            "topic": topic, "profile": None, "work": "lookup", "followup": False, "reference_id": None,
+            "damage_model": "L1", "compare": False, "compare_targets": False, "sweep": False,
+            "equal_damage": False, "all_leaders": False, "aggregate_leaders": False, "review_conditions": False,
+        }), [], []) for topic in ("arknights_other", "off_topic", "off_topic")])
+        provider = TracingProvider([ModelTurn(text, [], []) for text in (
+            "波登可拥有迅捷、聚合盟约。", "卡西米尔、莱塔尼亚、谢拉格共同对应锏。",
+            "迅捷和聚合的交集是波登可。")])
+        with tempfile.TemporaryDirectory() as directory:
+            memory = GroupMemory(Path(directory) / "group.sqlite3")
+            assistant = Assistant(provider, store, group_memory=memory, public_search=False,
+                                  router=TopicRouter(mode="model", model_primary=route), require_numeric_workflow=True)
+            for question, name, bonds in (
+                ("迅捷聚合是谁", "波登可", ["迅捷", "聚合"]),
+                ("卡莱谢是谁", "锏", ["卡西米尔", "莱塔尼亚", "谢拉格"]),
+                ("请问迅捷 + 聚合是哪位干员？", "波登可", ["迅捷", "聚合"]),
+            ):
+                with self.subTest(question=question), capture_answer_receipt() as receipt:
+                    reply = await assistant.answer(question, "group", "member")
+                    self.assertIn(name, reply)
+                    for bond in bonds:
+                        self.assertIn(bond, reply)
+                    saved = memory.recent_exchanges("group", 1, limit=1)[0]
+                    self.assertEqual((saved.id, saved.topic, saved.question), (receipt.exchange_id, "stronghold", question))
+                    self.assertIn(name, saved.answer)
+                    self.assertIn("盟约组合名册核对", str(provider.requests[-1]["history"]))
+                    self.assertIn(name, str(provider.requests[-1]["history"]))
+                    self.assertIn("卫戍协议盟约", str(route.requests[-1]["history"]))
+        self.assertEqual((len(route.requests), len(provider.requests)), (3, 3))
+
+    async def test_covenant_identity_keeps_ambiguous_overridden_and_other_questions_on_router(self):
+        store = SampleStore()
+        store.operator_names = lambda: ["波登可", "锏", "真理", "塔露拉"]
+        store.covenant_operator_aliases = lambda: {
+            "迅捷聚合": ("波登可",), "卡西米尔莱塔尼亚谢拉格": ("锏",), "奥术乌萨斯": ("真理", "塔露拉"),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            memory = GroupMemory(Path(directory) / "group.sqlite3")
+            memory.save_operator_alias("group", "卡莱谢", "真理")
+            memory.save_operator_alias("group", "迅捷聚合", "塔露拉")
+            assistant = Assistant(TracingProvider([]), store, group_memory=memory, public_search=False)
+            for group, question in (
+                ("group", "卡莱谢是谁"), ("group", "迅捷聚合是谁"),
+                ("other", "奥术乌萨斯是谁"), ("other", "波登可是谁"), ("other", "迅捷是谁"),
+                ("other", "凑迅捷聚合是谁"), ("other", "迅捷聚合是谁，打领袖伤害多少？"),
+                ("other", "明日方舟本体迅捷聚合是谁"), ("other", "卡莱谢谢是谁"), ("other", "和卡莱谢是谁"),
+            ):
+                with self.subTest(question=question), patch.object(
+                    assistant.router, "route", return_value=RouteResult(Topic.OFF_TOPIC),
+                ) as route:
+                    await assistant.answer(question, group, "member")
+                    route.assert_awaited_once()
+
+    async def test_size_question_without_quote_uses_previous_members_own_actor(self):
+        provider = TracingProvider([ModelTurn("差别不大。", [], []) for _ in range(3)])
+        store = SampleStore()
+        store.operator_names = lambda: ["塔露拉", "克莱门莎"]
+        with tempfile.TemporaryDirectory() as directory:
+            memory = GroupMemory(Path(directory) / "memory.sqlite3")
+            memory.add_exchange("g", 1, "a", "stronghold", "200奥术要叠灵巧吗", "塔露拉领袖输出接近。")
+            memory.add_exchange("g", 1, "b", "stronghold", "阿戈尔", "克莱门莎")
+            assistant = Assistant(provider, store, group_memory=memory, public_search=False,
+                                  battle_engine=object(), require_numeric_workflow=True)
+            with capture_answer_receipt() as receipt:
+                await assistant.answer("打大型boss是不是应该比小boss伤害高很多，为什么看上去差不多", "g", "a")
+        plan = next(e for e in receipt.trace if e["stage"] == "plan")
+        self.assertTrue(plan["compare_targets"])
+        self.assertEqual(plan["required_calculators"], ["run_battle_experiment"])
+        payload = json.loads(provider.requests[0]["history"][-1]["content"].split("\n")[1])
+        self.assertEqual(payload["沿用的输出干员"], "塔露拉")
+
+    async def test_quoted_size_followup_uses_actor_from_answer_and_rejects_untested_targets(self):
+        route = TracingProvider([ModelTurn(json.dumps({
+            "topic": "stronghold", "profile": "mechanics", "work": "lookup", "followup": False,
+            "reference_id": None, "damage_model": "L1", "compare": False, "compare_targets": False,
+            "sweep": False, "equal_damage": False, "all_leaders": False,
+            "aggregate_leaders": False, "review_conditions": False,
+        }), [], [])])
+        provider = TracingProvider([ModelTurn("差别不大。", [], []) for _ in range(3)])
+        store = SampleStore()
+        store.operator_names = lambda: ["塔露拉", "克莱门莎"]
+        with tempfile.TemporaryDirectory() as directory:
+            memory = GroupMemory(Path(directory) / "memory.sqlite3")
+            old = memory.add_exchange("g", 1, "a", "stronghold", "200奥术229迅捷还要叠灵巧吗？", "只看塔露拉打领袖，收益很低。")
+            memory.bind_reply("g", old, "-301")
+            memory.add_exchange("g", 1, "b", "stronghold", "克莱门莎能吞几个？", "另一个话题")
+            assistant = Assistant(provider, store, group_memory=memory, public_search=False,
+                                  router=TopicRouter(mode="model", model_primary=route), battle_engine=object(),
+                                  require_numeric_workflow=True)
+            with capture_answer_receipt() as receipt:
+                await assistant.answer("打大型boss是不是应该比小boss伤害高很多，为什么看上去差不多",
+                                       "g", "b", reply_message_id="-301")
+        plan = next(e for e in receipt.trace if e["stage"] == "plan")
+        self.assertTrue(plan["compare_targets"])
+        self.assertEqual(plan["required_calculators"], ["run_battle_experiment"])
+        payload = json.loads(provider.requests[0]["history"][-1]["content"].split("\n")[1])
+        self.assertEqual(payload["沿用的输出干员"], "塔露拉")
+        self.assertNotIn("克莱门莎", str(payload))
+        self.assertNotIn("verified_answer", [e["stage"] for e in receipt.trace])
+
+    async def test_model_route_uses_battle_workflow_and_anchors_an_unmarked_followup(self):
+        route = TracingProvider([ModelTurn(json.dumps({
+            "topic": "stronghold", "profile": "mechanics", "work": "battle",
+            "followup": True, "reference_id": None, "damage_model": "L1",
+            "compare": False, "compare_targets": True, "sweep": False, "equal_damage": False, "all_leaders": False,
+            "aggregate_leaders": False, "review_conditions": False,
+        }), [], [])])
+        router = TopicRouter(mode="model", model_primary=route)
+        provider = TracingProvider([ModelTurn("两次的结果差不多。", [], []) for _ in range(2)])
+        with tempfile.TemporaryDirectory() as directory:
+            memory = GroupMemory(Path(directory) / "memory.sqlite3")
+            memory.add_exchange("group", 1, "member", "stronghold", "塔露拉打大小体型领袖", "同条件下伤害接近")
+            memory.add_exchange("group", 1, "other", "stronghold", "克莱门莎打胄", "结论")
+            assistant = Assistant(provider, SampleStore(), group_memory=memory, public_search=False, router=router,
+                                  battle_engine=object(), require_numeric_workflow=True)
+            with capture_answer_receipt() as receipt:
+                await assistant.answer("按理说怎么会差不多？", "group", "member")
+        plan = next(event for event in receipt.trace if event["stage"] == "plan")
+        self.assertEqual(plan["required_calculators"], ["run_battle_experiment"])
+        self.assertEqual(plan["damage_model"], "L1")
+        state = json.loads(route.requests[0]["history"][0]["content"])
+        self.assertEqual(state["previous_question"], "塔露拉打大小体型领袖")
+        anchor = json.loads(provider.requests[0]["history"][-1]["content"].split("\n")[1])["本轮承接的问答"]
+        self.assertEqual(anchor["提问者"], "当前提问者")
+        self.assertEqual(anchor["问题"], "塔露拉打大小体型领袖")
+
+    async def test_model_route_runs_before_local_pool_parser(self):
+        route = TracingProvider([ModelTurn(json.dumps({
+            "topic": "off_topic", "profile": None, "work": "lookup",
+            "followup": False, "reference_id": None, "damage_model": "L1",
+            "compare": False, "compare_targets": False, "sweep": False, "equal_damage": False, "all_leaders": False,
+            "aggregate_leaders": False, "review_conditions": False,
+        }), [], [])])
+        router = TopicRouter(mode="model", model_primary=route)
+        assistant = Assistant(TracingProvider([]), SampleStore(), public_search=False, router=router)
+        with patch("stronghold.assistant.ban_arguments", side_effect=AssertionError("local pool parser")):
+            with capture_answer_receipt() as receipt:
+                await assistant.answer("ban精灵奥迅远、乌萨斯萨尔贡叙拉古炎维，五本还剩哪些干员", "group", "member")
+        decision = next(event for event in receipt.trace if event["stage"] == "route")
+        self.assertEqual((decision["source"], decision["topic"]), ("model", "off_topic"))
+
     async def test_multiple_banned_roster_tiers_and_followup_reuse_the_same_bans(self):
         store = KnowledgeStore()
         if store.status().get("patch") != "1.0.1" or not store.roster():
@@ -131,7 +317,7 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
 
         assistant = Assistant(NoModel(), store, public_search=False, require_numeric_workflow=True)
         reply = await assistant.answer(
-            "在ban精准不屈远见突袭和坚守的情况下，我能在7回合抓到华法林的概率有多大，策略是复奏",
+            "在ban精准不屈远见突袭和坚守的情况下，第7回合能抓到华法林的概率有多大，策略是复奏",
             "group", "member",
         )
         self.assertIn("每排", reply.splitlines()[0])
@@ -164,10 +350,10 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
                                       group_memory=memory, public_search=False)
                 await assistant.skill_preferences("group", "skill_set", "红蒂 S3 S2")
                 self.assertEqual(memory.skill_preferences("group"), {"浊心斯卡蒂": (3, 2)})
-                self.assertFalse(memory.skill_preferences("other"))
+                self.assertEqual(memory.skill_preferences("other"), {"浊心斯卡蒂": (3, 2)})
                 self.assertIn("浊心斯卡蒂技能资料", await assistant.answer("只查表：红蒂的技能说明", "group", "user"))
 
-        self.assertIn("本题相关的本群实战技能偏好", requests[0]["input"][-1]["content"])
+        self.assertIn("本题相关的全局实战技能偏好", requests[0]["input"][-1]["content"])
         outputs = {
             message["call_id"]: json.loads(message["output"])
             for message in requests[1]["input"] if message.get("type") == "function_call_output"
@@ -271,7 +457,7 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
             payload = json.loads(request.content)
             self.assertEqual(payload["group_id"], 778899)
             self.assertEqual(payload["message"][0]["type"], "text")
-            self.assertEqual(payload["message"][0]["data"]["text"].split("\n\n", 1)[0], "已算出两轮对轴。")
+            self.assertEqual(payload["message"][0]["data"]["text"].split("\n", 1)[0], "已算出两轮对轴。")
             sent.set()
             return httpx.Response(200, json={"retcode": 0, "status": "ok"})
 
@@ -523,7 +709,7 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
 
         self.assertIn("第 2 轮模型生成超时", reply)
         result = json.loads(provider.requests[1]["history"][-1]["output"])
-        self.assertIn("120 秒", reply)
+        self.assertIn("240 战斗秒", reply)
         self.assertNotIn("equal_mean", result)
         for row in result["bosses"]:
             self.assertIn(row["boss"]["alias"], reply)
@@ -576,7 +762,7 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
             self.assertNotIn("equal_mean", evidence)
             for row in evidence["bosses"]:
                 for side in ("a", "b"):
-                    self.assertEqual(row[f"plan_{side}"]["battle_window"]["duration_s"], 120)
+                    self.assertEqual(row[f"plan_{side}"]["battle_window"]["duration_s"], 240)
         self.assertFalse(charts)
         self.assertEqual(
             [(event["stage"], event.get("round"), event.get("tool")) for event in receipt.trace
@@ -719,6 +905,56 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(provider.requests), 6)
             self.assertNotIn("本讨论待复核反馈", provider.requests[-2]["history"][-1]["content"])
 
+    async def test_feedback_in_quoted_chain_stays_with_the_chosen_question(self):
+        with tempfile.TemporaryDirectory() as directory:
+            memory = GroupMemory(Path(directory) / "memory.sqlite3")
+            q = "六叙转谢拉格还是转维多利亚？"
+            parent = memory.add_exchange("g",1,"a","stronghold",q,"初算。")
+            child = memory.add_exchange("g",1,"b","stronghold","先比较三人副约","已追加。",parent_id=parent)
+            memory.bind_reply("g",child,"123")
+            for ident, text in ((child,"副约总人数要包含转职本人"),(parent,"这局维多利亚60层")):
+                memory.add_feedback("g","reviewer",text,exchange_id=ident)
+            for n in (120,200):
+                other = memory.add_exchange("g",1,"c","stronghold",q+"新局","重新测。")
+                memory.add_feedback("g","other",f"另一局维多利亚{n}层",exchange_id=other)
+            provider = TracingProvider([
+                ModelTurn("",[ToolCall("compare_secondary_conversion",'{"victoria_layers":60}',"test")],[]),
+                ModelTurn("按假设条件试算。",[],[]),
+            ])
+            app = Assistant(provider,SampleStore(),group_memory=memory,public_search=False)
+            await app.answer("接着这条，按本题反馈试算。","g","d",reply_message_id="123")
+            prompt = provider.requests[0]["history"][-1]["content"]
+            self.assertLess(prompt.index("要包含转职本人"),prompt.index("这局维多利亚60层"))
+            self.assertNotIn("另一局维多利亚",prompt)
+            self.assertNotIn("reviewer",prompt)
+            self.assertEqual(len(provider.requests),2)
+
+    async def test_conversion_conflict_is_visible_once_unless_the_model_used_an_alternative(self):
+        for mode in ("answered", "partial", "alternative"):
+            with self.subTest(mode=mode):
+                fields = dict(title="转职", completion="answered", conclusion="按这档条件比较。", blocks=[])
+                if mode == "partial":
+                    fields.update(completion="partial", conclusion="部分完成，仍缺指定层数。")
+                if mode == "alternative":
+                    fields["alternative"] = "以线性插值另算，表内是对照。"
+                draft = ModelTurn(json.dumps(fields, ensure_ascii=False), [], [])
+                provider = TracingProvider([
+                    ModelTurn("", [ToolCall("compare_secondary_conversion", "{}", "demo")], []),
+                    draft, draft,
+                ])
+                bot = Assistant(provider, SampleStore(), public_search=False)
+                with capture_report(True) as report, capture_answer_receipt() as receipt:
+                    answer = await bot.answer("六叙转谢还是转维？这次谢拉格改到125层。", "g", "member")
+                if mode == "answered":
+                    self.assertEqual(len(provider.requests), 3)
+                    self.assertIn("谢拉格 125 层", report.conclusion)
+                    self.assertIn("谢拉格 100 层", report.conclusion)
+                    self.assertEqual(answer.count("待核对的判断"), 1)
+                    self.assertFalse(any(e["stage"] == "verified_answer" for e in receipt.trace))
+                else:
+                    self.assertNotIn("待核对的判断", answer)
+                    self.assertEqual(len(provider.requests), 2)
+
     async def test_conversion_with_supplied_setup_gets_skill_and_calculates_actual_inputs(self):
         inputs = {"kjerag_layers": 150, "victoria_layers": 60, "cold_damage_share": 0.5}
         provider = TracingProvider([
@@ -756,6 +992,19 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reply, "已比较转谢和转维。")
         self.assertIn("compare_secondary_conversion", provider.requests[2]["instructions"])
 
+    async def test_explicit_no_chart_keeps_conversion_table(self):
+        for choice, count in [("只看表，不出图", 0), ("画图。算了，改成只要表格", 0), ("", 2), ("给张图", 2)]:
+            with self.subTest(choice=choice), capture_charts() as charts, capture_report(True) as report:
+                provider = TracingProvider([
+                    ModelTurn("", [ToolCall("compare_secondary_conversion", "{}", "conversion")], []),
+                    ModelTurn("已比较转谢和转维。", [], []),
+                ])
+                bot = Assistant(provider, SampleStore(), public_search=False)
+                await bot.answer("叙转谢还是转维？" + choice, "group", "member")
+                self.assertEqual(len(provider.requests), 2)
+                self.assertEqual(len(charts), count)
+                self.assertIn("secondary-conversion", report.components)
+
     async def test_chart_followup_recalculates_and_plots_the_previous_comparison(self):
         conversion = ToolCall("compare_secondary_conversion", "{}", "conversion")
         provider = TracingProvider([
@@ -769,6 +1018,26 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(charts), 2)
         self.assertIn("答复用全名", provider.requests[-1]["instructions"])
         self.assertTrue(all(chart.connect_points for chart in charts))
+
+    async def test_equal_damage_function_followup_requires_the_battle_engine(self):
+        provider = TracingProvider([ModelTurn("两个人差不多。", [], []),
+                                    ModelTurn("部分完成，未能测出等伤关系。", [], [])])
+        question = "别的都不变，乌萨斯400层229迅捷，只变奥术和灵巧的话，要求奥尔加和塔露拉伤害差不多，大致奥术和灵巧层数是什么函数关系，每个boss每个阶段都给一张函数图，不需要再列伤害表格"
+        with tempfile.TemporaryDirectory() as directory:
+            memory = GroupMemory(Path(directory) / "memory.sqlite3")
+            memory.add_exchange("group", 1, "member", Topic.STRONGHOLD.value,
+                                "沿用精锐、无装备，90 秒窗口。", "先固定阵容和技能。")
+            assistant = Assistant(provider, SampleStore(), group_memory=memory, public_search=False,
+                                  battle_engine=object(), require_numeric_workflow=True)
+            with capture_answer_receipt() as receipt:
+                reply = await assistant.answer(question, "group", "member")
+        plan = next(event for event in receipt.trace if event["stage"] == "plan")
+        self.assertEqual(plan["plan"], "research")
+        self.assertEqual(plan["damage_model"], "L1")
+        self.assertEqual(plan["required_calculators"], ["run_battle_experiment"])
+        self.assertIn("本轮承接的问答", str(provider.requests[0]["history"]))
+        self.assertIn("省略伤害表格", provider.requests[0]["instructions"])
+        self.assertIn("等伤关系", reply)
 
     async def test_standalone_repeated_question_does_not_feed_the_old_reply_back(self):
         provider = TracingProvider([
@@ -801,7 +1070,7 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
                 ToolCall("evaluate_covenant", '{"covenant":"炎","layers":100,"member_count":6}', "extended"),
             ], []),
             ModelTurn("一定要开六炎。", [], []),
-            ModelTurn("还是一定要开六炎。", [], []),
+            ModelTurn("部分完成。只查了盟约，没有得到可核对的计算结果。", [], []),
         ])
         assistant = Assistant(provider, SampleStore(), public_search=False)
         answer = await assistant.answer("终局六炎值不值？", "group", "member")
@@ -882,7 +1151,7 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
             ModelTurn("", [ToolCall("simulate_clementia_s3", json.dumps(scenario), str(i))
                            for i, scenario in enumerate(scenarios)], []),
             ModelTurn("一直选精锐。", [], []),
-            ModelTurn("还是选精锐。", [], []),
+            ModelTurn("部分完成。只有技能期数据，没有得到可核对的累计伤害。", [], []),
         ])
         assistant = Assistant(provider, SampleStore(), public_search=False)
 
@@ -991,7 +1260,7 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
                 "attack": amount, "damage_type": "physical", "mitigation_stat": 100,
             }), str(amount)) for amount in (500, 800)], []),
             ModelTurn("选攻击高的。", [], []),
-            ModelTurn("还是选攻击高的。", [], []),
+            ModelTurn("部分完成。单次伤害缺少时间分母，没有得到可核对的计算结果。", [], []),
         ])
         assistant = Assistant(provider, SampleStore(), public_search=False)
 
@@ -1012,7 +1281,7 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
         provider = TracingProvider([
             ModelTurn("", [ToolCall("compare_damage_windows", json.dumps(estimates), "sample")], []),
             ModelTurn("估计 226 层就能超过贝洛内。", [], []),
-            ModelTurn("估计 226 层就能超过贝洛内。", [], []),
+            ModelTurn("部分完成。给定的假设无法确定整场伤害。", [], []),
         ])
         assistant = Assistant(provider, SampleStore(), public_search=False,
                               router=FixedRouter(Topic.STRONGHOLD, AnalysisProfile.MECHANICS))
@@ -1032,6 +1301,7 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
                                     '{"covenant":"奥术","layers":400,"member_count":3}', "arcane")], []),
             ModelTurn("现在已经算出 226 层会反超。",
                       [ToolCall("lookup_round15_bosses", "{}", "boss-rules")], []),
+            TimeoutError(),  # The final model turn gets to use both results.
         ])
         assistant = Assistant(provider, SampleStore(), public_search=False, require_numeric_workflow=True)
 
@@ -1041,7 +1311,7 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("226", reply)
         self.assertIn("单次附加法术伤害为攻击力的 180%", reply)
         self.assertIn("法术抗性最多降低 50 点", reply)
-        self.assertEqual(len(provider.requests), 2)
+        self.assertEqual(len(provider.requests), 3)
         self.assertTrue(receipt.failure)
         self.assertEqual([(event["round"], event["tool"]) for event in receipt.trace if event.get("success")],
                          [(1, "evaluate_covenant"), (2, "lookup_round15_bosses")])
@@ -1090,7 +1360,7 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
         provider = TracingProvider([])
         router = FixedRouter(Topic.OFF_TOPIC)
         assistant = Assistant(provider, RosterStore(), router=router, public_search=False)
-        question = "ban精灵奥迅远、乌萨斯萨尔贡叙拉古炎维，五本还剩哪些人"
+        question = "ban精灵奥迅远、乌萨斯萨尔贡叙拉古炎维，五本还剩哪些干员"
         with capture_report(True, show_citations=False) as report:
             reply = await assistant.answer(question, "group", "member")
             title, conclusion, sections = compose_report(report, question, reply, ())
@@ -1098,7 +1368,7 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(title, "Ban 后 5 阶调配池还剩谁？")
         document = "".join(report_html_pages(title, conclusion, sections, "", metadata=report.metadata))
         positions = [document.index(marker) for marker in (
-            "<h1>Ban 后 5 阶调配池还剩谁？</h1>", ">模拟条件<", "已 Ban 大盟约", ">结论<",
+            "<h1>Ban 后 5 阶调配池还剩谁？</h1>", ">结论<", ">模拟条件<", "已 Ban 大盟约",
             ">完整分析<", "棘刺（伊比利亚）", ">附录<", "补位原型另计",
         )]
         self.assertEqual(positions, sorted(positions))
@@ -1113,22 +1383,22 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(provider.requests, [])
         self.assertEqual(router.previous, [])
 
-    async def test_pool_query_answer_preserves_verified_fraction_despite_model_recalculation(self):
+    async def test_pool_query_preserves_model_interpretation_and_exact_counts(self):
         arguments = {"query": {"events": {"五人全留": {
             "count": {"operators": {"names": ["空弦", "华法琳", "佩佩", "霍尔海雅", "阿米娅"]}},
             "relation": "all",
         }}}}
         provider = TracingProvider([
             ModelTurn("", [ToolCall("lookup_ban_pool", json.dumps(arguments), "pool")], []),
-            ModelTurn("工具有误，应该是 126 / 116,424。", [], []),
+            ModelTurn("五人同时留池看联合事件。", [], []),
         ])
         assistant = Assistant(provider, SampleStore(), router=FixedRouter(Topic.OFF_TOPIC), public_search=False)
         question = "空弦、华法琳、佩佩、霍尔海雅、阿米娅都留在常驻池的概率？"
         with capture_report(True, show_citations=False) as report:
             reply = await assistant.answer(question, "group", "member")
         self.assertIn("14,616 / 116,424", reply)
-        self.assertNotIn("应该是 126", reply)
-        self.assertIn("14,616 / 116,424", report.conclusion)
+        self.assertTrue(reply.startswith("五人同时留池看联合事件。"))
+        self.assertEqual(len(provider.requests), 2)
 
     async def test_probability_comparison_uses_valid_results_from_the_local_scan(self):
         args = {

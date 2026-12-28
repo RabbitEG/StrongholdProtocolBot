@@ -87,6 +87,28 @@ class AnswerFeedbackTest(unittest.TestCase):
         self.assertEqual(self.memory.context_feedback("1", 1, "叙拉古", topic="stronghold", followup_ids=(match,)), [])
         self.assertEqual(self.memory.get_feedback(target.id).status, "pending")
 
+    def test_followup_uses_nearest_pending_feedback_without_filling_from_other_threads(self):
+        q = "固定靶打到40秒，蕾缪安带哪件装备"
+        root = self.exchange(question=q)
+        child = self.exchange(question="只改法抗")
+        current = self.memory.add_feedback("1","101","指的是法抗55",exchange_id=child)
+        older = self.memory.add_feedback("1","101","起手技力应减半",exchange_id=root)
+        for name in ("另一位", "不同练度", "不同距离"):
+            another = self.exchange(question=q+name)
+            self.memory.add_feedback("1","101",name,exchange_id=another)
+        def read(ids, limit=2):
+            return self.memory.context_feedback("1",1,q,topic="stronghold",followup_ids=ids,limit=limit)
+        self.assertEqual(read((child,root)),[current,older])
+        self.assertEqual(read((child,root),1),[current])
+        self.assertEqual(read((),1),[older])
+        self.assertFalse(read((-1,)))
+        self.memory.review_feedback(current.id,"resolved")
+        self.assertFalse(read((child,)))
+        self.assertEqual(read((child,root)),[older])
+        self.memory.review_feedback(older.id,"dismissed")
+        self.assertFalse(read((child,root)))
+        self.assertEqual(len(read(())),2)
+
     def test_context_feedback_does_not_match_generic_skill_words_or_answer_mentions(self):
         entry = self.exchange(question="克莱门莎技能伤害怎么计算", answer="红蒂技能的影响也得看")
         feedback = self.memory.add_feedback("1", "101", "要把首轮技力算进去", exchange_id=entry)

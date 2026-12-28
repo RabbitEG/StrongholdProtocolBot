@@ -234,6 +234,13 @@ class KnowledgeStore:
         if not name.strip():
             raise ValueError("请提供干员或原型的名称")
         result = {"roster": self.roster(name)}
+        from .operator_index import lookup
+        try:
+            main_game = lookup(name, self.path.with_name("operators.sqlite3"))
+        except sqlite3.Error:
+            main_game = None
+        if main_game:
+            result["main_game"] = main_game
         if not result["roster"] and (reinforcement := reinforcement_profile(name)):
             result["self_selected"] = reinforcement
         if skill_number is not None:
@@ -365,7 +372,9 @@ class KnowledgeStore:
         limit = min(max(limit, 0), 20)
         if not limit or not self.path.is_file():
             return []
-        from .ban_pool import BAN_REFERENCE_QUERY, ban_reference_passage
+        from .ban_pool import (
+            BAN_REFERENCE_QUERY, INCOME_REFERENCE_QUERY, ban_reference_passage, income_reference_passage,
+        )
 
         query = normalize(BUILTIN_ALIASES.expand(query))[:250]
         query = re.sub(r"\bsp\b", "技力", query)
@@ -377,15 +386,19 @@ class KnowledgeStore:
         if not keywords:
             return []
         match = " OR ".join(f'"{keyword}"' for keyword in keywords)
-        ban_reference = None
+        results = []
         with closing(self._connect()) as connection:
-            if not base_game_only and BAN_REFERENCE_QUERY.search(query):
+            if not base_game_only and (BAN_REFERENCE_QUERY.search(query) or INCOME_REFERENCE_QUERY.search(query)):
                 version = {
                     row["key"]: json.loads(row["value"]) for row in connection.execute(
                         "SELECT key, value FROM metadata WHERE key IN ('season', 'sequence', 'patch')",
                     )
                 }
-                ban_reference = ban_reference_passage(query, version)
+                for passage in (income_reference_passage, ban_reference_passage):
+                    if hit := passage(query, version):
+                        results.append(hit)
+                        if len(results) == limit:
+                            return results
             candidates = connection.execute(
                 "SELECT DISTINCT subject FROM passages WHERE subject <> '' "
                 "AND (length(subject) >= 2 OR instr(?, ? || subject) > 0) "
@@ -444,9 +457,8 @@ class KnowledgeStore:
                 """,
                 (match, int(base_game_only), "".join(f"|{name}|" for name in sorted(strategy_only)),
                  names, "".join(f"|{name}|" for name in sorted(strategy_names)),
-                 "".join(priority), limit - int(ban_reference is not None)),
+                 "".join(priority), limit - len(results)),
             ).fetchall()
-        results = [ban_reference] if ban_reference is not None else []
         for row in rows:
             hit = dict(row)
             anchor = hit.pop("anchor")

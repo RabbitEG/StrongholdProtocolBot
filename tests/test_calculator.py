@@ -112,7 +112,7 @@ class CalculatorTests(unittest.TestCase):
         )
         self.assertEqual(result["mean_ammo_fired"], 10)
         self.assertGreater(result["mean_erosion_bursts"], 10)
-        self.assertEqual(result["mean_seconds"], 34.5)
+        self.assertEqual(result["mean_seconds"], 34.0)
 
     def test_simulation_reports_censored_runs(self):
         result = run_calculator(
@@ -131,7 +131,7 @@ class CalculatorTests(unittest.TestCase):
         })
         timeline = {row["battle_time_s"]: row["mean_cumulative_damage"] for row in result["first_s3_timeline"]}
         self.assertEqual(timeline, {
-            0: 0, 29.99: 0, 30: 7700, 30.99: 7700,
+            0: 0, 29.99: 0, 30: 7700, 30.99: 12400,
             31: 12400, 31.19: 12400, 31.2: 14400,
             120: result["mean_damage"], 180: result["mean_damage"],
         })
@@ -165,7 +165,8 @@ class CalculatorTests(unittest.TestCase):
         self.assertEqual(values[4], window["mean_damage"])
         # Ten bursts have driven the defense from 800 to zero by the one post-skill normal hit.
         self.assertIn(values[4] - values[3], (1000, 1350))
-        self.assertEqual(window["mean_normal_damage_after_s3"], values[4] - values[3])
+        # Other normal hits now occur between the final launch and final impact.
+        self.assertGreater(window["mean_normal_damage_after_s3"], values[4] - values[3])
         self.assertEqual(window["mean_dps"], round(window["mean_damage"] / window_end, 2))
         self.assertIsNone(window["dps_standard_error"])
         self.assertEqual(window["incomplete_trials"], 0)
@@ -228,7 +229,7 @@ class CalculatorTests(unittest.TestCase):
             [(300, None), (700, None), (300, 39), (300, 20)],
         )
         expected_intervals = ((94, 95), (82, 83), None, (100, 101))
-        original_normal_dps = (20538.69, 22416.19, 25384.8, 22971.0)
+        original_normal_dps = (20678.66, 22595.38, 25560.01, 23955.9)
         for case, expected_interval, expected_original_dps in zip(
             examples["cases"], expected_intervals, original_normal_dps, strict=True,
         ):

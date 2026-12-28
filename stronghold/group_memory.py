@@ -13,6 +13,7 @@ import sqlite3
 from urllib.parse import urlsplit
 
 from .store import ALIASES, index_tokens, normalize
+from .repair_notify import notify
 from .usage import UsageTotals
 
 
@@ -23,6 +24,8 @@ FEEDBACK_CONTEXT_HOURS = 48
 ALIAS_CONFIRM_MINUTES = 5
 _FEEDBACK_STATUSES = ("pending", "resolved", "dismissed")
 _SQLITE_MAX_ID = 2**63 - 1
+_MAX_PARENT_QUESTIONS = 64
+_MAX_PARENT_QUESTION_CHARS = 48000
 _URL = re.compile(r'https?://[^\s<>"，。！？；、]+', re.IGNORECASE)
 _NOTE_ID = re.compile(r"#([0-9]{1,18})")
 _FILLER = re.compile(r"卫戍协议|问题|一下|上次|前面|之前|什么|多少|怎么|能不能|帮我|分别|如果")
@@ -31,6 +34,16 @@ _FEEDBACK_FILLER = re.compile(
 )
 _ALIASES = re.compile("|".join(re.escape(key) for key in sorted(ALIASES, key=len, reverse=True)))
 _SCHEMA = """
+CREATE TABLE IF NOT EXISTS bot_releases (
+    version TEXT PRIMARY KEY, account TEXT NOT NULL, group_id TEXT NOT NULL,
+    entry TEXT NOT NULL, state TEXT NOT NULL, message_id TEXT,
+    updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS bot_private_releases (
+    version TEXT PRIMARY KEY, account TEXT NOT NULL, user_id TEXT NOT NULL,
+    entry TEXT NOT NULL, state TEXT NOT NULL, message_id TEXT,
+    updated TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 CREATE TABLE IF NOT EXISTS bot_service_switches (
     scope TEXT PRIMARY KEY,
     enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
@@ -73,6 +86,24 @@ CREATE TABLE IF NOT EXISTS group_skill_preferences (
     skills TEXT NOT NULL,
     PRIMARY KEY (group_id, operator)
 );
+CREATE TABLE IF NOT EXISTS match_bans (
+    account TEXT NOT NULL, group_id TEXT NOT NULL, code TEXT NOT NULL, seen REAL NOT NULL,
+    mapping_version TEXT NOT NULL DEFAULT '1.0',
+    PRIMARY KEY (account, group_id, code)
+);
+CREATE TABLE IF NOT EXISTS player_teams (
+    account TEXT NOT NULL, group_id TEXT NOT NULL, author TEXT NOT NULL,
+    label TEXT NOT NULL, members TEXT NOT NULL,
+    PRIMARY KEY (account, group_id, author, label)
+);
+CREATE TABLE IF NOT EXISTS player_matches (
+    account TEXT NOT NULL, group_id TEXT NOT NULL, author TEXT NOT NULL, code TEXT NOT NULL,
+    PRIMARY KEY (account, group_id, author)
+);
+CREATE TABLE IF NOT EXISTS match_reports (
+    account TEXT NOT NULL, group_id TEXT NOT NULL, message_id TEXT NOT NULL, code TEXT NOT NULL,
+    PRIMARY KEY (account, group_id, message_id)
+);
 CREATE TABLE IF NOT EXISTS group_model_usage (
     group_id TEXT NOT NULL PRIMARY KEY,
     started_at TEXT NOT NULL,
@@ -84,6 +115,14 @@ CREATE TABLE IF NOT EXISTS group_model_usage (
     jev_cost_nanos INTEGER NOT NULL DEFAULT 0,
     jev_priced_calls INTEGER NOT NULL DEFAULT 0,
     deepseek_cost_cny_nanos INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS billing_cutoffs (
+    group_id TEXT PRIMARY KEY, ended_at TEXT NOT NULL, pending INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS openai_usage_archive (
+    period TEXT NOT NULL, group_id TEXT NOT NULL,
+    started_at TEXT NOT NULL, ended_at TEXT NOT NULL,
+    cost_nanos INTEGER NOT NULL, PRIMARY KEY (period, group_id)
 );
 CREATE TABLE IF NOT EXISTS group_answer_traces (
     id INTEGER PRIMARY KEY,
@@ -109,6 +148,10 @@ CREATE INDEX IF NOT EXISTS exchanges_group_context
     ON exchanges (group_id, context_number, id DESC);
 CREATE INDEX IF NOT EXISTS exchanges_group_context_author
     ON exchanges (group_id, context_number, author_id, id DESC);
+CREATE TABLE IF NOT EXISTS exchange_lineage (
+    exchange_id INTEGER PRIMARY KEY,
+    parent_id INTEGER NOT NULL
+);
 CREATE VIRTUAL TABLE IF NOT EXISTS exchange_search USING fts5(question_terms, answer_terms);
 CREATE TABLE IF NOT EXISTS notes (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -328,6 +371,19 @@ class GroupMemory:
             connection.executescript(_SCHEMA)
             with connection:
                 connection.execute("BEGIN IMMEDIATE")
+                if "mapping_version" not in {r["name"] for r in connection.execute("PRAGMA table_info(match_bans)")}:
+                    connection.execute("ALTER TABLE match_bans ADD COLUMN mapping_version TEXT NOT NULL DEFAULT '1.0'")
+                # Seed once. Keep the legacy table as a rollback snapshot, never
+                # reimport it on restart (especially after a /skill -del).
+                if not connection.execute("SELECT 1 FROM sqlite_master WHERE name='shared_skill_preferences'").fetchone():
+                    connection.execute("CREATE TABLE shared_skill_preferences (operator TEXT PRIMARY KEY, skills TEXT NOT NULL)")
+                    primary = os.getenv("QQ_GROUP_IDS", "").split(",")[0].strip()
+                    connection.execute("""
+                        INSERT INTO shared_skill_preferences
+                        SELECT operator, coalesce(max(CASE WHEN group_id=? THEN skills END), min(skills))
+                        FROM group_skill_preferences GROUP BY operator
+                        HAVING count(DISTINCT skills)=1 OR max(group_id=?)=1
+                    """, (primary, primary))
                 usage_columns = {row["name"] for row in connection.execute("PRAGMA table_info(group_model_usage)")}
                 for column in ("jev_cost_nanos", "jev_priced_calls", "deepseek_cost_cny_nanos"):
                     if column not in usage_columns:
@@ -483,8 +539,7 @@ class GroupMemory:
     def skill_preferences(self, group_id: str) -> dict[str, tuple[int, ...]]:
         with closing(self._connect()) as connection:
             return {operator: tuple(json.loads(skills)) for operator, skills in connection.execute(
-                "SELECT operator, skills FROM group_skill_preferences WHERE group_id = ? ORDER BY operator",
-                (group_id,),
+                "SELECT operator, skills FROM shared_skill_preferences ORDER BY operator",
             )}
 
     def save_skill_preference(self, group_id: str, operator: str, skills: tuple[int, ...]) -> None:
@@ -492,48 +547,79 @@ class GroupMemory:
             raise ValueError("技能请填 S1、S2 或 S3，每个技能只填一次。")
         with closing(self._connect()) as connection, connection:
             connection.execute(
-                "INSERT INTO group_skill_preferences VALUES (?, ?, ?) "
-                "ON CONFLICT(group_id, operator) DO UPDATE SET skills = excluded.skills",
-                (group_id, operator, json.dumps(skills)),
+                "INSERT INTO shared_skill_preferences VALUES (?, ?) "
+                "ON CONFLICT(operator) DO UPDATE SET skills = excluded.skills",
+                (operator, json.dumps(skills)),
             )
 
     def delete_skill_preference(self, group_id: str, operator: str) -> bool:
         with closing(self._connect()) as connection, connection:
             return connection.execute(
-                "DELETE FROM group_skill_preferences WHERE group_id = ? AND operator = ?", (group_id, operator),
+                "DELETE FROM shared_skill_preferences WHERE operator = ?", (operator,),
             ).rowcount > 0
+
+    def archive_openai(self, period: str) -> None:
+        """Close a deployment billing period once, with workers stopped. Never store credentials."""
+        with closing(self._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM openai_usage_archive WHERE period=?", (period,)).fetchone():
+                return
+            db.execute("""
+                INSERT INTO openai_usage_archive(period, group_id, started_at, ended_at, cost_nanos)
+                SELECT ?, g.group_id, COALESCE(
+                    (SELECT MAX(a.ended_at) FROM openai_usage_archive a WHERE a.group_id=g.group_id),
+                    g.started_at), ?, g.cost_nanos FROM group_model_usage g
+            """, (period, _timestamp()))
+            db.execute("""
+                INSERT OR REPLACE INTO billing_cutoffs(group_id, ended_at, pending)
+                SELECT g.group_id, a.ended_at, g.calls-g.priced_calls+g.jev_calls-g.jev_priced_calls
+                FROM group_model_usage g JOIN openai_usage_archive a ON a.group_id=g.group_id
+                WHERE a.period=?
+            """, (period,))
+            # Main call counts include DeepSeek and failed calls without provider metadata.
+            # They are historical totals. Only OpenAI's cost has a new baseline.
+            db.execute("UPDATE group_model_usage SET cost_nanos=0")
 
     def record_group_usage(self, group_id: str, usage: UsageTotals) -> UsageTotals:
         """Add completed command usage and return the group's total in the same transaction."""
         with closing(self._connect()) as connection, connection:
-            if usage.calls or usage.jev_calls:
-                connection.execute(
-                    """
-                    INSERT INTO group_model_usage
-                        (group_id, started_at, cost_nanos, calls, priced_calls, jev_calls, cache_details_missing,
-                         jev_cost_nanos, jev_priced_calls, deepseek_cost_cny_nanos)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(group_id) DO UPDATE SET
-                        cost_nanos = cost_nanos + excluded.cost_nanos,
-                        calls = calls + excluded.calls,
-                        priced_calls = priced_calls + excluded.priced_calls,
-                        jev_calls = jev_calls + excluded.jev_calls,
-                        jev_cost_nanos = jev_cost_nanos + excluded.jev_cost_nanos,
-                        jev_priced_calls = jev_priced_calls + excluded.jev_priced_calls,
-                        deepseek_cost_cny_nanos = deepseek_cost_cny_nanos + excluded.deepseek_cost_cny_nanos,
-                        cache_details_missing = max(cache_details_missing, excluded.cache_details_missing)
-                    """,
-                    (group_id, _timestamp(), usage.cost_nanos, usage.calls, usage.priced_calls,
-                     usage.jev_calls, usage.cache_details_missing, usage.jev_cost_nanos, usage.jev_priced_calls,
-                     usage.deepseek_cost_cny_nanos),
-                )
-            row = connection.execute("SELECT * FROM group_model_usage WHERE group_id = ?", (group_id,)).fetchone()
+            return self.add_usage(connection, group_id, usage)
+
+    @staticmethod
+    def add_usage(connection: sqlite3.Connection, group_id: str, usage: UsageTotals) -> UsageTotals:
+        """Apply an increment inside the caller's transaction (including a task checkpoint)."""
+        if any((usage.calls, usage.jev_calls, usage.priced_calls, usage.jev_priced_calls,
+                usage.cost_nanos, usage.jev_cost_nanos, usage.deepseek_cost_cny_nanos, usage.cache_details_missing)):
+            connection.execute(
+                """
+                INSERT INTO group_model_usage
+                    (group_id, started_at, cost_nanos, calls, priced_calls, jev_calls, cache_details_missing,
+                     jev_cost_nanos, jev_priced_calls, deepseek_cost_cny_nanos)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(group_id) DO UPDATE SET
+                    cost_nanos = cost_nanos + excluded.cost_nanos,
+                    calls = calls + excluded.calls,
+                    priced_calls = priced_calls + excluded.priced_calls,
+                    jev_calls = jev_calls + excluded.jev_calls,
+                    jev_cost_nanos = jev_cost_nanos + excluded.jev_cost_nanos,
+                    jev_priced_calls = jev_priced_calls + excluded.jev_priced_calls,
+                    deepseek_cost_cny_nanos = deepseek_cost_cny_nanos + excluded.deepseek_cost_cny_nanos,
+                    cache_details_missing = max(cache_details_missing, excluded.cache_details_missing)
+                """,
+                (group_id, _timestamp(), usage.cost_nanos, usage.calls, usage.priced_calls,
+                 usage.jev_calls, usage.cache_details_missing, usage.jev_cost_nanos, usage.jev_priced_calls,
+                 usage.deepseek_cost_cny_nanos),
+            )
+        row = connection.execute("""
+            SELECT g.*, COALESCE(b.pending, 0) AS prior_pending FROM group_model_usage g
+            LEFT JOIN billing_cutoffs b USING (group_id) WHERE g.group_id=?
+        """, (group_id,)).fetchone()
         if row is None:
             return UsageTotals()
         return UsageTotals(
             cost_nanos=row["cost_nanos"], calls=row["calls"], priced_calls=row["priced_calls"],
             jev_calls=row["jev_calls"], cache_details_missing=bool(row["cache_details_missing"]),
-            since=datetime.fromisoformat(row["started_at"]),
+            since=datetime.fromisoformat(row["started_at"]), prior_pending=row["prior_pending"],
             jev_cost_nanos=row["jev_cost_nanos"], jev_priced_calls=row["jev_priced_calls"],
             deepseek_cost_cny_nanos=row["deepseek_cost_cny_nanos"],
         )
@@ -627,16 +713,91 @@ class GroupMemory:
 
     def add_exchange(
         self, group_id: str, context_number: int, author_id: str, topic: str, question: str, answer: str,
+        *, parent_id: int | None = None, task_id: int | None = None, draft: bool = False,
     ) -> int:
         with closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN IMMEDIATE")
+            if task_id is not None and not connection.execute(
+                "SELECT 1 FROM answer_tasks WHERE id=? AND group_id=? AND stage='running'", (task_id, group_id),
+            ).fetchone():
+                raise ValueError("已停止的研究不能写入新答复。")
+            if parent_id is not None:
+                if not _valid_record_id(parent_id) or not connection.execute(
+                    "SELECT 1 FROM exchanges WHERE id = ? AND group_id = ? AND context_number = ? AND topic = ?",
+                    (parent_id, group_id, context_number, topic),
+                ).fetchone():
+                    raise ValueError("无法关联不同群、会话或主题的问题。")
             row = connection.execute(
                 "INSERT INTO exchanges (group_id, context_number, author_id, created_at, topic, question, answer) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?)", (group_id, context_number, author_id, _timestamp(), topic, question, answer),
+                "VALUES (?, ?, ?, ?, ?, ?, ?)", (group_id, 0 if draft else context_number, author_id, _timestamp(), topic, question, answer),
             )
             connection.execute("INSERT INTO exchange_search(rowid, question_terms, answer_terms) VALUES (?, ?, ?)", (
                 row.lastrowid, " ".join(_tokens(question)), " ".join(_tokens(answer)),
             ))
+            if parent_id is not None:
+                if parent_id >= row.lastrowid:
+                    raise ValueError("无法关联较新问题。")
+                connection.execute("INSERT INTO exchange_lineage (exchange_id, parent_id) VALUES (?, ?)",
+                                   (row.lastrowid, parent_id))
             return row.lastrowid
+
+    def direct_parent(self, group_id: str, context_number: int, exchange_id: int) -> Exchange | None:
+        """Resolve a repeated follow-up against the same earlier question."""
+        with closing(self._connect()) as connection:
+            row = connection.execute(
+                "SELECT p.id, p.topic, p.question, p.answer, p.author_id FROM exchanges c "
+                "JOIN exchange_lineage l ON c.id=l.exchange_id JOIN exchanges p ON p.id=l.parent_id "
+                "WHERE c.group_id=? AND c.context_number=? AND c.id=? AND p.id<c.id "
+                "AND c.group_id=p.group_id AND c.context_number=p.context_number AND c.topic=p.topic",
+                (group_id, context_number, exchange_id),
+            ).fetchone()
+            return Exchange(**dict(row)) if row else None
+
+    def parent_questions(
+        self, group_id: str, context_number: int, exchange_id: int, *, before_id: int | None = None,
+    ) -> tuple[str, ...]:
+        chain = self.question_chain(group_id, context_number, exchange_id, before_id=before_id)
+        return tuple(question for _, question in chain)
+
+    def question_chain(
+        self, group_id: str, context_number: int, exchange_id: int, *, before_id: int | None = None,
+    ) -> tuple[tuple[int, str], ...]:
+        """Return explicitly linked questions in chronological order from one snapshot."""
+        if (not _valid_record_id(exchange_id)
+                or before_id is not None and not _valid_record_id(before_id)):
+            return ()
+        if before_id is not None and exchange_id >= before_id:
+            return ()
+        with closing(self._connect()) as connection, connection:
+            connection.execute("BEGIN")
+            topic = None
+            current = exchange_id
+            seen = set()
+            result = []
+            remaining = _MAX_PARENT_QUESTION_CHARS
+            while current is not None and len(result) < _MAX_PARENT_QUESTIONS:
+                if current in seen or before_id is not None and current >= before_id:
+                    return ()
+                seen.add(current)
+                row = connection.execute(
+                    "SELECT CASE WHEN length(e.question) <= ? THEN e.question END AS question, "
+                    "e.topic, l.parent_id FROM exchanges e "
+                    "LEFT JOIN exchange_lineage l ON l.exchange_id = e.id "
+                    "WHERE e.id = ? AND e.group_id = ? AND e.context_number = ?",
+                    (remaining, current, group_id, context_number),
+                ).fetchone()
+                if row is None or topic is not None and row["topic"] != topic:
+                    return ()
+                topic = row["topic"]
+                if row["question"] is None:
+                    break
+                result.append((current, row["question"]))
+                remaining -= len(row["question"])
+                parent = row["parent_id"]
+                if parent is not None and (not _valid_record_id(parent) or parent >= current):
+                    return ()
+                current = parent
+        return tuple(reversed(result))
 
     def bind_reply(self, group_id: str, exchange_id: int, message_id: str) -> None:
         key = _reply_key(message_id)
@@ -680,6 +841,20 @@ class GroupMemory:
                 ).fetchone()
             else:
                 row = None
+            # Older databases and non-QQ clients have no task tables.
+            if row and connection.execute("SELECT 1 FROM sqlite_master WHERE name='task_corrections'").fetchone():
+                latest = connection.execute("""
+                    SELECT e.id, e.topic, e.question, e.answer, e.author_id
+                    FROM task_reports origin
+                    LEFT JOIN task_corrections c ON c.original=origin.task_id
+                    JOIN task_reports newer ON newer.task_id=coalesce(c.replacement,origin.task_id)
+                         AND (c.replacement IS NOT NULL OR newer.generation>origin.generation)
+                    JOIN exchanges e ON e.id=newer.exchange_id
+                    WHERE origin.exchange_id=? AND newer.complete=1
+                    AND e.group_id=? AND e.context_number=? AND e.topic=?
+                    ORDER BY newer.generation DESC LIMIT 1""",
+                    (row['id'], group_id, context_number, row['topic'])).fetchone()
+                row = latest or row
         return Exchange(**dict(row)) if row else None
 
     def add_feedback(
@@ -714,38 +889,49 @@ class GroupMemory:
                     "ORDER BY id DESC LIMIT 1", (group_id, self._current(connection, group_id), author_id),
                 ).fetchone()
                 error = "当前讨论中没有你发起的答复，请引用要反馈的答复或指定答复编号。"
-            if target is None:
+            if target is None or connection.execute(
+                "SELECT 1 FROM exchanges WHERE id=? AND (context_number=0 OR (context_number<0 AND author_id!=?))",
+                (target["id"],author_id),
+            ).fetchone():
                 raise ValueError(error)
 
             key = (target["id"], author_id, text)
-            connection.execute(
+            inserted = connection.execute(
                 "INSERT INTO answer_feedback (exchange_id, author_id, text, created_at) VALUES (?, ?, ?, ?) "
                 "ON CONFLICT(exchange_id, author_id, text) DO NOTHING", (*key, _timestamp()),
-            )
+            ).rowcount
             row = connection.execute(
                 _FEEDBACK_SELECT + "WHERE f.exchange_id = ? AND f.author_id = ? AND f.text = ?", key,
             ).fetchone()
-            return AnswerFeedback(**dict(row))
+        if inserted:
+            notify(self.path)
+        return AnswerFeedback(**dict(row))
 
     def context_feedback(
         self, group_id: str, context_number: int, query: str, *,
         topic: str | None = None, followup_ids: Sequence[int] = (), limit: int = 2,
     ) -> list[AnswerFeedback]:
-        """Read fresh pending feedback on relevant answers in the requested discussion."""
+        """Read pending feedback on the selected chain (nearest first), or search an unanchored question."""
         limit = min(max(limit, 0), 2)
         if not limit:
             return []
-        terms, parameters = [], []
-        query_terms = set(_feedback_terms(query))
-        if query_terms:
-            terms.append("e.id IN (SELECT rowid FROM exchange_search WHERE question_terms MATCH ?)")
-            parameters.append(" OR ".join(f'"{term}"' for term in sorted(query_terms)))
-        exchange_ids = {identifier for identifier in followup_ids[:8] if _valid_record_id(identifier)}
-        if exchange_ids:
-            terms.append(f"e.id IN ({', '.join('?' for _ in exchange_ids)})")
-            parameters.extend(sorted(exchange_ids))
-        if not terms:
-            return []
+        query_terms = set()
+        if followup_ids:
+            ids = tuple(dict.fromkeys(i for i in followup_ids[:8] if _valid_record_id(i)))
+            if not ids:
+                return []
+            # Filtering by the selected thread also prevents dismissed feedback from being
+            # silently replaced with a different player's similar-looking scenario.
+            condition = f"e.id IN ({', '.join('?' for _ in ids)})"
+            order = "CASE e.id " + " ".join(f"WHEN ? THEN {i}" for i in range(len(ids))) + " END"
+            parameters = (*ids, *ids)
+        else:
+            query_terms = set(_feedback_terms(query))
+            if not query_terms:
+                return []
+            condition = "e.id IN (SELECT rowid FROM exchange_search WHERE question_terms MATCH ?)"
+            order = "(e.question = ?) DESC"
+            parameters = (" OR ".join(f'"{term}"' for term in sorted(query_terms)), query)
 
         since = (datetime.now(timezone.utc) - timedelta(hours=FEEDBACK_CONTEXT_HOURS)).isoformat(timespec="seconds")
         feedback = []
@@ -754,13 +940,13 @@ class GroupMemory:
             rows = connection.execute(
                 _FEEDBACK_SELECT + "WHERE f.status = 'pending' AND f.created_at >= ? "
                 "AND e.group_id = ? AND e.context_number = ? AND (? IS NULL OR e.topic = ?) "
-                f"AND ({' OR '.join(terms)}) ORDER BY f.id DESC",
+                f"AND {condition} ORDER BY {order}, f.id DESC",
                 (since, group_id, context_number, topic, topic, *parameters),
             )
             for row in rows:
                 question = row["question"]
                 if (
-                    row["exchange_id"] in exchange_ids
+                    followup_ids
                     or normalize(question).strip() == query_key
                     or len(query_terms.intersection(_feedback_terms(question))) >= 2
                 ):
@@ -771,12 +957,16 @@ class GroupMemory:
 
     def list_feedback(
         self, *, status: str | None = "pending", limit: int = 30, before: int | None = None,
+        group_id: str | None = None,
     ) -> list[AnswerFeedback]:
         if status is not None and status not in _FEEDBACK_STATUSES:
             raise ValueError("请选择 pending、resolved 或 dismissed 状态。")
         if before is not None and not _valid_record_id(before):
             raise ValueError("无法识别分页所用的反馈编号。")
         conditions, parameters = [], []
+        if group_id is not None:
+            conditions.append("e.group_id = ?")
+            parameters.append(group_id)
         if status is not None:
             conditions.append("f.status = ?")
             parameters.append(status)
@@ -822,13 +1012,16 @@ class GroupMemory:
             return AnswerFeedback(**dict(row))
 
     def recent_exchanges(
-        self, group_id: str, context_number: int, limit: int = 3, *, author_id: str | None = None,
+        self, group_id: str, context_number: int, limit: int = 3, *, author_id: str | None = None, before_id: int | None = None,
     ) -> list[Exchange]:
         query = (
             "SELECT id, topic, question, answer, author_id FROM exchanges "
             "WHERE group_id = ? AND context_number = ?"
         )
         params = (group_id, context_number)
+        if before_id is not None:
+            query += " AND id < ?"
+            params += (before_id,)
         if author_id is not None:
             query += " AND author_id = ?"
             params += (author_id,)

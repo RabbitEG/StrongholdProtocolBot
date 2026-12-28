@@ -1,9 +1,9 @@
 """Compare two Clementia plans against the six fixed round-15 hidden-core profiles."""
 
 from dataclasses import dataclass
-from math import ceil
 from statistics import fmean
 
+from .battle_clock import DEFAULT_WINDOW
 from .calculator import (
     CALCULATOR_TOOLS,
     CLEMENTIA,
@@ -40,21 +40,21 @@ _BOSSES = (
     _Boss("管", 435997, 14_079_000, 700, 50, (1, 1), "低于50%生命时有10%物法闪避，并加快召唤余音。假想敌：弦协助作战。"),
     _Boss("械", 451396, 8_229_375, 600, 30, (0, 1), "入场和首次低于50%生命时召唤冲击之械并进入护甲形态。护甲期间特定外侧来源及无来源伤害减半。"),
     _Boss("茧", 451095, 10_644_750, 800, 30, (0, 1), "首次低于75%/50%/25%生命时获得80%物法闪避，持续时间资料存疑。悲惨之雨覆盖地块时攻速减50。"),
-    _Boss("鳍", 451931, 8_196_875, 600, 30, None, "持有鳍盾时减免75%物法伤，被阻挡时转换为鳍刺。电能、弹射和落雷需要地块与队伍数据。"),
+    _Boss("鳍", 451931, 8_196_875, 600, 30, None, "持有鳍盾时按解包表减免70%物法伤，被阻挡时转换为鳍刺。电能、弹射和落雷需要地块与队伍数据。"),
 )
 _ENEMY_REPORT = _source("卫戍协议·规程/PRTS盟约记录/敌方资料", 456789)
 _EQUIPMENT = _source("卫戍协议·规程/PRTS盟约记录/装备数据库", 458387)
 _HIT_DAMAGE_CAP = 300_000
 MAX_ROUND15_TRIALS_PER_PLAN_PER_BOSS = 20_000
 _MAX_CHECKPOINTS = 8
-_DEFAULT_DURATION_S = 120
+_DEFAULT_DURATION_S = DEFAULT_WINDOW
 _SIMULATION_PROPERTIES = next(
     tool["parameters"]["properties"] for tool in CALCULATOR_TOOLS if tool["name"] == "simulate_clementia_s3"
 )
 _PLAN_FIELDS = {
     field: properties for field, properties in _SIMULATION_PROPERTIES.items()
     if field not in {
-        "defense", "erosion_threshold", "erosion_resistance_percent", "elemental_resistance_percent",
+        "defense", "boss_round", "erosion_threshold", "erosion_resistance_percent", "elemental_resistance_percent",
         "physical_evasion_percent", "physical_reduction_percent", "trials", "seed",
         "battle_duration_s", "battle_checkpoints_s",
     }
@@ -69,7 +69,7 @@ _PLAN_SCHEMA = {
 _STATE_FLAGS = {
     "gun_adds_present": "铳的碎铳之簧或其他铳全程在场，固定物理减伤80%，默认开启。",
     "machine_outer_armor": "械全程保持护甲，伤害来源位置满足减伤，固定伤害减半，默认关闭。",
-    "fin_shield_active": "鳍全程持有鳍盾，固定物理减伤75%，默认关闭。",
+    "fin_shield_active": "鳍全程持有鳍盾，固定物理减伤70%，默认关闭。",
 }
 _SCOPE_BY_BOSS_SCHEMA = {
     "type": "object",
@@ -135,7 +135,7 @@ def _validate_plan(plan: dict, *, scope_applies: bool) -> None:
     crit = 1.5 if plan.get("upgraded_talent", False) else 1.35
     scope = plan.get("scope_damage_multiplier", 1) if scope_applies else 1
     peak = maximum_attack * scope * max(multipliers["shell_physical_multiplier"] * crit, multipliers["shell_elemental_multiplier"])
-    if ceil(peak) >= _HIT_DAMAGE_CAP:
+    if peak >= _HIT_DAMAGE_CAP:
         raise ValueError("单段伤害上界可能触发领袖30万限制，请用保留限伤结算的通用工具。")
 
 
@@ -161,7 +161,7 @@ def _profile(boss: _Boss, flags: dict[str, bool]) -> dict:
         physical_reduction = all_damage_reduction = 50
         state = "全程维持护甲，按符合减伤的外侧来源"
     elif boss.alias == "鳍" and flags["fin_shield_active"]:
-        physical_reduction = 75
+        physical_reduction = 70
         state = "全程持有鳍盾"
 
     hitbox = None if boss.hitbox_offset is None else {
@@ -196,6 +196,7 @@ def lookup_round15_bosses() -> dict:
         "round": 15,
         "enemy_set": "隐秘核心",
         "boss_status_immunities": {"freeze_immune": True, "cold_immunity_listed": False},
+        "leader_erosion": "规程领袖可受侵蚀，基础阈值2000。",
         "bosses": profiles,
         "scope": "血量取第15回合资料表。防抗和判定框取每头领袖的隐秘核心基础表，所列固定状态为比较工具的默认设置。",
         "sources": [_ENEMY_REPORT, *(profile["source"] for profile in profiles)],
@@ -269,7 +270,7 @@ def compare_round15_clementia_bosses(
     _validate_argument("seed", seed, schema["seed"])
     _validate_argument("aggregate", aggregate, schema["aggregate"])
     checkpoints = (
-        sorted({0, battle_duration_s} | ({60} if battle_duration_s >= 60 else set()))
+        sorted({0, battle_duration_s} | {t for t in (60,120,180,210) if t <= battle_duration_s})
         if battle_checkpoints_s is None else battle_checkpoints_s
     )
     _validate_argument("battle_checkpoints_s", checkpoints, schema["battle_checkpoints_s"])

@@ -9,6 +9,7 @@ from pypinyin import lazy_pinyin
 
 
 ALIASES = {
+    "奥尔加": "奥尔佳",
     "红蒂": "浊心斯卡蒂",
     "蒂蒂": "斯卡蒂",
     "异格斯卡蒂": "浊心斯卡蒂",
@@ -28,6 +29,7 @@ ALIASES = {
     "弦宝": "空弦",
     "ew": "维什戴尔",
     "火陈": "赤刃明霄陈",
+    "冻合": "冻河",
     "雅雅": "霍尔海雅",
     "小羊": "艾雅法拉",
     "火羊": "艾雅法拉",
@@ -39,7 +41,7 @@ ALIASES = {
     "52": "乌尔比安",
     "歌蒂": "歌蕾蒂娅",
 }
-EQUIPMENT_ALIASES = {"蛋": "变形同构体", "转职器": "变形同构体", "转职球": "变形同构体", "狙击镜": "精准狙击镜"}
+EQUIPMENT_ALIASES = {"人事录": "人事部记录", "电话": "简易通讯机", "通讯机": "简易通讯机", "蛋": "变形同构体", "转职器": "变形同构体", "转职球": "变形同构体", "狙击镜": "精准狙击镜"}
 STRATEGY_ALIASES = {"歌蒂策略": "策略·歌蕾蒂娅"}
 DEFAULT_ALIASES = {**ALIASES, **EQUIPMENT_ALIASES, **STRATEGY_ALIASES}
 STRATEGY_PREFIX = "策略·"
@@ -66,9 +68,13 @@ _STRATEGY_QUERY_LEFT = re.compile(r'(?:策略|指令|头像)(?:选|用|带|换�
 _STRATEGY_QUERY_RIGHT = re.compile(
     r"^\s*(?:的\s*)?(?:策略|指令|头像|效果|初始生命|初始血量|开局血量|(?:怎么|如何)解锁)"
 )
+_UNIT_QUERY_RIGHT = re.compile(
+    r"^\s*(?:的\s*)?(?:有无|有没有|有没|能否|能不能|会不会|是否会?|会|多少层)?\s*"
+    r"(?:转(?!换|化)|装备|攻击|(?:触发|达到)?限伤|自爆|技能|普攻)"
+)
 _SKILL_SUBJECT = re.compile(
     r"(?:^|[\s，,。；;：:、])(?:请问|帮我算一下)?"
-    r"([\u3400-\u9fffa-z·._-]{2,16}?)\s*(?:的\s*)?(?:s[123](?!\d)|(?:第\s*)?[一二三123]\s*技能)"
+    r"([\u3400-\u9fffa-z·._-]{2,16}?)\s*(?:的\s*)?(?:s[123](?!\d)|(?:第\s*)?[一二三123]{1,3}\s*技能)"
 )
 _MATCH_REASONS = ("标点和空格", "完整同音或全拼", "名称片段", "一处错字、漏字或多字", "拼音首字母", "拼音开头", "近似拼音")
 _EXACT_ROMAN_REASONS = {"完整同音或全拼", "拼音首字母"}
@@ -100,6 +106,12 @@ def alias_key(value: str) -> str:
     if not _ALIAS_KEY.fullmatch(key):
         raise ValueError("简称需为 1–24 个汉字、字母或数字，可在中间使用点、连字符或下划线。")
     return key
+
+
+_NUMBER_LIST_PREFIX = re.compile(
+    r"(?:种子|seeds?|层数|战斗秒数|时长|攻速|防御力?|攻击力?)\s*(?:分别)?(?:取|用|设为|为|是)?\s*[:=]?\s*"
+    r"[\[(]?\s*(?:\d+(?:\s*[,、/和与及~到至-]\s*|\s+))*$"
+)
 
 
 def _pattern_key(key: str) -> str:
@@ -147,8 +159,24 @@ class OperatorAliases:
         })
         self.global_aliases = {normalize(key): value for key, value in (global_aliases or {}).items()}
         self.overrides = {normalize(key): value for key, value in (overrides or {}).items()}
-        combined = {**DEFAULT_ALIASES, **self.strategy_aliases, **self.global_aliases, **self.overrides}
+        custom = {**self.global_aliases, **self.overrides}
+        combined = {**DEFAULT_ALIASES, **self.strategy_aliases, **custom}
         self.entries = {key: tuple(value.split("/")) for key, value in combined.items() if key not in self.names}
+        # A strategy can award a unit whose official name quotes the directive.
+        # Keep both identities for typed lookups when players omit the quotes.
+        self.shared_titles = {}
+        for name, canonical in self.names.items():
+            bare = name.removeprefix("“").removesuffix("”")
+            if (bare != name and self.kind(canonical) == "operator"
+                    and bare in self.directive_names and bare not in custom and bare not in self.names):
+                self.shared_titles[bare] = (canonical, self.directive_names[bare])
+                self.entries[bare] = self.shared_titles[bare]
+        # Registered aliases keep their saved default. Only an actual namesake
+        # unit provides a second interpretation in combat or a typed field.
+        by_strategy = {pair[1]: pair for pair in self.shared_titles.values()}
+        for key, target in custom.items():
+            if key in self.entries and target in by_strategy:
+                self.shared_titles[key] = by_strategy[target]
         self.covenant_aliases = {
             key: self.entries.get(key, candidates) for key, candidates in (covenant_aliases or {}).items()
             if key not in self.names
@@ -185,8 +213,11 @@ class OperatorAliases:
             return f"{title}（策略，头像{target.removeprefix(STRATEGY_PREFIX)}）"
         return target
 
+    def tool_candidates(self, text: str) -> tuple[str, ...]:
+        return self.shared_titles.get(normalize(text.strip())) or self.exact(text)
+
     def name_for_tool(self, text: str, *, kind: str | None = None) -> str:
-        names = self.exact(text)
+        names = self.tool_candidates(text) if kind else self.exact(text)
         if names and kind is not None:
             eligible = tuple(name for name in names if self.kind(name) == kind)
             if not eligible:
@@ -278,8 +309,28 @@ class OperatorAliases:
     def _matches(self, text: str) -> Iterable[tuple[re.Match, dict]]:
         for match in self._pattern.finditer(text):
             key = match.group()
+            if (key.isdecimal() and _NUMBER_LIST_PREFIX.search(text[:match.start()])
+                    and not re.match(r"\s*s[123](?!\d)", text[match.end():])):
+                continue
             names = self.entries.get(key)
-            if key in self.covenant_aliases:
+            if key in self.shared_titles:
+                actor, directive = self.shared_titles[key]
+                left, right = text[:match.start()], text[match.end():]
+                if (len(key) == 1 and key not in self.directive_names
+                        and not self._single_mention(text, match, operator=False)
+                        and not self._single_mention(text, match, operator=True)):
+                    continue
+                row = self._row(key)
+                if (_STRATEGY_QUERY_LEFT.search(left) or _STRATEGY_QUERY_RIGHT.match(right)
+                        or re.match(r"^\s*(?:开局|解锁|初始生命)", right)):
+                    row["targets"] = [directive]
+                elif (_OPERATOR_QUERY_RIGHT.match(right)
+                      or re.search(r"(?:精锐|进阶|干员|给|装备给|转给)\s*$", left)
+                      or _UNIT_QUERY_RIGHT.match(right)
+                      or (key in self.directive_names and re.match(r"^\s*的?(?:有无|有没有|能否|会不会)", right))):
+                    row["targets"] = [actor]
+                yield match, row
+            elif key in self.covenant_aliases:
                 if text.strip() == key or (
                     _OPERATOR_QUERY_RIGHT.match(text[match.end():])
                     and not _COVENANT_CONTEXT_LEFT.search(text[:match.start()])
@@ -310,13 +361,15 @@ class OperatorAliases:
 
     @staticmethod
     def _single_mention(text: str, match: re.Match, *, operator: bool) -> bool:
+        if operator and match.group() == "锏":
+            return not text[:match.start()].endswith(("杀手", "撒手"))
         left, right = (_OPERATOR_LEFT, _OPERATOR_RIGHT) if operator else (_TERM_LEFT, _TERM_RIGHT)
         return bool(left.search(text[:match.start()]) and right.match(text[match.end():]))
 
     def expand(self, text: str) -> str:
         normalized = normalize(text)
         matches = [(match, row) for match, row in self._matches(normalized)
-                   if row["source"] not in {"盟约组合", "头像别名"} or len(row["targets"]) == 1]
+                   if row["source"] not in {"盟约组合", "头像别名", "同名指令"} or len(row["targets"]) == 1]
         if not matches:
             return text
         parts = []
@@ -328,11 +381,19 @@ class OperatorAliases:
 
     def _row(self, key: str) -> dict:
         source = ("本群" if key in self.overrides else "全局" if key in self.global_aliases
+                  else "同名指令" if key in self.shared_titles
                   else "盟约组合" if key in self.covenant_aliases else "内置")
         return {"alias": key, "targets": list(self.entries[key]), "source": source}
 
     def matches(self, text: str) -> list[dict]:
         return list({match.group(): row for match, row in self._matches(normalize(text))}.values())[:12]
+
+    def tool_matches(self, text: str, *, kind: str | None = None) -> list[dict]:
+        key = normalize(text.strip())
+        if key not in self.shared_titles:
+            return self.matches(text)
+        targets = [n for n in self.shared_titles[key] if kind is None or self.kind(n) == kind]
+        return [dict(self._row(key), targets=targets)] if targets else []
 
     def list(self, query: str = "") -> list[dict]:
         term = normalize(query.strip())
@@ -368,7 +429,7 @@ class OperatorAliases:
             )):
                 result.add(self.names[key])
         for _, row in aliases:
-            if row["source"] not in {"盟约组合", "头像别名"} or len(row["targets"]) == 1:
+            if row["source"] not in {"盟约组合", "头像别名", "同名指令"} or len(row["targets"]) == 1:
                 result.update(row["targets"])
         return result
 

@@ -38,6 +38,20 @@ def restrict_syscalls() -> None:
         seccomp.seccomp_release(context)
 
 
+class MeasuredRows:
+    """Re-iterable large grids without loading the entire JSON tree into the sandbox."""
+    def __init__(self, size):
+        self.size = size
+
+    def __len__(self):
+        return self.size
+
+    def __iter__(self):
+        with open("/battle.json", encoding="utf-8") as stream:
+            for line in stream:
+                yield json.loads(line)
+
+
 def main() -> None:
     os.environ.clear()
     request = json.load(sys.stdin)
@@ -45,8 +59,8 @@ def main() -> None:
     scope = {"inputs": request["inputs"]}
     try:
         if request.get("battle_rows"):
-            with open("/battle.json", encoding="utf-8") as stream:
-                scope["inputs"]["battle_rows"] = json.load(stream)
+            rows = MeasuredRows(request["row_count"])
+            scope["inputs"]["battle_rows"] = list(rows) if len(rows) <= 10000 else rows
         with contextlib.redirect_stdout(sys.stderr):
             exec(compile(request["code"], "<calculation>", "exec"), scope)
         result = scope.get("result")

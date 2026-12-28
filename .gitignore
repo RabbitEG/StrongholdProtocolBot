@@ -7,7 +7,7 @@
 qq.txt
 *_api_key.txt
 /openrouter-api.txt
-/dsapi.txt
+/*api.txt
 .luckylillia/
 private/
 backup/
@@ -34,3 +34,12 @@ __pycache__/
 *.sqlite-*
 *.db
 *.db-*
+*.sqlite3.tasks/
+
+# Private provider billing exports
+/cost_*.csv
+/usage_data_*.zip
+
+# Incoming screenshots and private name dictionaries
+/*.png
+/ew_acg_codes*.json

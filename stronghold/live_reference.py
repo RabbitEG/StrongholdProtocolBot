@@ -83,7 +83,7 @@ def public_query(query: str) -> str:
     if not isinstance(query, str):
         raise ValueError("请提供公开的 PRTS 页面名或规则名")
     query = " ".join(query.split())
-    if not 1 <= len(query) <= 160 or _PRIVATE_QUERY.search(normalize(query)) or "|" in query:
+    if not 1 <= len(query) <= 160 or _PRIVATE_QUERY.search(normalize(query)) or re.search(r"[|@＠]|\d{6,}|[？?！!]|\[CQ:", query, re.I):
         raise ValueError("请只检索公开的名称或机制，勿带账号、凭据、链接或原始群聊")
     return _ALIAS.sub(lambda match: ALIASES[match.group()], query)
 

@@ -3,6 +3,8 @@
 from math import fsum, isfinite, prod
 from urllib.parse import quote
 
+from .battle_clock import BOSS_FPS, NORMAL_FPS
+
 
 def _source(title: str, revision: int, section: str = "") -> dict:
     url = f"https://prts.wiki/index.php?oldid={revision}"
@@ -123,6 +125,7 @@ COMBAT_TOOLS = [
         ("base_interval_seconds", "attack_speed"),
         base_interval_seconds=_number("已结算间隔修饰器的基础攻击间隔，秒。", 0),
         attack_speed=_number("已结算的攻速面板（普通基础100）。"),
+        boss_round={"type":"boolean", "description":"领袖轮传 true，每战斗秒20帧。普通轮默认30帧。"},
         frame_rounding=_enum("默认只算连续时间。可按情景指定 nearest_even（就近取整、五成双）或 half_up。", ("continuous", "nearest_even", "half_up")),
         minimum_attack_speed_override=_number("已确认会覆写攻速属性下限的情况下指定。公式自身另有10的计算下限。", 0),
     ),
@@ -273,16 +276,17 @@ def calculate_damage_packet(
 
 def calculate_attack_interval(
     *, base_interval_seconds: float, attack_speed: float, frame_rounding: str = "continuous",
-    minimum_attack_speed_override: float | None = None,
+    minimum_attack_speed_override: float | None = None, boss_round: bool = False,
 ) -> dict:
     minimum = 20 if minimum_attack_speed_override is None else minimum_attack_speed_override
     panel = max(minimum, attack_speed)
     effective = _clamp(panel, 10, 600)
     seconds = base_interval_seconds * 100 / effective
-    frames = seconds * 30
+    fps = BOSS_FPS if boss_round else NORMAL_FPS
+    frames = seconds * fps
     result = {
         "panel_attack_speed": panel, "cooldown_attack_speed": effective, "cooldown_seconds": seconds,
-        "unrounded_frames_at_1x": frames, "continuous_attack_rate": 1 / seconds if seconds else None,
+        "fps": fps, "unrounded_frames_at_1x": frames, "continuous_attack_rate": 1 / seconds if seconds else None,
         "scope": "名义攻击冷却。攻击速度超过600仍可能显示在面板上，攻击冷却计算取600。索敌、动画和弹道另计。",
         "sources": [ATTACK_INTERVAL_SOURCE, LIMITS_SOURCE],
     }
@@ -387,6 +391,9 @@ def _validate(value, schema: dict, field: str) -> None:
             raise ValueError(f"{field} 必须是有限数值")
         if value < schema.get("minimum", -1e15) or value > schema.get("maximum", 1e15):
             raise ValueError(f"{field} 超出支持的范围")
+    elif kind == "boolean":
+        if type(value) is not bool:
+            raise ValueError(f"{field} 必须为布尔值")
     elif kind == "string":
         if value not in schema["enum"]:
             raise ValueError(f"{field} 的选项无效")

@@ -10,8 +10,7 @@ from math import ceil, floor, isfinite, log10
 import re
 from unicodedata import east_asian_width
 
-from .report_image import Chart, _axis_limits, _validate_chart, render_chart_plot
-from .report_browser import REPORT_MAX_PAGES
+from .report_image import Chart, _axis_limits, _horizontal_ticks, _tick_labels, _validate_chart, render_chart_plot
 from .report_theme import SERIES_COLORS, TERMINAL_STYLE, choose_closure_avatar
 from .source_display import source_link
 
@@ -19,7 +18,7 @@ from .source_display import source_link
 PAGE_WIDTH = 650
 _PAGE_HEIGHT = 1650
 _COMPACT_PAGE_HEIGHT = 1300
-_MAX_SECTIONS = 256
+_MAX_SECTIONS = 100_000
 _MAX_TEXT = 2800
 _PLOT_WIDTH = 540
 _PLOT_LEFT = 68
@@ -95,7 +94,23 @@ class _Block:
     markup: str
     height: int
     lead: bool = False
-    is_conclusion: bool = False
+    # Keep fragments of one component together visually, even if they were
+    # split for height estimation. A new component always starts a fresh run.
+    panel: str = ""
+    title: str = ""
+    continuation: bool = False
+
+    def height_on_page(self, *, first: bool) -> int:
+        if self.continuation and not first:
+            return self.height
+        if self.panel == "derivation":
+            return self.height + 15 + 23 + 33 * _lines(self.page_title(), 51)
+        if self.panel == "conclusion":
+            return self.height + 15 + 52
+        return self.height + 15
+
+    def page_title(self) -> str:
+        return self.title + ("（续）" if self.continuation and self.title else "")
 
 
 def _text(value: object, limit: int = _MAX_TEXT) -> str:
@@ -215,21 +230,85 @@ def _table(title: str, headers: Sequence[str], rows: Sequence[Sequence[str]], he
     return _Block(markup, 66 + header_wrap_height + title_height + sum(heights) + caption_height)
 
 
+def _lane_map(section: dict, title: str) -> _Block:
+    """One cell per engine coordinate. All class names and positions are local."""
+    facing = {"RIGHT": "→", "LEFT": "←", "UP": "↑", "DOWN": "↓"}
+    board = _items(section["board"], 8)
+    move = section.get("move")
+    turns = section.get("turns")
+    cells, legend = {}, []
+    for i, u in enumerate(board, 1):
+        arrow = facing[u["dir"]]
+        name = _text(u["name"], 32)
+        legend.append(f"{i} {name}")
+        moving = move and name == move["name"]
+        cells[u["row"], u["col"]] = ("origin" if moving else "occupied", f"{i}{arrow}")
+        if turns and name in turns:
+            cells[u["row"], u["col"]] = ("destination", f"{i}{facing[turns[name]]}")
+        if moving:
+            cells[move["row"], move["col"]] = ("destination", f"{i}{arrow}")
+    columns = range(1, 10) if turns is not None else range(2, 11)
+    top = "".join(f"<th>{col}</th>" for col in columns)
+    lines = []
+    for row in range(12, 8, -1):
+        tiles = []
+        for col in range(2, 11):
+            default = ("vacant", "·") if f"{row},{col}" in section["tiles"] else ("outside", "")
+            style, label = cells.get((row, col), default)
+            tiles.append(f'<td class="{style}">{label}</td>')
+        label = "ABCD"[12 - row] if turns is not None else row
+        lines.append(f'<tr><th>{label}</th>{"".join(tiles)}</tr>')
+    caption = ("虚线为原位，黄色为落点。方向不变。" if move else "无需换位。") + "数字对应干员，箭头是朝向。"
+    if turns is not None:
+        caption = ("黄色为需要转身的干员，箭头是转好后的朝向。" if turns else "保持原方向。") + "数字对应干员，位置不变。"
+    names = "　".join(legend)
+    markup = (f'<section class="table-panel">{_title(title)}<table class="lane-board">'
+              f'<thead><tr><th>行/列</th>{top}</tr></thead><tbody>{"".join(lines)}</tbody></table>'
+              f'<p class="lane-roster">{escape(names)}</p><p class="caption">{caption}</p></section>')
+    return _Block(markup, 318 + 28 * _lines(names, 57) + 29 * _lines(title, 53))
+
+
 def _table_blocks(section: dict, title: str) -> list[_Block]:
     headers = [_text(value, 100) for value in _items(section.get("headers"), 128)]
     note = _text(section.get("note") or "", 800)
     if not headers:
         return []
-    all_rows = [[_text(value, 240) for value in _items(row, 128)] for row in _items(section.get("rows"), 500)]
+    all_rows = [[_text(value, 240) for value in _items(row, 128)] for row in _items(section.get("rows"), 100_000)]
     if any(len(row) != len(headers) for row in all_rows):
         raise ReportHTMLError("报告表格的列数不一致")
-    if len(headers) > 5:
+    # Keep plan identifiers visible on every page. If the same two plans
+    # are best throughout, the headers can carry them without repeating
+    # a separate identifier and winner on every row.
+    if section.get("id") == "measured-distribution" and len(headers) == 5 and all_rows:
+        labels = {(row[1].partition("｜")[0],row[2].partition("｜")[0],row[3]) for row in all_rows}
+        if len(labels) == 1:
+            left,right,winner = next(iter(labels))
+            if (left.isdigit() and right.isdigit() and winner in ("集中","分开")
+                    and all("｜" in v for row in all_rows for v in row[1:3])):
+                headers = [headers[0], f"集中 {left}号", f"分开 {right}号", "增幅"]
+                note = f"各状态均为{winner}佩戴胜出，编号见装备分配表。增幅以另一类最佳伤害为分母。"
+                all_rows = [[row[0],row[1].partition("｜")[2],row[2].partition("｜")[2],row[4]] for row in all_rows]
+    # Five short values fit beside a short label, with up to two header lines.
+    compact = (len(headers) == 6 and max(map(_columns, headers)) <= 18
+               and sum(map(_columns, headers)) <= 76
+               and all(_columns(row[0]) <= 12 and all(
+                   _columns(v) <= 7 and (_NUMBER.fullmatch(v) or v in ("—", "不适用"))
+                   for v in row[1:]) for row in all_rows))
+    if len(headers) > 5 and not compact:
+        # With repeated first-column values, preserve the smallest prefix
+        # identifying each row. Otherwise number rows consistently across panels.
+        keys = 1
+        if len({row[0] for row in all_rows}) < len(all_rows):
+            keys = next((k for k in (2, 3) if len({tuple(r[:k]) for r in all_rows}) == len(all_rows)), 1)
+            if keys == 1:
+                all_rows = [[f"第{i}行 · {r[0]}", *r[1:]] for i, r in enumerate(all_rows, 1)]
+        step = 5 - keys
         blocks = []
-        for start in range(1, len(headers), 4):
-            sub_headers = [headers[0], *headers[start:start + 4]]
-            sub_rows = [[row[0], *row[start:start + 4]] for row in all_rows]
+        for start in range(keys, len(headers), step):
+            sub_headers = headers[:keys] + headers[start:start + step]
+            sub_rows = [row[:keys] + row[start:start + step] for row in all_rows]
             blocks.extend(_table_blocks({"headers": sub_headers, "rows": sub_rows,
-                                         "note": note if start + 4 >= len(headers) else ""}, title))
+                                         "note": note if start + step >= len(headers) else ""}, title))
         return blocks
     width = max(8, 58 // len(headers))
     blocks, rows, heights = [], [], []
@@ -334,10 +413,12 @@ def _chart_svg(chart: Chart) -> tuple[str, str, int]:
         return _PLOT_BOTTOM - (y - y0) / (y1 - y0) * (_PLOT_BOTTOM - _PLOT_TOP)
 
     marks = []
-    for value in _axis_ticks(y0, y1, 4):
+    yticks = _axis_ticks(y0, y1, 4)
+    for value, text in zip(yticks, _tick_labels(yticks), strict=True):
         y = py(value)
         marks.append(f'<line x1="{_PLOT_LEFT}" y1="{y:.2f}" x2="{_PLOT_RIGHT}" y2="{y:.2f}" stroke="#dbe5ee"/>')
-        marks.append(f'<text x="{_PLOT_LEFT-8}" y="{y+5:.2f}" text-anchor="end">{value:.4g}</text>')
+        fit = ' textLength="58" lengthAdjust="spacingAndGlyphs"' if len(text) > 7 else ""
+        marks.append(f'<text x="{_PLOT_LEFT-8}" y="{y+5:.2f}" text-anchor="end"{fit}>{text}</text>')
     marks.append(f'<path d="M{_PLOT_LEFT} {_PLOT_TOP}V{_PLOT_BOTTOM}H{_PLOT_RIGHT}" fill="none" stroke="#8da6b9"/>')
     category_key = ""
     height = 232
@@ -355,8 +436,14 @@ def _chart_svg(chart: Chart) -> tuple[str, str, int]:
             for index, line in enumerate(lines):
                 marks.append(f'<text class="category" x="{px(x):.2f}" y="{221+16*index}" text-anchor="middle">{escape(line)}</text>')
     else:
-        for value in _axis_ticks(x0, x1, 6):
-            marks.append(f'<text x="{px(value):.2f}" y="225" text-anchor="middle">{value:.4g}</text>')
+        xticks = _horizontal_ticks(chart, (x0, x1), _axis_ticks(x0, x1, 6))
+        right = 0
+        for value, text in zip(xticks, _tick_labels(xticks), strict=True):
+            width = len(text) * 9
+            x = min(px(value), _PLOT_WIDTH - width / 2)
+            if x - width / 2 >= right:
+                marks.append(f'<text x="{x:.2f}" y="225" text-anchor="middle">{text}</text>')
+                right = x + width / 2 + 5
     for index, series in enumerate(chart.series):
         if _sampled_time(chart):
             path = "".join(f"M{px(x):.2f},{py(y):.2f}L{px(other_x):.2f},{py(other_y):.2f}"
@@ -399,6 +486,31 @@ def _chart(chart: Chart) -> _Block:
     return _Block(markup, height)
 
 
+def _derivation(section, title):
+    blocks = []
+    lines = []
+    height = 0
+
+    def emit():
+        blocks.append(_Block("".join(lines), height, panel="derivation", title=title,
+                             continuation=bool(blocks)))
+
+    for i, (label, expr, highlight) in enumerate(_items(section["steps"], 40), 1):
+        label, expr = _text(label, 256), _text(expr, 512)
+        size = 21 + 26 * _lines(label, 60) + 33 * _lines(expr, 47)
+        if lines and height + size > 445:
+            emit()
+            lines = []
+            height = 0
+        cls = "step key-step" if highlight else "step"
+        lines.append(f'<div class="{cls}"><span class="ordinal">{i:02d}</span>'
+                     f'<div><p>{escape(label)}</p><div class="equation">{escape(expr)}</div></div></div>')
+        height += size
+    if lines:
+        emit()
+    return blocks
+
+
 def _blocks(sections: Sequence[dict]) -> list[_Block]:
     blocks = []
     for section in _items(sections, _MAX_SECTIONS):
@@ -414,8 +526,12 @@ def _blocks(sections: Sequence[dict]) -> list[_Block]:
                 else:
                     for part in _text_segments(text):
                         blocks.append(_Block(f'<p class="body">{_inline(part)}</p>', 29 * _lines(part)))
+        elif kind == "derivation":
+            blocks.extend(_derivation(section, title))
         elif kind == "metrics":
             blocks.append(_metrics(_items(section.get("items"), 12), title))
+        elif kind == "lane_map":
+            blocks.append(_lane_map(section, title))
         elif kind == "table":
             blocks.extend(_table_blocks(section, title))
         elif kind == "chart" and isinstance(section.get("chart"), Chart):
@@ -457,7 +573,7 @@ def _header_markup(title: str, metadata: str = "", *, avatar: bytes = b"") -> st
 
 
 def _report_blocks(conclusion: str, sections: Sequence[dict]) -> list[_Block]:
-    conditions, analysis, appendix = [], [], []
+    conditions, analysis, appendix, spotlight = [], [], [], []
     for section in _items(sections, _MAX_SECTIONS):
         if not isinstance(section, dict):
             raise ReportHTMLError("报告组件格式无效")
@@ -468,24 +584,40 @@ def _report_blocks(conclusion: str, sections: Sequence[dict]) -> list[_Block]:
             conditions.append(section)
         elif section.get("appendix") or kind in ("sources", "references"):
             appendix.append(section)
+        elif section.get("spotlight") and kind in ("metrics", "chart", "table"):
+            spotlight.append(section)
         else:
             analysis.append(section)
 
     ordered = []
-    if conditions:
-        ordered.extend(_blocks([{"kind": "heading", "text": "模拟条件"}]) + _blocks(conditions))
     for index, part in enumerate(_text_segments(conclusion)):
-        label = "结论" if index == 0 else "结论（续）"
-        ordered.append(_Block(
-            f'<div class="conclusion"><h2 class="conclusion-label">{label}</h2>'
-            f'<p class="body">{_inline(part)}</p></div>',
-            52 + 35 * _lines(part, 52),
-            is_conclusion=True,
-        ))
-    for label, items in (("完整分析", analysis), ("附录", appendix)):
+        ordered.append(_Block(f'<p class="body">{_inline(part)}</p>', 35 * _lines(part, 52),
+                              panel="conclusion", title="结论", continuation=index > 0))
+    spotlight.sort(key=lambda s: s["kind"] == "chart")
+    ordered.extend(_blocks(spotlight))
+    for label, items in (("模拟条件", conditions), ("完整分析", analysis), ("附录", appendix)):
         if items:
             ordered.extend(_blocks([{"kind": "heading", "text": label}]) + _blocks(items))
     return ordered
+
+
+def _page_markup(blocks: Sequence[_Block]) -> str:
+    """One panel per logical component per page, regardless of split points."""
+    markup = []
+    start = 0
+    while start < len(blocks):
+        block = blocks[start]
+        end = start + 1
+        while end < len(blocks) and blocks[end].continuation:
+            end += 1
+        body = "".join(item.markup for item in blocks[start:end])
+        if block.panel == "derivation":
+            body = f'<section class="derivation">{_title(block.page_title())}{body}</section>'
+        elif block.panel == "conclusion":
+            body = f'<div class="conclusion"><h2 class="conclusion-label">{block.page_title()}</h2>{body}</div>'
+        markup.append(body)
+        start = end
+    return "".join(markup)
 
 
 def _document(
@@ -495,7 +627,7 @@ def _document(
     footer_lines = "".join(f'<p>{_inline(line)}</p>' for line in footer.splitlines() if line)
     footer_note = f'<footer>{footer_lines}</footer>' if footer_lines else ""
     role = ' class="numeric-report continued"' if continued else ' class="numeric-report"'
-    content = "".join(block.markup for block in blocks)
+    content = _page_markup(blocks)
     return ('<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
             '<meta name="viewport" content="width=device-width,initial-scale=1">'
             '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; '
@@ -534,20 +666,18 @@ def report_html_pages(title: str, conclusion: str, sections: Sequence[dict], foo
     overhead = 166 + _lines(title, 34) * 43 + 10 + 16 * _lines(header_metadata, 73)
     continued_overhead = 183 + _lines(title, 50) * 30
     footer_height = 45 + _lines(footer, 70) * 21 if footer else 0
-    measured = [(group, sum(block.height + 15 for block in group)) for group in groups]
-    first_conclusion = next((i for i, group in enumerate(groups) if any(block.is_conclusion for block in group)), None)
-    # Short conditions can precede the conclusion when both fit on the first page.
-    if first_conclusion and overhead + sum(size for _, size in measured[:first_conclusion + 1]) + footer_height > page_height_limit:
-        measured.sort(key=lambda item: not any(block.is_conclusion for block in item[0]))
     height = overhead
-    for group, group_height in measured:
-        if continued_overhead + group_height + footer_height > page_height_limit:
-            raise ReportHTMLError("单个报告区块超出图片高度")
+    for group in groups:
+        group_height = sum(block.height_on_page(first=not pages[-1]) for block in group)
         if height + group_height + footer_height > page_height_limit:
+            if not pages[-1]:
+                raise ReportHTMLError("报告首个区块与标题无法放在同一页")
+            # The new page needs its own header, including the continuation label.
+            group_height = sum(block.height_on_page(first=True) for block in group)
+            if continued_overhead + group_height + footer_height > page_height_limit:
+                raise ReportHTMLError("单个报告区块超出图片高度")
             pages.append([])
             height = continued_overhead
-        if len(pages) > REPORT_MAX_PAGES:
-            raise ReportHTMLError(f"报告超过 {REPORT_MAX_PAGES} 页")
         pages[-1].extend(group)
         height += group_height
 

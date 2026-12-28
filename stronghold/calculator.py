@@ -9,6 +9,7 @@ from random import Random
 from statistics import fmean, mean, stdev
 from urllib.parse import quote
 
+from .battle_clock import BOSS_FPS, NORMAL_FPS
 from .simulation_pool import run_simulation_batches
 
 
@@ -145,6 +146,7 @@ CALCULATOR_TOOLS = [
         attack_percent_bonus=_number("除乌尔比安外的自身百分比加攻，默认0。", 1000),
         inspiration_attack=_number("已计算的常驻鼓舞最终加攻。", 100000),
         start_time_s=_number("技能在战斗开始后何时启动，默认0。", 300),
+        boss_round=_schema("boolean", "默认领袖轮20帧，非领袖轮传false使用30帧。"),
         erosion_threshold=_number("目标侵蚀阈值，领袖默认2000。", 100000, 1),
         erosion_resistance_percent=_number("目标损伤抵抗百分比，默认0。", 100),
         elemental_resistance_percent=_number("目标元素抗性百分比，默认0。", 100),
@@ -152,7 +154,7 @@ CALCULATOR_TOOLS = [
         physical_reduction_percent=_number("目标全程固定物理减伤百分比，默认0。", 100),
         scope_damage_multiplier=_number("仅填已满足距离条件的精准狙击镜总乘数。基础1.3，进阶1.5，多件相乘。未覆盖填1。", 100, 1),
         upgraded_talent=_schema("boolean", "是否采用升级天赋150%倍率，默认否。"),
-        max_duration_s=_integer("单次实验最长秒数，自技能启动起算，默认180。", 300, 1),
+        max_duration_s=_integer("单次实验最长秒数，自技能启动起算，默认300。", 600, 1),
         trials=_integer(
             f"随机抽样次数，默认{DEFAULT_CLEMENTIA_TRIALS}。题目指定次数时按题设填。超过3000次采用固定批次抽样。",
             MAX_CLEMENTIA_TRIALS, 1,
@@ -289,9 +291,8 @@ def compare_skill_timing(
     }
 
 
-FPS = 30
+FPS = BOSS_FPS
 AMMO = 10
-SHELL_LIFETIME = int(3.5 * FPS)
 EROSION_COOLDOWN_S = 8
 EROSION_BURST_DAMAGE = 5000
 EROSION_DEFENSE_LOSS = 120
@@ -322,6 +323,7 @@ class _Battle:
     scope_damage_multiplier: float
     crit_multiplier: float
     cooldown_frames: int
+    fps: int = BOSS_FPS
 
 
 @dataclass
@@ -356,6 +358,7 @@ class _WindowDamage:
 @dataclass(frozen=True)
 class _Trial:
     elapsed_frames: int
+    skill_end_frame: int | None
     rounds_fired: int
     bursts: int
     damage: _Damage
@@ -394,6 +397,7 @@ def _trial(battle: _Battle, rng: Random, checkpoint_frames: tuple[int, ...] = ()
     shell_available_frame = 0
     pending_shell_frame = inf
     shell_hits_remaining = 0
+    shell_attack = 0.0
     fired = 0
     bursts = 0
     defense = battle.base_defense
@@ -403,6 +407,7 @@ def _trial(battle: _Battle, rng: Random, checkpoint_frames: tuple[int, ...] = ()
     samples = []
     elapsed_frames = battle.limit
     completed = False
+    skill_end_frame = None
 
     while (frame := min(attack_frame, shell_frame, pending_shell_frame)) <= battle.limit:
         # Checkpoints at the current frame include every damage event on that frame.
@@ -413,12 +418,12 @@ def _trial(battle: _Battle, rng: Random, checkpoint_frames: tuple[int, ...] = ()
         interval = battle.interval_in_buff if buff_active else battle.interval_out_of_buff
 
         if frame == shell_frame:
-            damage.shell_physical += _physical_damage(attack * battle.shell_physical_multiplier, defense, battle, rng)
+            damage.shell_physical += _physical_damage(shell_attack * battle.shell_physical_multiplier, defense, battle, rng)
             damage.shell_elemental += (
-                attack * battle.shell_elemental_multiplier * battle.elemental_scale * battle.scope_damage_multiplier
+                shell_attack * battle.shell_elemental_multiplier * battle.elemental_scale * battle.scope_damage_multiplier
             )
             shell_hits_remaining -= 1
-            shell_frame = frame + FPS if shell_hits_remaining else inf
+            shell_frame = frame + battle.fps if shell_hits_remaining else inf
             if not shell_hits_remaining and fired == AMMO:
                 elapsed_frames = frame
                 completed = True
@@ -437,21 +442,25 @@ def _trial(battle: _Battle, rng: Random, checkpoint_frames: tuple[int, ...] = ()
                     erosion = 0
                     erosion_ready_frame = frame + battle.cooldown_frames
                     can_fire_frame = max(frame, shell_available_frame)
-                    if can_fire_frame - frame < FPS:
+                    # The event engine retains the mark through its expiry frame.
+                    if can_fire_frame - frame <= battle.fps:
                         pending_shell_frame = can_fire_frame
 
         if frame == pending_shell_frame:
             fired += 1
-            shell_frame = frame + FPS
-            shell_available_frame = frame + SHELL_LIFETIME
+            shell_frame = frame + battle.fps // 2
+            # The event engine snapshots attack when the projectile is launched.
+            shell_attack = attack
+            shell_available_frame = frame + 7 * battle.fps // 2
             shell_hits_remaining = 3
             pending_shell_frame = inf
             if fired == AMMO:
+                skill_end_frame = frame
                 attack_frame = inf
 
     if checkpoint_frames:
         samples.extend([damage.total] * (len(checkpoint_frames) - len(samples)))
-    return _Trial(elapsed_frames, fired, bursts, damage, completed, tuple(samples))
+    return _Trial(elapsed_frames, skill_end_frame, fired, bursts, damage, completed, tuple(samples))
 
 
 def _support_steps(tier: str, layers: int) -> int:
@@ -460,8 +469,8 @@ def _support_steps(tier: str, layers: int) -> int:
     return layers // (10 if tier == "elite" else 20)
 
 
-def _attack_interval(attack_speed: float) -> int:
-    return floor(1.2 * FPS * 100 / min(600, max(20, attack_speed)) + 0.5)
+def _attack_interval(attack_speed: float, fps: int) -> int:
+    return floor(1.2 * fps * 100 / min(600, max(20, attack_speed)) + 0.5)
 
 
 def _normal_timeline(
@@ -492,10 +501,10 @@ def _trial_with_window(battle: _Battle, trial: _Trial, rng: Random, spec: _Windo
         spec=spec,
     )
     after = (0.0,) * len(spec.checkpoints)
-    if trial.completed and trial.elapsed_frames <= end_frame:
+    if trial.skill_end_frame is not None and trial.skill_end_frame <= end_frame:
         defense = max(0, battle.base_defense - EROSION_DEFENSE_LOSS * trial.bursts)
         after = _normal_timeline(
-            battle, rng, active_from=trial.elapsed_frames, active_through=end_frame, defense=defense, spec=spec,
+            battle, rng, active_from=trial.skill_end_frame, active_through=end_frame, defense=defense, spec=spec,
         )
     cumulative = tuple(
         prior + trial.cumulative_samples[index] + later
@@ -519,8 +528,8 @@ def _run_trial_batch(batch: _TrialBatch) -> list[_Trial]:
     return [_trial_with_window(battle, _trial(battle, rng, checkpoint_frames), normal_rng, window) for _ in range(count)]
 
 
-def _trial_stats(trials: list[_Trial], average=mean) -> _TrialStats:
-    dps = [trial.damage.total * FPS / trial.elapsed_frames for trial in trials]
+def _trial_stats(trials: list[_Trial], fps: int, average=mean) -> _TrialStats:
+    dps = [trial.damage.total * fps / trial.elapsed_frames for trial in trials]
     windows = [trial.window for trial in trials if trial.window is not None]
     return _TrialStats(
         count=len(trials),
@@ -544,7 +553,7 @@ def _trial_stats(trials: list[_Trial], average=mean) -> _TrialStats:
 
 
 def _summarize_batch(batch: _TrialBatch) -> _TrialStats:
-    return _trial_stats(_run_trial_batch(batch), average=fmean)
+    return _trial_stats(_run_trial_batch(batch), batch[0].fps, average=fmean)
 
 
 def _merge_trial_stats(batches: list[_TrialStats]) -> _TrialStats:
@@ -605,6 +614,7 @@ def simulate_clementia_s3(
     attack_percent_bonus: float = 0,
     inspiration_attack: float = 0,
     start_time_s: float = 0,
+    boss_round: bool = True,
     erosion_threshold: float = 2000,
     erosion_resistance_percent: float = 0,
     elemental_resistance_percent: float = 0,
@@ -612,7 +622,7 @@ def simulate_clementia_s3(
     physical_reduction_percent: float = 0,
     scope_damage_multiplier: float = 1,
     upgraded_talent: bool = False,
-    max_duration_s: int = 180,
+    max_duration_s: int = 300,
     trials: int = DEFAULT_CLEMENTIA_TRIALS,
     seed: int = 1,
     battle_checkpoints_s: list[float] | None = None,
@@ -631,14 +641,16 @@ def simulate_clementia_s3(
     ulpi_bonus = base_attack * _support_steps(ulpi_an_tier, aegir_layers) / 100
     patroller_bonus = _support_steps(deep_patroller_tier, aegir_layers)
     erosion_speed = 1 + _support_steps("elite" if elite else "normal", aegir_layers) / 100
+    fps = BOSS_FPS if boss_round else NORMAL_FPS
     battle = _Battle(
+        fps=fps,
         **_CLEMENTIA_DAMAGE_MULTIPLIERS[bool(elite)],
         attack_in_buff=attack + ulpi_bonus,
         attack_out_of_buff=attack,
-        interval_in_buff=_attack_interval(speed + patroller_bonus),
-        interval_out_of_buff=_attack_interval(speed),
-        buff_end=ceil((buff_seconds - start_time_s) * FPS),
-        limit=max_duration_s * FPS,
+        interval_in_buff=_attack_interval(speed + patroller_bonus, fps),
+        interval_out_of_buff=_attack_interval(speed, fps),
+        buff_end=ceil((buff_seconds - start_time_s) * fps),
+        limit=max_duration_s * fps,
         base_defense=defense,
         erosion_threshold=erosion_threshold,
         erosion_scale=0.20 * (1 - erosion_resistance_percent / 100),
@@ -647,25 +659,25 @@ def simulate_clementia_s3(
         physical_scale=(1 - physical_reduction_percent / 100) * scope_damage_multiplier,
         scope_damage_multiplier=scope_damage_multiplier,
         crit_multiplier=1.50 if upgraded_talent else 1.35,
-        cooldown_frames=ceil(EROSION_COOLDOWN_S * FPS / erosion_speed),
+        cooldown_frames=ceil(EROSION_COOLDOWN_S * fps / erosion_speed),
     )
     checkpoints = sorted(battle_checkpoints_s or [])
     start = Decimal(str(start_time_s))
-    checkpoint_frames = tuple(floor((Decimal(str(second)) - start) * FPS) for second in checkpoints)
+    checkpoint_frames = tuple(floor((Decimal(str(second)) - start) * fps) for second in checkpoints)
     skill_sample_indices = range(len(checkpoints))
     window = None
     window_times = []
     if battle_duration_s is not None:
         window_times = sorted({second for second in checkpoints if second <= battle_duration_s} | {battle_duration_s})
-        window_frames = tuple(floor((Decimal(str(second)) - start) * FPS) for second in window_times)
+        window_frames = tuple(floor((Decimal(str(second)) - start) * fps) for second in window_times)
         sampled_frames = tuple(sorted(set(checkpoint_frames) | set(window_frames)))
         positions = {frame: index for index, frame in enumerate(sampled_frames)}
         skill_sample_indices = tuple(positions[frame] for frame in checkpoint_frames)
         checkpoint_frames = sampled_frames
         window = _WindowSpec(
-            origin_frame=ceil(-start * FPS), checkpoints=window_frames,
+            origin_frame=ceil(-start * fps), checkpoints=window_frames,
             skill_sample_indices=tuple(positions[frame] for frame in window_frames),
-            first_hit_delay=(None if normal_first_hit_delay_s is None else ceil(Decimal(str(normal_first_hit_delay_s)) * FPS)),
+            first_hit_delay=(None if normal_first_hit_delay_s is None else ceil(Decimal(str(normal_first_hit_delay_s)) * fps)),
         )
     large_run = trials > _LEGACY_TRIAL_LIMIT
     if large_run:
@@ -677,7 +689,7 @@ def simulate_clementia_s3(
         ]
         stats = _merge_trial_stats(run_simulation_batches(_summarize_batch, batches))
     else:
-        stats = _trial_stats(_run_trial_batch((battle, trials, seed, checkpoint_frames, window)))
+        stats = _trial_stats(_run_trial_batch((battle, trials, seed, checkpoint_frames, window)), fps)
     battle_window = {}
     if stats.window is not None:
         window_stats = stats.window
@@ -696,18 +708,19 @@ def simulate_clementia_s3(
                 for second, damage in zip(window_times, window_stats.cumulative, strict=True)
             ],
             "assumptions": [
-                "固定单体从开战即在范围内，零秒部署。只启用一次 S3，包含开技前和最后一段炮击结算后的普通攻击。",
-                "部署和末段炮击后按重新计时模拟普攻，默认首击延迟一个当时的攻击间隔，也可显式给定该延迟。"
+                "固定单体从开战即在范围内，零秒部署。只启用一次 S3，包含开技前和第十发发射后技能结束的普通攻击。",
+                "部署和技能结束后按重新计时模拟普攻，默认首击延迟一个当时的攻击间隔，也可显式给定该延迟。"
                 "技能开始时按首轮模型立即命中，该帧不叠加技能前普攻。",
                 "技能外普攻只结算物理伤害与物理天赋，沿用场上已产生的防御降低，普攻本身不产生侵蚀损伤。",
+                "技能外普攻使用独立随机流，因此炮击仍在飞行期间的随机判定不与普攻共用随机数序列。",
                 "首轮未结束且达到技能仿真时限时，后续伤害缺失，该试次贡献的是已知伤害下界。",
             ],
         }}
     return {
         "ruleset": RULESET,
-        "model": "克莱门莎 S3 单轮固定单体离散仿真",
+        "model": "克莱门莎 S3 单轮固定单体离散仿真", "fps": fps,
         "inputs": {
-            "base_attack": base_attack,
+            "base_attack": base_attack, "boss_round": boss_round,
             "defense": defense,
             "swallowed_attack": swallowed_attack,
             "elite": elite,
@@ -742,7 +755,7 @@ def simulate_clementia_s3(
         "mean_dps": round(stats.dps, 2),
         "dps_standard_error": round(stats.dps_stdev / trials**0.5, 2) if trials > 1 else None,
         "mean_damage": round(stats.damage, 2),
-        "mean_seconds": round(stats.frames / FPS, 3),
+        "mean_seconds": round(stats.frames / fps, 3),
         "mean_erosion_bursts": round(stats.bursts, 3),
         "mean_ammo_fired": round(stats.ammo, 3),
         **({"first_s3_timeline": [
@@ -756,10 +769,10 @@ def simulate_clementia_s3(
         "mean_damage_by_type": {name: round(damage, 2) for name, damage in stats.components.items()},
         "assumptions": [
             "固定单格地面领袖，无限血量，始终在攻击范围和炮区。爆条、炮击与普攻按同一个目标结算。",
-            "首击在技能启动时命中，按30帧计算，炮击在发射后第1/2/3秒结算。",
-            "用命中时面板结算每段伤害。攻速变化从下一次攻击间隔起算；概率天赋与固定物理闪避独立抽样。",
+            f"首击在技能启动时命中，每战斗秒按{fps}帧计算。炮击首段假设发射后0.5秒命中，后两段分别在1.5、2.5秒命中；首段时点尚未实机确认。",
+            "炮击沿用主引擎的发射时攻击力快照假设，其他攻击使用命中时面板。攻速变化从下一次攻击间隔起算；概率天赋与固定物理闪避独立抽样。",
             "爆条标记有效1秒，同地格炮击占用3.5秒；发射时消耗一发弹药。",
-            "耗弹后结束普攻，最后一段炮击落地结束统计。超时仍未完成的试次按截断时长统计。",
+            "第十发发射后技能结束，按主引擎假设已发射炮击继续落地，尚需实机确认；首轮 S3 伤害统计截至最后一段炮击。超时仍未完成的试次按截断时长统计。",
             "不含索敌、走位、附属敌人、血量阶段、战场减伤上限及再次充能。",
             *(["累计伤害按战斗时间采样，只统计截止该时刻已经命中的首轮 S3 伤害。"] if checkpoints else []),
             *(["按已确认中点距离超过3格乘入精准狙击镜。只提高克莱门莎造成的物伤和炮击元素伤，"

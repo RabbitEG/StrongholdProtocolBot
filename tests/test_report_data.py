@@ -6,11 +6,31 @@ from stronghold.clementia_analysis import prepare_clementia_tradeoff
 from stronghold.conversion_analysis import compare_secondary_conversion
 from stronghold.probability import calculate_draw_probability
 from stronghold.report_data import capture_charts, record_calculation
-from stronghold.report_layout import capture_report
+from stronghold.appendix import report_sections
+from stronghold.report_layout import capture_report, compose_report, layout_instructions, text_report
+from stronghold.report_snapshot import dump_report, load_report
 from stronghold.round15_bosses import compare_round15_clementia_bosses
 
 
 class ReportDataTest(unittest.IsolatedAsyncioTestCase):
+    def test_conversion_members_remain_visible_after_restoring_the_current_and_previous_trial(self):
+        with capture_charts() as charts, capture_report(True, show_citations=False) as report:
+            for n in (3, 2):
+                record_calculation("compare_secondary_conversion", compare_secondary_conversion(
+                    primary_layers=400, kjerag_layers=90, victoria_layers=80, kjerag_members=n))
+            saved, figures = load_report(dump_report(report, charts))
+        parts = compose_report(saved, "谢拉格只有两人呢？", "对照", figures)[2]
+        current, = [s for s in report_sections(parts, False) if s["kind"] == "table"]
+        other, = [s for s in report_sections(parts, True) if s.get("appendix")]
+        self.assertIn("叙拉古 400 层（6人）", current["title"])
+        self.assertIn("谢拉格 90 层（2人，未激活）", current["title"])
+        self.assertIn("谢拉格 90 层（3人）", other["title"])
+        self.assertNotIn("未激活", other["title"])
+        self.assertEqual(len(figures), 2)
+        for chart in figures:
+            self.assertIn("谢拉格 90 层（2人，未激活）", chart.note)
+            self.assertIn("转维多利亚的伤害始终更高", chart.note)
+
     def test_peer_sweep_charts_keep_broad_measured_curves_and_state_specific_appendices(self):
         def experiment(xs, seeds, label):
             points = []
@@ -45,7 +65,8 @@ class ReportDataTest(unittest.IsolatedAsyncioTestCase):
         tables = list(report.components.values())
         self.assertEqual(len(tables), 3)
         self.assertTrue(all(t["appendix"] for t in tables))
-        self.assertEqual(tables[1]["rows"], [["领袖 · 常态", "50 → 75"], ["领袖 · 护盾", "数据不全"]])
+        self.assertEqual(tables[1]["rows"], [["领袖 · 常态", "起点 0 落后；0 → 50 转为平局；50 → 75 转为领先"],
+                                             ["领袖 · 护盾", "数据不全"]])
 
     def test_prepared_damage_panels_share_the_scale_and_avoid_duplicate_scenarios(self):
         result = clementia_agility_examples((300, 500), trials=500)
@@ -148,6 +169,61 @@ class ReportDataTest(unittest.IsolatedAsyncioTestCase):
                                for row in result["sensitivity"]["coverage"]))
         self.assertTrue(all(k_damage < v_damage
                             for (_, k_damage), (_, v_damage) in zip(kjerag.points, victoria.points, strict=True)))
+
+    def test_conversion_recalculation_keeps_one_scope_and_archives_the_other_table(self):
+        name = "compare_secondary_conversion"
+        example = compare_secondary_conversion(victoria_layers=60)
+        specific = compare_secondary_conversion(
+            victoria_layers=80, cold_damage_share=.6,
+            hit_profile=dict(base_attack=1050, attack_bonus_percent=110, damage_type="physical", mitigation_stat=900),
+        )
+        with capture_charts() as charts, capture_report(True, show_citations=False) as report:
+            for result in (example, specific, specific, {"error": "缺条件"}):
+                record_calculation(name, result)
+            self.assertIn("维多利亚 60 层", layout_instructions(charts))
+            saved, figures = load_report(dump_report(report, charts))
+            self.assertEqual(len(figures), 1)
+            self.assertIn("维多利亚 80 层", figures[0].note)
+            sections = compose_report(saved, "转职", "按面板计算。", figures)[2]
+            brief = report_sections(sections, False)
+            self.assertNotIn("贝洛内", str(brief))
+            self.assertNotIn("60 层", text_report(saved, "比较"))
+            self.assertIn("60 层", text_report(saved, "比较", details=True))
+            latest, = [part for part in brief if part["kind"] == "table"]
+            self.assertEqual([r[-1] for r in latest["rows"]], ["1,305", "2,492.55", "2,764.125"])
+            for fact in ("60%", "2,362.5", "目标防御 900", "78.92%"):
+                self.assertIn(fact, latest["note"])
+            previous, = [s for s in report_sections(sections, True) if s.get("appendix")]
+            self.assertIn("60 层", previous["title"])
+            self.assertIn("突袭", previous["note"])
+            self.assertEqual(previous["rows"][0][-1], "49.00%")
+            # A switched-back calculation must not leave a duplicate detail or an old multiplier curve.
+            record_calculation(name, example)
+            self.assertEqual(len(charts), 2)
+            self.assertTrue(all(c.y_label == "单次伤害" and "60 层" in c.note for c in charts))
+            self.assertEqual(len(report.components), 2)
+            self.assertIn("2,492.55", text_report(report, "比较", details=True))
+
+    def test_select_two_layer_cases_and_keep_unrelated_plot(self):
+        with capture_charts() as charts, capture_report(True) as report:
+            for draws in (2, 4):
+                record_calculation("calculate_draw_probability", calculate_draw_probability(
+                    population=20, targets=2, draws=draws, at_least=1))
+            unrelated, = charts
+            for layers in (45, 125, 45):
+                record_calculation("compare_secondary_conversion", compare_secondary_conversion(
+                    kjerag_layers=layers, victoria_layers=70, deployment_limit=7))
+            prev, = [key for key in report.components if key.startswith("conversion-trial-")]
+            report.layout = [(prev, ""), ("secondary-conversion", "")]
+            parts = compose_report(report, "比较", "两种情况。", charts)[2]
+            first, second = [s for s in report_sections(parts, False) if s["kind"] == "table"]
+            self.assertIn("125 层", first["title"])
+            self.assertIn("45 层", second["title"])
+            self.assertIn("超过上限 7", second["note"])
+            self.assertNotEqual(first["rows"][0][-1], second["rows"][0][-1])
+            self.assertEqual(len(charts), 3)
+            self.assertEqual(charts[0], unrelated)
+            self.assertIn("125 层", text_report(report, "比较"))
 
     def test_round15_chart_uses_measured_equal_means_by_layer(self):
         result = compare_round15_clementia_bosses(plan_a={"base_attack": 840}, plan_b={"base_attack": 954},

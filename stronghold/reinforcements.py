@@ -6,6 +6,7 @@ from .operator_aliases import ALIASES, normalize
 REINFORCEMENTS = {
     "维什戴尔": {"covenant": "协防干员", "profession": "SNIPER", "branch": "bombarder", "summons": ("魂灵之影",)},
     "赤刃明霄陈": {"covenant": "炎", "profession": "WARRIOR", "branch": "artsfghter", "summons": ()},
+    "重岳": {"covenant": "炎", "profession": "WARRIOR", "branch": "fighter", "summons": ()},
     "莫菲丝": {"covenant": "维多利亚", "profession": "CASTER", "branch": "soulcaster", "summons": ("卡尔顿",)},
 }
 DEFAULT_REINFORCEMENT_TIER = 5

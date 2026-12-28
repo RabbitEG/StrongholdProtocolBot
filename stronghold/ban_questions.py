@@ -4,8 +4,10 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from .ban_pool import parse_covenant_names
+from .ban_pool import OTHER_MODE, parse_covenant_names
+from . import equipment_shop, item_draws
 from .operator_aliases import STRATEGY_PREFIX, OperatorAliases
+from .shop_history import COUNTED_REWARD, promotion_window
 from .store import normalize
 
 
@@ -15,9 +17,16 @@ _EXEMPT_QUERY = rf"哪些(?:小|附加)?盟约(?:免|不会被|不能被)\s*{_BA
 _TIER = r"(?:[1-6一二三四五六]\s*[本阶费]|(?:iii|ii|iv|vi|i|v)\s*阶|t[1-6])"
 _TIERS = rf"{_TIER}(?:[\s、，,/和及与]*{_TIER})*"
 _MANUAL_POOL = re.compile(r"(?:\d+|[一二三四五六七八九十两]+)\s*(?:个|种)?候选")
-_OTHER_MODE = re.compile(
-    r"独立模拟|个人模拟|单人模拟|标准模拟|险境模拟|绝境模拟|极速模拟|入门协议|序列\s*(?:ii+|iv|[2-9二三四五六七八九])"
-)
+_CODE_QUERY = re.compile(
+    r"(?:ban|代号).{0,48}(?:首字|次字|第[一二12]个?字|拼音|发音|读音)"
+    r"|(?:首字|次字|第[一二12]个?字|拼音|发音|读音).{0,48}(?:ban|代号)|[a-z]{2,}的?ban位"
+    r"|代号字|短码|(?:ban|禁用|盟约).{0,45}(?:代号|编号|对应.{0,4}字)|(?:代号|编号).{0,45}(?:ban|禁|盟约)", re.I)
+
+
+def is_ban_code_query(question: str) -> bool:
+    return bool(_CODE_QUERY.search(question))
+
+
 _BAN_TOPIC = re.compile(
     rf"{_BAN}\s*[位池]|(?:大|小|核心|附加)?盟约.{{0,16}}{_BAN}|"
     rf"{_BAN}.{{0,50}}(?:盟约|调配池|概率|几率|{_TIER})"
@@ -71,7 +80,24 @@ _BAN_LEADING = re.compile(
     rf"{_BAN}(?:掉|了)?\s*(?P<names>[^,，。?？!！;；]{{1,100}}?)"
     r"(?=[,，。?？!！;；]|$)"
 )
-_CHANGED_STOCK = re.compile(r"卡牌|同行|扣除|已经持有|有人买|锁牌|自选|专属刷新|特殊刷新|奇迹(?:二阶|二阶段)|(?:开|凑|激活)奇迹")
+TAKEN_PASSIVE = re.compile(r"(\d{1,3}|[零〇一二三四五六七八九十两百]+)\s*(?:张|份)(?:已|已经)?被"
+                           r"(?:队友|别人|其他人|我|他)?(?:拿走|买走|抓走|占用|拿掉)")
+_CHANGED_STOCK = re.compile(
+    r"卡牌|同行|扣除|已经持有|有人买|锁牌|自选|专属刷新|特殊刷新|奇迹(?:二阶|二阶段)|(?:开|凑|激活)奇迹|"
+    r"(?:拿掉|拿走|拿了|买走|买了|持有|占用|抓走|已有|(?:已经|已|队友|别人|我|他)拿到)"
+    r"了?[^，,。！？]{0,16}?(?:\d+|[零〇一二三四五六七八九十两百]+)\s*(?:张|份)"
+)
+
+
+def known_shop_bans(text):
+    """A partial list describes evidence about the draw, not the whole ban state."""
+    condition = _BAN_CONDITION.search(text) or _BAN_LEADING.search(text)
+    if condition and not re.search(r"(?:没|未|不|没有)$", text[:condition.start()]):
+        try:
+            return parse_covenant_names(condition["names"])
+        except ValueError:
+            pass
+    return ()
 
 
 @dataclass(frozen=True)
@@ -87,12 +113,14 @@ class ShopAcquisitionRequest:
 
 def is_shop_acquisition_query(question: str) -> bool:
     text = normalize(question)
-    return bool(_ACQUIRE.search(text) and _ACQUISITION_AMOUNT.search(text) and _SHOP_CONTEXT.search(text))
+    return bool(promotion_window(text) or
+                (_ACQUIRE.search(text) and _ACQUISITION_AMOUNT.search(text) and _SHOP_CONTEXT.search(text)))
 
 
 def shop_acquisition_request(question: str, aliases: OperatorAliases) -> ShopAcquisitionRequest | None:
     text = normalize(question)
-    if not is_shop_acquisition_query(text) or _OTHER_MODE.search(text) or _CHANGED_STOCK.search(text):
+    if (item_draws.relevant(text) or equipment_shop.relevant(text) or not is_shop_acquisition_query(text) or OTHER_MODE.search(text) or _CHANGED_STOCK.search(text)
+            or TAKEN_PASSIVE.search(text) or COUNTED_REWARD.search(text)):
         return None
     target = _TARGET.search(text)
     if target is None:
@@ -101,10 +129,9 @@ def shop_acquisition_request(question: str, aliases: OperatorAliases) -> ShopAcq
         operator = aliases.name_for_tool(target["target"].strip(), kind="operator")
         banned = ()
         if re.search(_BAN, text):
-            condition = _BAN_CONDITION.search(text) or _BAN_LEADING.search(text)
-            if condition is None:
+            banned = known_shop_bans(text)
+            if not banned:
                 return None
-            banned = parse_covenant_names(condition["names"])
         if choice := _STRATEGY.search(text):
             strategy = aliases.name_for_tool(choice["strategy"], kind="strategy").removeprefix(STRATEGY_PREFIX)
         else:
@@ -136,7 +163,7 @@ def is_ban_query(question: str, *, operators: bool = False) -> bool:
     text = normalize(question)
     if is_shop_acquisition_query(text):
         return False
-    return bool(_BAN_TOPIC.search(text) or _POOL_TOPIC.search(text) or (
+    return bool(is_ban_code_query(text) or _BAN_TOPIC.search(text) or _POOL_TOPIC.search(text) or (
         (operators or _POPULATION.search(text)) and _PRESENCE.search(text) and _STATISTIC.search(text)
     ))
 
@@ -157,7 +184,7 @@ def _roster_arguments(tiers: str, banned: str) -> dict:
 
 def ban_arguments(question: str, previous_questions: Sequence[str] = ()) -> dict | None:
     text = normalize(question).strip()
-    if _OTHER_MODE.search(text) or is_shop_acquisition_query(text):
+    if item_draws.relevant(text) or equipment_shop.relevant(text) or OTHER_MODE.search(text) or is_shop_acquisition_query(text):
         return None
     if match := _ROSTER_QUERY.fullmatch(text):
         return _roster_arguments(match["tiers"], match["banned"])
@@ -171,6 +198,12 @@ def ban_arguments(question: str, previous_questions: Sequence[str] = ()) -> dict
     if _RULE_QUERY.fullmatch(text):
         return {}
     if match := _TARGET_QUERY.fullmatch(text):
+        # The legacy formatter reports the probability of being banned.
+        # A negative statement or requested complement has the opposite
+        # meaning and needs an explicit event in the general pool workflow.
+        # Keep interrogative 能不能 / 会不会 distinct from negative 不能 / 不会.
+        if re.search(r"(?<!能)不能被|(?<!会)不会被", text):
+            return None
         try:
             return {"covenants": list(parse_covenant_names(match["targets"]))}
         except ValueError:

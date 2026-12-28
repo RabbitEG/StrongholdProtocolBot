@@ -1,9 +1,12 @@
 """Declarative filters and exact conditional queries over the pre-match shop."""
 
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from fractions import Fraction
 from typing import Callable
 
+from . import equipment_shop, item_draws
+from .ban_codes import with_bans
 from .pool_state import BanRules, ShopState, ban_states, determining_covenants, resolve_mode, snapshot
 from .reinforcements import reinforcement_profile
 from .store import KnowledgeStore, normalize
@@ -27,6 +30,8 @@ POOL_QUERY_PROPERTIES = {
     "known_banned": _STRINGS,
     "known_active": _STRINGS,
     "given": _EVENT,
+    "item_draw": item_draws.SCHEMA,
+    "equipment_shop": equipment_shop.SCHEMA,
     "events": {"type": "object", "additionalProperties": _EVENT, "description": "事件名到事件的映射。"},
     "metric": _COUNT,
     "catalog": _SELECTOR,
@@ -47,7 +52,8 @@ POOL_QUERY_DEFINITIONS = {
     "selector": {
         "type": "object", "additionalProperties": False,
         "properties": {
-            "names": _STRINGS, "tier": {"type": "integer", "minimum": 1, "maximum": 6},
+            "names": _STRINGS, "tier": {"anyOf": [{"type": "integer", "minimum": 1, "maximum": 6},
+                                                   {"type":"array","items":{"type":"integer","minimum":1,"maximum":6}}]},
             "covenants": _STRINGS, "profession": _STRINGS, "branch": _STRINGS,
             "anti_air": {"type": "boolean"}, "trait_category": _STRINGS, "trait_contains": _STRINGS,
             "stacking": {"type": "boolean"}, "acquisition": _STRINGS,
@@ -56,11 +62,18 @@ POOL_QUERY_DEFINITIONS = {
     },
     "count": {
         "type": "object", "additionalProperties": False,
-        "properties": {"operators": _SELECTOR, "bonds": _STRINGS},
+        "properties": {"operators": _SELECTOR, "bonds": dict(_STRINGS, description="被禁用的盟约数"),
+                       "active_bonds": dict(_STRINGS, description="未禁用的盟约数，不代表已凑齐人数")},
     },
     "event": {
         "type": "object", "additionalProperties": False,
         "properties": {
+            "pager": {
+                "description": "寻呼模块必出目标。默认限本内佩戴者、首张目标。carriers 传空对象放开佩戴者等阶。",
+                "type": "object", "additionalProperties": False, "required": ["target", "shop_level"],
+                "properties": {"target": {"type": "string"}, "shop_level": {"type": "integer", "minimum": 1, "maximum": 6},
+                               "carriers": _SELECTOR, "exhausted": _STRINGS, "allow_target_carrier": {"type": "boolean"}},
+            },
             "count": _COUNT, "relation": {"type": "string", "enum": ["all", "none", "some"]},
             "at_least": {"type": "integer"}, "at_most": {"type": "integer"}, "exactly": {"type": "integer"},
             "all": {"type": "array", "items": _EVENT}, "any": {"type": "array", "items": _EVENT}, "not": _EVENT,
@@ -98,7 +111,8 @@ def _ratio(numerator: int, denominator: int) -> dict:
     fraction = Fraction(numerator, denominator) if denominator else None
     return {"mass_numerator": numerator, "mass_denominator": denominator,
             "fraction": str(fraction) if fraction is not None else None,
-            "probability": float(fraction) if fraction is not None else None}
+            "probability": float(fraction) if fraction is not None else None,
+            "percentage": f"{float(fraction):.2%}" if fraction is not None else None}
 
 
 def _catalog(store: KnowledgeStore, data: dict, profile: dict, rules: BanRules, personal: dict | None) -> tuple[dict, ...]:
@@ -153,6 +167,38 @@ def _catalog(store: KnowledgeStore, data: dict, profile: dict, rules: BanRules, 
     return tuple(entries)
 
 
+@dataclass(frozen=True)
+class Pager:
+    """Existence of a retained carrier guaranteeing the target in this Ban state.
+
+    Sequence I, acarm075. Community engine builtinMeta.js rollSameBond and
+    use_equip_spe_goods_first_bond exclude only previous options on this roll.
+    """
+    target: int
+    routes: dict[str, tuple[int, int]]
+
+    @staticmethod
+    def possible(present, holders, candidates):
+        return bool(present & holders) and (present & candidates).bit_count() <= 3
+
+    def __call__(self, state):
+        return bool(state.present & self.target) and any(
+            self.possible(state.present, holders, candidates) for holders, candidates in self.routes.values())
+
+    def explain(self, states, denominator, rows):
+        result = {}
+        for bond, (holders, candidates) in self.routes.items():
+            count = mass = 0
+            for state in states:
+                if state.present & self.target and self.possible(state.present, holders, candidates):
+                    count += 1
+                    mass += state.weight
+            result[bond] = {"carrier_pool": [r["name"] for r in rows(holders)],
+                            "candidate_pool": [r["name"] for r in rows(candidates)],
+                            "matching_states": count, **_ratio(mass, denominator)}
+        return result
+
+
 class Conditions:
     """Compile set selectors and bounded Boolean predicates into bit operations."""
 
@@ -166,6 +212,8 @@ class Conditions:
             for alias in row["aliases"]:
                 self.aliases[normalize(alias)] |= 1 << index
         self.budget = 250
+        self.named_mask = 0
+        self.operator_counts = []
 
     def _node(self, depth: int):
         self.budget -= 1
@@ -240,18 +288,58 @@ class Conditions:
                 mask &= ~bit
         return mask
 
+    def pager(self, spec):
+        _object(spec, ("target", "shop_level", "carriers", "exhausted", "allow_target_carrier"), "寻呼模块")
+        level = _integer(spec.get("shop_level"), "shop_level", 1, 6)
+        if not isinstance(spec.get("target"), str):
+            raise ValueError("寻呼 target 须为一个干员名")
+        target = self._resolve_names(spec["target"])
+        row = self.operators[target.bit_length() - 1]
+        allow_self = spec.get("allow_target_carrier", False)
+        if type(allow_self) is not bool:
+            raise ValueError("allow_target_carrier 应为 true 或 false")
+        in_level = sum(1 << index for index, item in enumerate(self.operators) if item["tier"] <= level)
+        available = in_level & ~self._resolve_names(spec.get("exhausted", []))
+        carriers = self.selector(spec["carriers"]) if "carriers" in spec else in_level
+        # Needing the first copy restricts the wearer, never the offer list.
+        if not allow_self:
+            carriers &= ~target
+        routes = {}
+        for bond in row["covenants"]:
+            holders = candidates = 0
+            for index, item in enumerate(self.operators):
+                if item["covenants"][:1] == [bond]:
+                    holders |= 1 << index
+                if bond in item["covenants"]:
+                    candidates |= 1 << index
+            if holders & carriers and target & available:
+                routes[bond] = holders & carriers, candidates & available
+        scope = f"限{level}阶及以下" if "carriers" not in spec else (
+            "不限阶" if not spec["carriers"] else "限定为" + "、".join(r["name"] for r in self.rows(carriers)[:10]))
+        scope += "，可用目标本人" if allow_self else "，不用目标本人"
+        return Pager(target, routes), (
+            f"{level}本寻呼必出{row['name']}（佩戴者{scope}。按第一盟约选至多3名不同干员，含佩戴者同名，"
+            "仅判断有可留池的佩戴者，未计拿到佩戴者的概率）")
+
     def metric(self, spec: dict) -> tuple[Callable[[ShopState], int], int]:
-        _object(spec, ("operators", "bonds"), "计数对象")
+        _object(spec, ("operators", "bonds", "active_bonds"), "计数对象")
         if spec.keys() == {"operators"}:
             mask = self.selector(spec["operators"])
+            if "names" in spec["operators"]:
+                self.named_mask |= mask
             return (lambda state: (state.present & mask).bit_count()), mask
         if spec.keys() == {"bonds"}:
             mask = self.rules.mask(_strings(spec["bonds"], "bonds"))
             return (lambda state: (state.disabled & mask).bit_count()), mask
-        raise ValueError("计数对象必须指定 operators 或 bonds 之一")
+        if spec.keys() == {"active_bonds"}:
+            mask = self.rules.mask(_strings(spec["active_bonds"], "active_bonds"))
+            return (lambda state: (~state.disabled & mask).bit_count()), mask
+        raise ValueError("计数对象必须指定 operators、bonds 或 active_bonds 之一")
 
     def event(self, spec: dict, depth: int = 0) -> tuple[Callable[[ShopState], bool], str]:
         self._node(depth)
+        if isinstance(spec, dict) and spec.keys() == {"pager"}:
+            return self.pager(spec["pager"])
         _object(spec, ("all", "any", "not", "count", "relation", "at_least", "at_most", "exactly"), "事件")
         if spec.keys() in ({"all"}, {"any"}):
             op, = spec
@@ -267,34 +355,67 @@ class Conditions:
             raise ValueError("事件须为 all、any、not 或带数量条件的 count")
         measure, mask = self.metric(spec["count"])
         size = mask.bit_count()
-        bonds = "bonds" in spec["count"]
+        active = "active_bonds" in spec["count"]
+        bonds = active or "bonds" in spec["count"]
+        if not bonds:
+            self.operator_counts.append((spec, mask))
         names = self.rules.names(mask) if bonds else [row["name"] for row in self.rows(mask)]
         subject = "、".join(names[:12]) + (f"等 {size} 项" if size > 12 else "") or "空集合"
-        status = "禁用" if bonds else "留池"
+        status = "未禁用" if active else "禁用" if bonds else "留池"
         unit = "项" if bonds else "名"
         bounds = spec.keys() - {"count"}
+        positive = "被禁" if bonds else "留池"
+        negative = "未被禁" if bonds else "出池"
+        if active:
+            positive, negative = negative, positive
+        def exact(n):
+            if size and n in (0, size):
+                return subject + ("全部" if size > 1 else "") + (positive if n else negative)
+            return f"{subject}中恰好 {n} {unit}{status}"
         if bounds == {"relation"}:
             relation = spec["relation"]
             if relation == "all":
-                return (lambda state: measure(state) == size), f"{subject}全部{status}"
+                return (lambda state: measure(state) == size), exact(size)
             if relation == "none":
-                return (lambda state: measure(state) == 0), f"{subject}中没有任何{status}"
+                return (lambda state: measure(state) == 0), exact(0)
             if relation == "some":
                 return (lambda state: 0 < measure(state) < size), f"{subject}中部分{status}（至少一项且未全部）"
             raise ValueError("relation 应为 all、none 或 some（部分但非全部）")
         if bounds == {"exactly"}:
             exactly = _integer(spec["exactly"], "exactly", 0, 500)
-            return (lambda state: measure(state) == exactly), f"{subject}中恰好 {exactly} {unit}{status}"
+            return (lambda state: measure(state) == exactly), exact(exactly)
         if bounds and bounds <= {"at_least", "at_most"}:
             low = _integer(spec.get("at_least", 0), "at_least", 0, 500)
             high = _integer(spec.get("at_most", 500), "at_most", 0, 500)
             if low > high:
                 raise ValueError("at_least 不得大于 at_most")
+            if size and (low == size or high == 0 or low == high):
+                return (lambda state: low <= measure(state) <= high), exact(low)
             bounds_text = "且".join(f"{label} {spec[key]} {unit}" for key, label in (
                 ("at_least", "至少"), ("at_most", "至多"),
             ) if key in spec)
             return (lambda state: low <= measure(state) <= high), f"{subject}中{bounds_text}{status}"
         raise ValueError("count 要给一个 relation、exactly，或 at_least / at_most 区间")
+
+    def contributions(self, definition):
+        """Explain group minimums using the same selection masks as the event."""
+        if not definition.get("all") or any("count" not in part for part in definition["all"]):
+            return []
+        required = 0
+        for clause, mask in self.operator_counts:
+            if clause.get("relation") == "all" and "names" in clause["count"]["operators"]:
+                required |= mask
+        if not required:
+            return []
+        notes = []
+        for clause, mask in self.operator_counts:
+            if "at_least" not in clause or "covenants" not in clause["count"]["operators"]:
+                continue
+            covered = required & mask
+            notes.append({"筛选": clause["count"]["operators"],
+                          "指定留池者中可计入": [row["name"] for row in self.rows(covered)],
+                          "至少还需其他干员数": max(0, clause["at_least"] - covered.bit_count())})
+        return notes
 
     def rows(self, mask: int) -> list[dict]:
         return [row for index, row in enumerate(self.operators) if mask & (1 << index)]
@@ -338,6 +459,7 @@ def _combinations(spec: dict, states: list[ShopState], compiler: Conditions, den
     if terms:
         matching.sort(key=lambda state: (-score(state), state.disabled))
     return {"total": len(matching), "offset": offset, "description": description,
+            "score_terms": spec.get("score", []),
             "next_offset": offset + limit if offset + limit < len(matching) else None,
             **_ratio(sum(state.weight for state in matching), denominator),
             "items": [{"disabled": compiler.rules.names(state.disabled), "score": score(state),
@@ -346,23 +468,34 @@ def _combinations(spec: dict, states: list[ShopState], compiler: Conditions, den
 
 def query_pool(store: KnowledgeStore, spec: dict) -> dict:
     fields = ("mode", "difficulty", "version", "solo_policy", "known_banned", "known_active", "personal", "given",
-              "events", "metric", "catalog", "roster", "combinations")
+              "events", "metric", "catalog", "roster", "combinations", "item_draw", "equipment_shop")
     _object(spec, fields, "卡池查询")
     difficulty = spec.get("difficulty")
     default_mode = "联合模拟" if difficulty else "终极模拟"
-    mode, profile, rules = resolve_mode(spec.get("mode", default_mode), spec.get("version"), difficulty)
+    requested_mode = spec.get("mode", default_mode)
+    if not difficulty and requested_mode in ("联合模拟", "联合"):
+        requested_mode = "终极模拟"
+    mode, profile, rules = resolve_mode(requested_mode, spec.get("version"), difficulty)
     data = snapshot(spec.get("version"))
     solo = profile["type"] == "SINGLE"
     if solo and spec.get("solo_policy") not in ("first_group", "uniform_group"):
         raise ValueError("独立模拟需声明选组假设：first_group（始终选首组）或 uniform_group（等概率选一组）")
+    if solo:
+        # The complement of a uniformly sampled half is itself a uniform
+        # half. Only then do random selection and always choosing the first
+        # group have the same marginal law.
+        core = rules.candidates(True)
+        if len(core) != 2 * rules.core_draws or len({weight for _, weight in core}) > 1:
+            raise ValueError("本版本独立模拟未确认等权平分，不能套用联合抽样。")
 
     compiler = Conditions(_catalog(store, data, profile, rules, spec.get("personal")), rules)
-    required = 0 if "known_banned" not in spec else rules.mask(
-        _strings(spec["known_banned"], "known_banned"))
+    known = _strings(spec["known_banned"], "known_banned") if "known_banned" in spec else ()
+    required = rules.mask(with_bans(known, mode=mode, version=data["asset_version"]))
     forbidden = 0 if "known_active" not in spec else rules.mask(_strings(spec["known_active"], "known_active"))
     if required & forbidden:
         raise ValueError("同一盟约不能同时已禁用和已启用")
     given, given_text = compiler.event(spec["given"]) if "given" in spec else (None, None)
+    given_mask, compiler.named_mask = compiler.named_mask, 0
     requirements = tuple(rules.mask(determining_covenants(row["covenants"], rules)) for row in compiler.operators)
     world = ban_states(rules, requirements)
     states = [state for state in world if required & state.disabled == required and not forbidden & state.disabled
@@ -394,21 +527,74 @@ def query_pool(store: KnowledgeStore, spec: dict) -> dict:
             "stacking": "按当前资料库特质分类，持续叠加或单次叠加。特质未知不会当作不叠层",
         },
     }
+    if "equipment_shop" in spec:
+        result["equipment_shop"] = equipment_shop.calculate(spec["equipment_shop"], compiler, states, data, mode)
+    if "item_draw" in spec:
+        result["item_draw"] = item_draws.calculate(spec["item_draw"], compiler, states, data, mode)
     if "events" in spec:
         if not isinstance(spec["events"], dict) or len(spec["events"]) > 20:
             raise ValueError("events 应为最多 20 个命名事件的对象")
         result["events"] = {}
         for name, definition in spec["events"].items():
             _strings(name, "事件名")
+            compiler.operator_counts.clear()
             event, description = compiler.event(definition)
             matched = [state for state in states if event(state)]
             result["events"][name] = {"definition": definition, "description": description, "matching_states": len(matched),
                                       **_ratio(sum(state.weight for state in matched), denominator)}
+            if isinstance(event, Pager):
+                item = result["events"][name]
+                item["routes"] = event.explain(states, denominator, compiler.rows)
+                # Shop level limits candidates. Surface the other common interpretation
+                # without changing the requested event or any union it participates in.
+                pager = definition["pager"]
+                if not pager.get("carriers") and pager["shop_level"] < 6:
+                    alternate = dict(pager)
+                    if "carriers" in alternate:
+                        del alternate["carriers"]
+                    else:
+                        alternate["carriers"] = {}
+                    other, _ = compiler.pager(alternate)
+                    if other.routes != event.routes:
+                        hits = [state for state in states if other(state)]
+                        item["佩戴者范围对照"] = {
+                            "仅改变佩戴者": "本内" if "carriers" in pager else "不限阶",
+                            "matching_states": len(hits), **_ratio(sum(s.weight for s in hits), denominator)}
+                item["note"] = ("社区模拟器口径。名单为禁用前范围，按每个禁用组合筛留池。"
+                                "不同第一盟约可能重叠，总概率已去重。除 exhausted 外假设有库存。")
+            if notes := compiler.contributions(definition):
+                result["events"][name]["人数条件拆解"] = notes
     if "metric" in spec:
         measure, mask = compiler.metric(spec["metric"])
-        selected = rules.names(mask) if "bonds" in spec["metric"] else [row["name"] for row in compiler.rows(mask)]
+        selected = rules.names(mask) if "operators" not in spec["metric"] else [row["name"] for row in compiler.rows(mask)]
         result["metric"] = {"definition": spec["metric"], "selected": selected,
                             **_distribution(states, measure, denominator)}
+        if "operators" in spec["metric"]:
+            # The same histogram gives exact counts in both directions.
+            size = len(selected)
+            metric = result["metric"]
+            if metric["expected"] is not None:
+                metric["excluded"] = {
+                    "min": size - metric["max"], "max": size - metric["min"],
+                    "expected": float(size - Fraction(metric["expected_fraction"])),
+                }
+            for row in metric["distribution"]:
+                row["excluded"] = size - row["count"]
+            if size > 1 and "names" in spec["metric"]["operators"]:
+                for status, column in (("retained", "count"), ("excluded", "excluded")):
+                    mass = sum(row["mass_numerator"] for row in metric["distribution"] if row[column])
+                    metric["any_" + status] = _ratio(mass, denominator)
+    if given_mask or compiler.named_mask:
+        result["determining_covenants"] = {
+            row["name"]: list(determining_covenants(row["covenants"], rules))
+            for row in compiler.rows(given_mask | compiler.named_mask)
+        }
+    if compiler.named_mask.bit_count() == 1:
+        bit = compiler.named_mask
+        name = compiler.operators[bit.bit_length() - 1]["name"]
+        kept = sum(s.weight for s in states if s.present & bit)
+        result["individual"] = {"name":name, "retained":_ratio(kept, denominator),
+                                "excluded":_ratio(denominator-kept, denominator)}
     if "catalog" in spec:
         result["catalog"] = compiler.rows(compiler.selector(spec["catalog"]))
     if "roster" in spec:

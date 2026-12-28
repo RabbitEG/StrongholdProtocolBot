@@ -1,0 +1,11 @@
+[
+  {
+    "character": "char_304_zebra",
+    "skill": "skchr_zebra_1",
+    "original": "血量不足一半",
+    "clarification": "血量恰好一半时也能触发。游戏内写作“不足一半”，PRTS 按实战修正为不高于一半。",
+    "title": "暴雨",
+    "revision": 446376,
+    "url": "https://prts.wiki/w/暴雨"
+  }
+]

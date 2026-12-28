@@ -74,6 +74,15 @@ class ExactPoolTests(unittest.TestCase):
             valid = [not {"A", "B"} <= banned, "C" not in banned, "D" not in banned, True]
             self.assertEqual(state.present, sum(1 << index for index, keep in enumerate(valid) if keep))
 
+    def test_chongyue_is_a_personal_yan_pick_only(self):
+        public = query_pool(self.store, {"catalog": {"acquisition": "自选"}})
+        self.assertNotIn("重岳", [row["name"] for row in public["catalog"]])
+        for pick, tier in (({"name": "重岳"}, 5), ({"name": "重岳", "tier": 6}, 6)):
+            result = query_pool(self.store, {"personal": {"picks": [pick]}, "catalog": {"names": "重岳"}})
+            row, = result["catalog"]
+            self.assertEqual((row["tier"], row["covenants"], row["traits"]), (tier, ["炎"], []))
+            self.assertEqual((row["profession"], row["branch"]), ("WARRIOR", "fighter"))
+
     def test_registered_reinforcements_default_to_tier_five_and_respect_slots(self):
         picks = [{"name": "维什戴尔"}, {"name": "莫菲斯"}]
         result = query_pool(self.store, {"personal": {"picks": picks}, "catalog": {"acquisition": "自选"}})

@@ -12,6 +12,19 @@ from stronghold.group_memory import GroupMemory
 
 
 class FeedbackCliTests(unittest.TestCase):
+    def test_resolve_can_link_only_a_reviewed_lesson(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "group_memory.sqlite3"
+            memory = GroupMemory(path)
+            xid = memory.add_exchange("g", 1, "a", "stronghold", "提问", "答复")
+            fid = memory.add_feedback("g", "a", "尚未审核的反馈", exchange_id=xid).id
+            with patch.dict(os.environ, {"STRONGHOLD_GROUP_MEMORY_DB":str(path)}), patch("stronghold.__main__.load_config"):
+                with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+                    self.command("resolve", str(fid), "--lesson", "unaudited")
+                self.assertEqual(memory.get_feedback(fid).status, "pending")
+                result = self.command("resolve", str(fid), "--lesson", "stack-sources", "--note", "回放通过")
+                self.assertEqual(result["review_note"], "[lesson:stack-sources] 回放通过")
+
     def test_private_review_works_without_knowledge_store_or_model(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "group_memory.sqlite3"

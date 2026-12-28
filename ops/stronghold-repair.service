@@ -1,0 +1,15 @@
+[Unit]
+Description=Stronghold incomplete answer repair watcher
+
+[Service]
+Type=simple
+WorkingDirectory=@ROOT@
+EnvironmentFile=@ROOT@/private/repairs/watch.env
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+UMask=0077
+ExecStart=@ROOT@/.venv/bin/python @ROOT@/ops/repair_watch.py watch --lookback 1800
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=default.target

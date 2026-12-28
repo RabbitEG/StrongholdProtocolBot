@@ -68,6 +68,38 @@ class GroupMemoryTest(unittest.IsolatedAsyncioTestCase):
     def assistant(self, provider, memory=None):
         return Assistant(provider, ReferenceStore(), public_search=False, group_memory=memory or self.memory)
 
+    async def test_explicit_context_modes_and_group_boundaries(self):
+        old = self.memory.add_exchange("1", 1, "101", "stronghold", "水月只打大体型", "四个目标")
+        other = self.memory.add_exchange("1", 1, "102", "stronghold", "贝洛内打一只敌人", "另一个目标")
+        self.memory.bind_reply("1", other, "765")
+        provider = RecordingProvider("继续", "继续他人的问题", "单算")
+        assistant = self.assistant(provider)
+        self.assertIn("找不到", await assistant.answer("那换成300呢", "2", "101",context_mode="follow"))
+        self.assertIn("找不到", await assistant.answer("那换成300呢", "1", "103",context_mode="follow"))
+        self.assertFalse(provider.requests)
+        await assistant.answer("那换成300呢", "1", "101", context_mode="follow")
+        self.assertIn("水月", str(provider.main_payload()["本轮承接的问答"]))
+        await assistant.answer("那换成400呢", "1", "101", context_mode="follow", reply_message_id="765")
+        self.assertIn("贝洛内", str(provider.main_payload()["本轮承接的问答"]))
+        await assistant.answer("克莱门莎伤害", "1", "101", context_mode="fresh", reply_message_id="765")
+        self.assertNotIn("本轮承接的问答", provider.main_payload())
+        self.assertFalse(provider.main_payload()["当前群最近问答"])
+        parent_ids = [self.memory.direct_parent("1",1,x.id) for x in self.memory.recent_exchanges("1",1,limit=3)]
+        self.assertEqual([x.id if x else None for x in parent_ids], [old, other, None])
+
+    async def test_model_standalone_drops_unrelated_history_after_routing(self):
+        self.memory.add_exchange("1",1,"101","stronghold","火陈只打大体型","上题用500炎")
+        route = RecordingProvider(json.dumps(dict(topic="stronghold", profile="mechanics", paths=["lookup"],
+            followup=False, reference_id=None, damage_model="L1", compare=False, compare_targets=False,
+            sweep=False, equal_damage=False, all_leaders=False, aggregate_leaders=False, review_conditions=False)))
+        main = RecordingProvider("雪猎的答复")
+        assistant = self.assistant(main)
+        assistant.router = TopicRouter(mode="model", model_primary=route)
+        await assistant.answer("雪猎400谢400精准会限伤吗", "1","101")
+        self.assertIn("大体型", str(route.requests[0][1]))
+        self.assertNotIn("大体型", str(main.requests[-1][1]))
+        self.assertNotIn("500炎", str(main.requests[-1][1]))
+
     def test_resume_migrates_existing_contexts_and_keeps_new_numbers_monotonic(self):
         self.memory.add_exchange("1", 1, "101", Topic.STRONGHOLD.value, "第一段的问题", "第一段的答案")
         self.memory.start_context("1", "101")
@@ -114,7 +146,7 @@ class GroupMemoryTest(unittest.IsolatedAsyncioTestCase):
         total = migrated.record_group_usage("1", UsageTotals(jev_calls=1, jev_cost_nanos=23_436, jev_priced_calls=1))
         self.assertEqual((total.cost_nanos, total.calls, total.priced_calls), (5_000_000, 3, 2))
         self.assertEqual((total.jev_cost_nanos, total.jev_calls, total.jev_priced_calls), (23_436, 2, 1))
-        self.assertEqual(total.group_footer(), "本群累计 $0.01 + ￥0.00")
+        self.assertEqual(total.group_footer(), "本群累计 OpenAI $0.0050 · DeepSeek ￥0.00 · Jev $0.000023 · 本期待核 2 次")
 
     async def test_cross_member_reply_resumes_after_restart_and_reset_only_archives_dialogue(self):
         first = self.assistant(RecordingProvider(
@@ -277,4 +309,4 @@ class GroupMemoryTest(unittest.IsolatedAsyncioTestCase):
         with capture_progress(record):
             reply = await self.assistant(provider).answer("卫戍协议里红蒂怎么对轴，弹药 40 秒？", "1", "101")
         self.assertEqual(reply, "已完成对轴计算。")
-        self.assertEqual(stages, ["retrieving", "reasoning", "calculating", "reasoning"])
+        self.assertEqual(stages, ["retrieving", "round:1", "calculating", "tool_finished", "round:2"])

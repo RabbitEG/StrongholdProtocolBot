@@ -3,6 +3,21 @@
 from math import comb
 
 
+def display_probability(p, *, miss=None):
+    """Keep endpoints and the side of a whole-percent threshold distinguishable."""
+    if 0 < p < .0001:
+        return "<0.01%"
+    if .9999 < p < 1 or (p == 1 and miss and miss > 0):
+        return ">99.99%"
+    text = f"{p:.2%}"
+    if text.endswith(".00%") and abs(100*p - round(100*p)) > 1e-10:
+        for digits in (4, 6, 8, 10):
+            text = f"{p:.{digits}%}"
+            if float(text[:-1]) != round(100*p):
+                break
+    return text
+
+
 DRAW_TOOL = {
     "type": "function",
     "name": "calculate_draw_probability",

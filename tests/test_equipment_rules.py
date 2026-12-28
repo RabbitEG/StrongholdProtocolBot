@@ -8,6 +8,39 @@ def item(name, quality="基础"):
 
 
 class EquipmentRulesTest(unittest.TestCase):
+    def test_multi_transfer_defaults_and_real_capacity(self):
+        targets = ["维多利亚", "奥术", "莱塔尼亚", "谢拉格"]
+        result = evaluate_equipment(wearer="大丑", transfer_covenants=targets, wearer_covenants=["协防干员"])
+        self.assertEqual((result["slot_capacity"], result["slots_used"]), (6, 5))
+        self.assertEqual(result["equipped"], [item(n) for n in
+                         ("变形同构体", "维式重锤", "奥术法阵", "莱塔尼亚小鼓", "谢拉格不融冰")])
+        self.assertEqual(result["conversion"]["granted_covenants"], targets)
+        self.assertEqual(result["conversion"]["covenants_after_equipping"], ["协防干员", *targets])
+        effects = [g["verified_terms"] for g in result["item_effects"]]
+        self.assertEqual([effects[1]["attack_percent_add"], effects[2]["resistance_add"],
+                          effects[3]["sp_per_defeat_in_range"], effects[4]["cold_on_damage_nominal_chance_pct"]],
+                         [15, 20, 2, 12])
+        for kwargs, bonds in [({"wearer":"“暴躁铁皮”", "elite":False}, targets), ({"wearer":"锏"}, targets[:2])]:
+            with self.assertRaisesRegex(ValueError, "最多"):
+                evaluate_equipment(**kwargs, transfer_covenants=bonds)
+        mixed = evaluate_equipment(wearer="暴躁铁皮", elite=False, equipped=[item("蛋"), item("战栗维式重锤","进阶")],
+                                   transfer_covenants=targets[:3])
+        self.assertEqual(mixed["slots_used"], 4)
+        self.assertEqual(mixed["item_effects"][1]["verified_terms"]["attack_percent_add"], 35)
+        self.assertEqual(evaluate_equipment(wearer="大丑", equipped=result["equipped"][1:])["conversion"]["granted_covenants"], [])
+
+    def test_only_the_partner_can_upgrade_when_converting(self):
+        for name in ("变形同构体", "蛋", "转职器"):
+            with self.assertRaisesRegex(ValueError, "只有基础件"):
+                evaluate_equipment(equipped=[item(name, "进阶"), item("维式重锤", "进阶")])
+        with self.assertRaises(ValueError):
+            evaluate_equipment(acquired=[item("进阶变形同构体")])
+        legal = evaluate_equipment(equipped=[item("蛋"), item("维式重锤", "进阶")])
+        self.assertEqual(legal["conversion"]["granted_covenant"], "维多利亚")
+        self.assertEqual(legal["item_effects"][1]["verified_terms"]["attack_percent_add"], 25)
+        normal = evaluate_equipment(equipped=[item("精准狙击镜", "进阶"), item("维式重锤", "进阶")])
+        self.assertEqual(normal["slots_used"], 2)
+
     def test_conversion_retains_partner_attributes_and_deduplicates_covenant(self):
         result = evaluate_equipment(equipped=[item("转职球"), item("阿戈尔重刃", "进阶")],
                                     wearer_covenants=["精准", "阿戈尔"])

@@ -2,8 +2,9 @@
 
 from dataclasses import asdict, dataclass
 from math import floor, prod
+import re
 
-from .operator_aliases import EQUIPMENT_ALIASES
+from .operator_aliases import EQUIPMENT_ALIASES, OperatorAliases, normalize
 from .store import KnowledgeStore
 
 
@@ -15,6 +16,17 @@ CLIENT_SOURCE = {
 }
 EQUIPMENT_SLOTS = 2
 _MORPH = "变形同构体"
+MORPH_RULE = ("变形同构体只有基础件。一人同时转多个盟约共用一球，每个目标各带一件搭档，"
+              "未指定时用对应基础装备（维多利亚用普通维式重锤）。保留每件装备自身效果。"
+              "普通干员两格，暴躁铁皮普通四格、精锐六格。六人维多利亚按实际穿戴逐件加攻，基础40%、进阶80%，空格不算。")
+
+
+def slot_capacity(wearer=None, elite=True):
+    if type(elite) is not bool or (wearer is not None and not isinstance(wearer, str)):
+        raise ValueError("请使用干员名和布尔值 elite。")
+    if (wearer or "").strip(' “”「」"') in ("暴躁铁皮", "大丑"):
+        return 6 if elite else 4
+    return EQUIPMENT_SLOTS
 _SCOPE = "精准狙击镜"
 _MERGEABLE = frozenset((
     "维式重锤 坚守盾牌 盟约之币 随身身份牌 源石溶剂 虹彩活血饮料 雪祀之衣 不屈弹射器 紧急调度券 战栗维式重锤 "
@@ -43,6 +55,8 @@ _COVENANT_PARTNERS = {
     "伊比利亚骨刺刀": "伊比利亚", "卡西米尔竞技旗": "卡西米尔", "莱塔尼亚小鼓": "莱塔尼亚", "谢拉格不融冰": "谢拉格",
 }
 _NO_SHADOW = {_MORPH, "卫戍推荐信", "突袭手雷"}
+BASE_PARTNERS = {bond: name for name, bond in _COVENANT_PARTNERS.items() if "维式重锤" not in name}
+BASE_PARTNERS["维多利亚"] = "维式重锤"
 _CONSUMED_ON_EQUIP = frozenset((
     "盟约之币 随身身份牌 紧急调度券 精打细算玩偶 简易通讯机 见钱眼开玩偶 驮兽储蓄罐 定期存折 寻呼模块 "
     "一次性促销券 拟态物质 人事部记录 投机骰子 人事部文档"
@@ -54,7 +68,7 @@ _ITEM_SCHEMA = {
     "required": ["name"],
     "additionalProperties": False,
 }
-_LIST_LIMITS = {"equipped": EQUIPMENT_SLOTS, "reserve": 24, "acquired": 8, "shadow_equipped": 8}
+_LIST_LIMITS = {"equipped": 6, "reserve": 24, "acquired": 8, "shadow_equipped": 8}
 _EQUIPMENT_PROPERTIES = {
     name: {"type": "array", "maxItems": limit, "items": _ITEM_SCHEMA} for name, limit in _LIST_LIMITS.items()
 }
@@ -63,6 +77,10 @@ _EQUIPMENT_PROPERTIES["reserve"]["description"] = "同一玩家原先尚未装�
 _EQUIPMENT_PROPERTIES["acquired"]["description"] = "依获得顺序加入的装备。自动合并或合成产物留在整备区，不假设重新佩戴。"
 _EQUIPMENT_PROPERTIES["shadow_equipped"]["description"] = "已由其他明确的规则提供、且题设确定生效的影子装备。"
 _EQUIPMENT_PROPERTIES.update({
+    "wearer": {"type": "string", "description": "干员名。暴躁铁皮必填，其他默认两格。"},
+    "elite": {"type": "boolean", "description": "默认精锐。暴躁铁皮普通四格，精锐六格。"},
+    "transfer_covenants": {"type": "array", "maxItems": 5, "items": {"type": "string", "enum": list(BASE_PARTNERS)},
+                           "description": "同一人同时转入的盟约，自动补一颗球和缺少的基础搭档。指定装备或品质用 equipped。"},
     "wearer_covenants": {
         "type": "array", "maxItems": 8, "items": {"type": "string"},
         "description": "携带者原有盟约，检查转职增加的盟约是否重复。未知时省略。",
@@ -87,7 +105,7 @@ EQUIPMENT_TOOL = {
     "type": "function",
     "name": "evaluate_equipment",
     "description": (
-        "按卫戍协议装备来源核对普通两槽、获得时合并/具名合成、变形同构体转职与搭档的装备效果。"
+        "按卫戍协议装备来源核对栏位、获得时合并/具名合成、转职与搭档的装备效果。只说转职填 transfer_covenants，一球可多转。"
         "给出精准狙击镜在指定中心距离下的乘算，及已核实的初动与面板条件。缺站位或实战轨迹时仅给条件。"
     ),
     "strict": False,
@@ -119,10 +137,69 @@ def _read_items(value: list[dict] | None, field: str) -> list[_Gear]:
             raise ValueError("请填写装备名称。")
         name = EQUIPMENT_ALIASES.get(name.strip(), name.strip())
         quality = row.get("quality", "进阶" if name in _FUSIONS.values() else "基础")
+        if name == _MORPH and quality != "基础":
+            raise ValueError(MORPH_RULE)
+        for prefix in ("进阶", "金色", "金"):
+            if name.startswith(prefix):
+                short = name[len(prefix):].lstrip(" ·：:")
+                if EQUIPMENT_ALIASES.get(short, short) == _MORPH:
+                    raise ValueError(MORPH_RULE)
         if quality not in ("基础", "进阶") or (name in _FUSIONS.values() and quality != "进阶"):
             raise ValueError("装备品质应使用基础或进阶，已合成装备按进阶处理。")
         items.append(_Gear(name, quality))
     return items
+
+
+def resolve_loadout(*, equipped=None, wearer=None, elite=True, transfer_covenants=None):
+    worn = _read_items(equipped, "equipped")
+    if transfer_covenants is not None:
+        if not isinstance(transfer_covenants, list) or len(transfer_covenants) > 5 or any(
+                not isinstance(b, str) or b not in BASE_PARTNERS for b in transfer_covenants):
+            raise ValueError("请提供至多五个存在转职搭档的盟约全名。")
+        if transfer_covenants and not any(g.name == _MORPH for g in worn):
+            worn.insert(0, _Gear(_MORPH, "基础"))
+        supplied = {_COVENANT_PARTNERS.get(g.name) for g in worn}
+        for bond in dict.fromkeys(transfer_covenants):
+            if bond not in supplied:
+                worn.append(_Gear(BASE_PARTNERS[bond], "基础"))
+    capacity = slot_capacity(wearer, elite)
+    if len(worn) > capacity:
+        raise ValueError(f"equipped 需占 {len(worn)} 格，最多 {capacity} 件。请核对干员和精锐档位。")
+    return worn
+
+
+_SHORT_ITEM = re.compile(
+    r"^(?:请问\s*)?(?:装备[\s:]*|带上?|佩戴)?(?:(?:基础|普通|进阶|金色|金)版?)?\s*"
+    r"([\u3400-\u9fff]{2,4}?)(?=$|[\s,。?!、]|的?(?:效果|属性|作用)|怎么|能否|可以|多少|要多少|相当于|等于|装备)"
+)
+
+
+def equipment_hint(query: str, aliases: OperatorAliases) -> dict | None:
+    """Suggest a contracted item suffix for retrieval only, never for equipping."""
+    text = normalize(query.strip())
+    match = _SHORT_ITEM.match(text)
+    if not match or aliases.exact(text[:match.end()]) or aliases.exact(match[1]):
+        return None
+    short = match[1]
+    names = _MERGEABLE | _NONMERGEABLE | {
+        aliases.names[key] for key, kind in aliases.term_types.items() if kind == "equipment"
+    }
+    # Only drop an interior character from the suffix. A literal match already
+    # has searchable bigrams and must not be displaced by a weaker guess.
+    candidates = []
+    for name in names:
+        if short in name:
+            return None
+        tail = name[-len(short) - 1:]
+        if any(tail[:i] + tail[i + 1:] == short for i in range(1, len(short))):
+            candidates.append(name)
+    if not candidates:
+        return None
+    return {
+        "fragment": short, "names": sorted(candidates),
+        "guidance": ("仅为省字候选。按全名核对装备原文和品质，若按此理解作答须明示假设。比较等效层数时，区分从零起算和在已有加成上再补的层数，并核对触发对象与次数。"
+                     if len(candidates) == 1 else "省字简称对应多件装备，请确认全名。"),
+    }
 
 
 def _find_reference(store: KnowledgeStore, name: str) -> dict | None:
@@ -170,6 +247,11 @@ _OWN_STATS = {
     "阿戈尔重刃": {"attack_percent_add": (40, 60), "attack_speed_add": (-10, -10)},
     "维式重锤": {"attack_percent_add": (15, 25)},
     "战栗维式重锤": {"attack_percent_add": (20, 35)},
+    "坚固维式重锤": {"attack_percent_add": (25, 45)},
+    "加速维式重锤": {"attack_percent_add": (25, 45), "attack_speed_add": (30, 30)},
+    "灼燃维式重锤": {"attack_percent_add": (30, 50)},
+    "电流维式重锤": {"attack_percent_add": (30, 50)},
+    "莱塔尼亚小鼓": {"sp_per_defeat_in_range": (2, 4)},
     "坚守盾牌": {"defense_percent_add": (20, 35)},
     "奥术法阵": {"resistance_add": (20, 30), "silence_seconds": (5, 5)},
     "萨尔贡浓茶": {"natural_sp_per_s_add": (0.15, 0.25)},
@@ -208,13 +290,14 @@ def _bounded(value, name: str, maximum: int, *, integer: bool = False) -> None:
 
 def evaluate_equipment(
     *, equipped: list[dict] | None = None, reserve: list[dict] | None = None,
+    wearer: str | None = None, elite: bool = True, transfer_covenants: list[str] | None = None,
     acquired: list[dict] | None = None, shadow_equipped: list[dict] | None = None,
     wearer_covenants: list[str] | None = None, target_center_distance: float | None = None,
     same_covenant_allies: int | None = None, seconds_since_actual_deploy: float | None = None,
     wearer_lost_hp_since_deploy: bool | None = None,
 ) -> dict:
     """Resolve verified inventory updates and conditional effects for one wearer."""
-    worn = _read_items(equipped, "equipped")
+    worn = resolve_loadout(equipped=equipped, wearer=wearer, elite=elite, transfer_covenants=transfer_covenants)
     storage = _read_items(reserve, "reserve")
     incoming = _read_items(acquired, "acquired")
     shadows = _read_items(shadow_equipped, "shadow_equipped")
@@ -247,9 +330,9 @@ def evaluate_equipment(
     actual_multiplier = (scoped_multiplier if scope_active else 1) if scope_active is not None or not scope_count else None
 
     wearer_bonds = None if wearer_covenants is None else list(dict.fromkeys(name.strip() for name in wearer_covenants))
-    partner = next((gear for gear in worn if gear.name != _MORPH), None) if any(gear.name == _MORPH for gear in worn) else None
-    granted = _COVENANT_PARTNERS.get(partner.name) if partner else None
-    resolved = None if wearer_bonds is None else list(dict.fromkeys(wearer_bonds + ([granted] if granted else [])))
+    partners = [g for g in worn if g.name in _COVENANT_PARTNERS] if any(g.name == _MORPH for g in worn) else []
+    grants = list(dict.fromkeys(_COVENANT_PARTNERS[g.name] for g in partners))
+    resolved = None if wearer_bonds is None else list(dict.fromkeys(wearer_bonds + grants))
 
     warnings = []
     for gear in set(worn):
@@ -262,18 +345,20 @@ def evaluate_equipment(
     return {
         "equipped": [asdict(gear) for gear in worn],
         "reserve": [asdict(gear) for gear in storage],
-        "slot_capacity": EQUIPMENT_SLOTS,
+        "slot_capacity": slot_capacity(wearer, elite),
         "slots_used": len(worn),
         "acquisitions": transitions,
         "item_effects": item_effects,
         "conversion": {
-            "partner": asdict(partner) if partner else None,
-            "granted_covenant": granted,
+            "partner": asdict(partners[0]) if len(partners) == 1 else None,
+            "granted_covenant": grants[0] if len(grants) == 1 else None,
+            "partners": [asdict(g) for g in partners],
+            "granted_covenants": grants,
             "original_covenants": wearer_bonds,
             "covenants_after_equipping": resolved,
-            "separate_slot_count": 2 if granted else None,
-            "partner_retains_own_effects": True if granted else None,
-            "notes": "转职把对应盟约加给佩戴者，同时保留两件装备。盟约人数按实际在场与不同名规则统计。",
+            "separate_slot_count": 1 + len(partners) if grants else None,
+            "partner_retains_own_effects": True if grants else None,
+            "notes": "获得盟约不代表激活，人数按实际在场与不同名规则统计。" + (MORPH_RULE if grants else ""),
         },
         "precision_scope": {
             "number_of_scopes": scope_count,

@@ -1,0 +1,10 @@
+[Unit]
+Description=Check for new Stronghold Bot releases
+
+[Timer]
+OnActiveSec=60s
+OnUnitInactiveSec=2min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

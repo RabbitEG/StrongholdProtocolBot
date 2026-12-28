@@ -102,13 +102,15 @@ class NumericDefaultTest(unittest.IsolatedAsyncioTestCase):
         provider = ScriptedProvider(
             tool_turn("evaluate_covenant", covenant="错误盟约", layers=100, member_count=2),
             ModelTurn("伤害肯定多 99999。", [], []),
-            ModelTurn("伤害肯定多 99999。", [], []),
+            ModelTurn("部分完成。工具报错，缺少有效层数数据。", [], []),
         )
         assistant = Assistant(provider, LocalTestStore(), public_search=False, require_numeric_workflow=True)
 
         with capture_answer_receipt() as receipt:
             answer = await assistant.answer("卫戍协议的奥术说说呗？", "group", "member")
 
+        self.assertEqual(len(provider.requests), 3)
+        self.assertIn("自动", provider.requests[-1]["instructions"])
         self.assertNotIn("99999", answer)
         self.assertTrue(receipt.failure)
         self.assertTrue(any(event.get("tool") == "evaluate_covenant" and event.get("success") is False
@@ -117,7 +119,7 @@ class NumericDefaultTest(unittest.IsolatedAsyncioTestCase):
     async def test_unmodeled_battle_comparison_keeps_verified_partial_numbers(self):
         provider = ScriptedProvider(
             tool_turn("evaluate_covenant", covenant="奥术", layers=400, member_count=3),
-            ModelTurn("整场对比已完成，估计 226 层会超过贝洛内。", [], []),
+            ModelTurn("部分完成。还缺少整场伤害。", [], []),
         )
         assistant = Assistant(provider, LocalTestStore(), public_search=False, require_numeric_workflow=True)
 

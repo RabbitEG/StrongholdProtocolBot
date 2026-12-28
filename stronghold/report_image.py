@@ -66,6 +66,7 @@ class Chart:
     y_limits: tuple[float, float] | None = None
     anchor: tuple[str, ...] = ()
     connect_points: bool = False
+    fixed_timeline: bool = False
 
 
 class ReportImageError(ValueError):
@@ -256,10 +257,39 @@ def _axis_limits(chart: Chart, visible: list[tuple[float, float]]) -> tuple[tupl
     return x_limits, (low - spacing, high + spacing)
 
 
+def _tick_labels(ticks):
+    """Keep adjacent ticks distinct, including small non-zero probabilities."""
+    spacing = min((b - a for a, b in zip(ticks, ticks[1:])), default=float("inf"))
+    for precision in range(4, 18):
+        labels = []
+        for value in ticks:
+            if abs(value) < 1e7 and value == int(value):
+                labels.append(str(int(value)))
+                continue
+            text = format(value, f".{precision}g")
+            if len(text) > 7 and "e" not in text and abs(value) < .001:
+                text = format(value, f".{precision - 1}e")
+                base, exponent = text.split("e")
+                text = base.rstrip("0").rstrip(".") + "e" + exponent
+            labels.append(re.sub(r"e\+?(-?)0*", r"e\1", text))
+        if all(abs(float(label) - value) <= spacing * .005 for label, value in zip(labels, ticks)):
+            return labels
+    return labels
+
+
+def _horizontal_ticks(chart, limits, automatic):
+    """Label the actual samples in a small, well-spaced comparison."""
+    low, high = limits
+    samples = sorted({x for series in chart.series for x, _ in series.points})
+    if 2 <= len(samples) <= 7 and all(b - a >= (high-low) * .14 for a, b in zip(samples, samples[1:])):
+        return samples
+    return sorted({x for x in automatic if low <= x <= high})
+
+
 def _chart_plot(chart: Chart, x_limits: tuple[float, float], y_limits: tuple[float, float]) -> Image.Image:
     from matplotlib.backends.backend_agg import FigureCanvasAgg
     from matplotlib.figure import Figure
-    from matplotlib.ticker import FuncFormatter, MaxNLocator
+    from matplotlib.ticker import MaxNLocator
 
     figure = Figure(figsize=(_PLOT_WIDTH / 100, _PLOT_HEIGHT / 100), dpi=100, facecolor=_PANEL)
     canvas = FigureCanvasAgg(figure)
@@ -267,18 +297,35 @@ def _chart_plot(chart: Chart, x_limits: tuple[float, float], y_limits: tuple[flo
     axes.set(xlim=x_limits, ylim=y_limits, axisbelow=True)
     axes.grid(axis="y", color=RULE, linewidth=.8)
     axes.tick_params(colors=MUTED, labelsize=14, length=0, pad=6)
-    axes.xaxis.set_major_locator(MaxNLocator(nbins=6, steps=[1, 2, 2.5, 5, 10]))
-    axes.yaxis.set_major_locator(MaxNLocator(nbins=4, steps=[1, 2, 2.5, 5, 10], prune="both"))
-    if chart.connect_points:
-        formatter = FuncFormatter(lambda value, _: f"{value:,.4f}".rstrip("0").rstrip("."))
-    else:
-        formatter = FuncFormatter(lambda value, _: format(value, ".4g") if value else "0")
-    axes.yaxis.set_major_formatter(formatter)
-    axes.xaxis.set_major_formatter(FuncFormatter(lambda value, _: format(value, ".4g") if value else "0"))
+    steps = [1, 2, 2.5, 5, 10]
+    yticks = MaxNLocator(nbins=4, steps=steps, prune="both").tick_values(*y_limits)
+    yticks = sorted({y for y in yticks if y_limits[0] <= y <= y_limits[1]})
+    axes.set_yticks(yticks, _tick_labels(yticks))
+    renderer = canvas.get_renderer()
+    for label in axes.get_yticklabels():
+        box = label.get_window_extent(renderer)
+        if box.x0 < 0:
+            label.set_fontsize(14 * (box.x1 - 2) / box.width)
     if chart.category_labels:
         axes.set_xticks([position for position, _ in chart.category_labels])
         axes.tick_params(axis="x", length=3, labelbottom=False)
         axes.set_xlim(x_limits)
+    else:
+        automatic = MaxNLocator(nbins=6, steps=steps).tick_values(*x_limits)
+        xticks = _horizontal_ticks(chart, x_limits, automatic)
+        axes.set_xticks(xticks, _tick_labels(xticks))
+        # Some large, closely spaced coordinates need many significant digits.
+        # Leave the data on its original scale and thin only overlapping labels.
+        right = 0
+        for label in axes.get_xticklabels():
+            box = label.get_window_extent(renderer)
+            if box.x1 > _PLOT_WIDTH:
+                label.set_ha("right")
+                box = label.get_window_extent(renderer)
+            if box.x0 < right:
+                label.set_visible(False)
+            else:
+                right = box.x1 + 6
     for name, spine in axes.spines.items():
         spine.set_visible(name in {"bottom", "left"})
         spine.set_color("#9CAFC0")

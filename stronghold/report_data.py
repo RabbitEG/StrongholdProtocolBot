@@ -3,17 +3,24 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
+from .battle_clock import clock_label
+from .case_details import TABLE_ID as CASE_TABLE_ID, case_details
+from .case_plots import plots as case_plots
 from math import isfinite
 
-from .report_components import battle_damage_labels, battle_peer_sweeps, battle_scenario_id, round15_report_groups
+from .report_components import battle_damage_labels, battle_scenario_id, conversion_layers, peer_series, round15_report_groups
 from .report_image import Chart, Series
-from .report_layout import record_components
+from .report_layout import record_components, record_wait_tables, record_working, report_enabled
+from .report_math import calculator_working, packet_working
+import json
+import logging
+from . import report_shop
 
 
 _MAX_CHARTS = 3
 _MAX_SERIES = 4
 _DAMAGE_SCALE = 10_000
-_BATTLE_TIME = "开战后时间（秒）"
+_BATTLE_TIME = "开战后时间（战斗秒）"
 _S3_DAMAGE = "首轮 S3 累计伤害（万）"
 _WINDOW_DAMAGE = "窗口累计伤害（万）"
 
@@ -24,6 +31,14 @@ class _ReplyFigures:
     keys: list[object] = field(default_factory=list)
     draw_samples: dict[tuple[int, int, int], dict[int, float]] = field(default_factory=dict)
     peer_chart_rank: dict[tuple, tuple] = field(default_factory=dict)
+    waits: dict[str, report_shop.WaitGroup] = field(default_factory=dict)
+
+    def remove_except(self, family, keep=()):
+        for i in reversed(range(len(self.keys))):
+            key = self.keys[i]
+            if isinstance(key, tuple) and key[:1] == (family,) and key not in keep:
+                self.keys.pop(i)
+                self.charts.pop(i)
 
     def add(self, chart: Chart, key=None) -> None:
         if key is not None and key in self.keys:
@@ -54,6 +69,29 @@ def capture_charts():
 def current_charts() -> tuple[Chart, ...]:
     figures = _CURRENT_FIGURES.get()
     return tuple(figures.charts) if figures is not None else ()
+
+
+def current_case_charts() -> list[Chart]:
+    figures = _CURRENT_FIGURES.get()
+    if figures is None:
+        return []
+    return [chart for key, chart in zip(figures.keys, figures.charts, strict=True)
+            if isinstance(key, tuple) and key[:1] == (CASE_TABLE_ID,)]
+
+
+def update_case_charts(results, *, question="") -> str:
+    """Rebuild across all calls so a late conflict cannot leave an outdated plot."""
+    figures = _CURRENT_FIGURES.get()
+    if figures is None:
+        return ""
+    figures.remove_except(CASE_TABLE_ID)
+    charts, reason = case_plots(case_details(results), limit=_MAX_CHARTS - len(figures.charts),
+                               max_series=_MAX_SERIES, question=question)
+    if not charts:
+        return reason
+    for i, chart in enumerate(charts):
+        figures.add(chart, (CASE_TABLE_ID, i))
+    return "已按试算表生成：" + "、".join(c.title for c in charts)
 
 
 def _number(value) -> float:
@@ -232,8 +270,8 @@ def _scan(figures: _ReplyFigures, result: dict) -> None:
 
 
 def _conversion_chart(
-    figures: _ReplyFigures, title: str, samples: list[dict], crossover: dict, *, single_hit: bool,
-) -> None:
+    title: str, samples: list[dict], crossover: dict, *, single_hit: bool, layers: str,
+) -> Chart | None:
     metric = "damage" if single_hit else "multiplier"
     points = {
         _number(row["cold_damage_share"]) * 100:
@@ -242,7 +280,7 @@ def _conversion_chart(
     }
     if len(points) < 2:
         return
-    note = "覆盖率指符合增伤条件的基准伤害中，有多少是在目标寒冷或冻结时打出的。"
+    note = f"{layers}。覆盖率指可受益的基准伤害中，有多少是在目标寒冷或冻结时打出的。"
     note += "曲线给出单次攻击的估算伤害。" if single_hit else "以不转职方案的伤害为 1。"
     crossing = crossover["cold_damage_share"]
     marker = ()
@@ -255,26 +293,36 @@ def _conversion_chart(
         note += f"两种方案在覆盖率为 {crossing:.2%} 时伤害相同。"
     elif crossover["status"] == "tie_all":
         note += "在整个覆盖范围内，两种方案的伤害相同。"
+    elif crossover["status"] in ("victoria_always_higher", "kjerag_always_higher"):
+        winner = "维多利亚" if crossover["status"] == "victoria_always_higher" else "谢拉格"
+        note += f"覆盖率从 0% 到 100%，转{winner}的伤害始终更高，两种方案的伤害不会相同。"
     else:
         note += "在 0% 至 100% 的覆盖范围内，两种方案的伤害不会相同。"
 
     xs, values = zip(*sorted(points.items()), strict=True)
     kjerag, victoria = zip(*values, strict=True)
-    figures.add(Chart(
+    return Chart(
         title=title, x_label="寒冷或冻结覆盖率（%）", y_label="单次伤害" if single_hit else "伤害倍率",
         series=(_series("转职为谢拉格", xs, kjerag), _series("转职为维多利亚", xs, victoria), *marker),
         note=note, connect_points=True,
-    ), ("secondary_conversion", title))
+    )
 
 
 def _secondary_conversion(figures: _ReplyFigures, result: dict) -> None:
     examples = result.get("worked_examples", {}).get("rows", [])
+    layers = conversion_layers(result)
     if examples:
-        for example in examples:
-            _conversion_chart(figures, example["label"], example["coverage"], example["crossover"], single_hit=True)
-        return
-    _conversion_chart(figures, "转职伤害随寒冷或冻结覆盖率变化", result["sensitivity"]["coverage"],
-                      result["crossover"], single_hit=False)
+        charts = [_conversion_chart(e["label"], e["coverage"], e["crossover"], single_hit=True, layers=layers)
+                  for e in examples]
+    else:
+        charts = [_conversion_chart("转职伤害随寒冷或冻结覆盖率变化", result["sensitivity"]["coverage"],
+                                    result["crossover"], single_hit=False, layers=layers)]
+    # Example attacks use two charts, a supplied profile uses one. Never
+    # leave a curve from the previous calculation next to the new table.
+    keys = {("secondary_conversion", i): chart for i, chart in enumerate(charts) if chart}
+    figures.remove_except("secondary_conversion", keys)
+    for key, chart in keys.items():
+        figures.add(chart, key)
 
 
 def _probability(figures: _ReplyFigures, result: dict) -> None:
@@ -320,7 +368,7 @@ def _skill_timing(figures: _ReplyFigures, result: dict) -> None:
 
 
 def _battle_peer_charts(figures: _ReplyFigures, result: dict) -> None:
-    for plan, heading, labels, by_state in battle_peer_sweeps(result):
+    for plan, heading, labels, by_state, basis in peer_series(result):
         # A single state has one physical denominator; another state's shares cannot be averaged in.
         for target_id, samples in by_state.items():
             if any(sum(shares.get(slot) is not None for _, shares in samples) < 2 for slot in labels):
@@ -334,21 +382,77 @@ def _battle_peer_charts(figures: _ReplyFigures, result: dict) -> None:
             # Rank complete curves as a unit so a local narrow retest cannot replace the full sweep.
             scenario = battle_scenario_id({**result, "seeds": None, "sweep": {"id": axis["id"]},
                                             "plans": [{**plan, "label": ""}]})
-            key = ("battle_peer", scenario, target_id, *labels)
+            size = len(result.get("_share_names", labels))
+            key = ("battle_peer", scenario, target_id, basis, *labels)
             rank = (samples[-1][0] - samples[0][0], len(samples), len(result["seeds"]))
             if rank >= figures.peer_chart_rank.get(key, ()):
                 figures.peer_chart_rank[key] = rank
                 figures.add(Chart(
                     title=f"{heading}｜{measure}占比", x_label=f"{axis['name']}层数",
-                    y_label=f"占全队{measure}（%）", series=lines, connect_points=True,
-                    note=f"{name}，{result['model']}，开战后 {result['window_s']:g} 秒。"
-                         f"每档 {len(result['seeds'])} 个种子，按同场全队{measure}合计计算占比。"
+                    y_label=f"占{basis.label(size)}{measure}（%）", series=lines, connect_points=True,
+                    note=f"{name}，{result['model']}，{clock_label(result)}。"
+                         f"每档 {len(result['seeds'])} 个种子，{basis.description(size, measure)}。"
                          "连线仅连接实测层数，其余状态见附录。",
                 ), key)
             break
 
 
-def _battle_experiment(figures: _ReplyFigures, result: dict) -> None:
+def _fixed_series_key(result, figures, lines):
+    """Replace a shorter plot only when the longer plot contains every observation."""
+    if (not result.get("_partial_verified") or result.get("sweep") or result.get("aggregation")
+            or result["target_kind"] != "fixed" or len(result["plans"]) > _MAX_SERIES
+            or any(p.get("effective_output_s") != result["window_s"] or p.get("output_windows_s")
+                   for p in result["plans"])):
+        return ("battle_experiment", battle_scenario_id(result))
+    clock = {k: result["clock"].get(k) for k in ("speed", "fps", "boss_round")}
+    plans = [dict(plan, effective_output_s=None,
+                  observed_bonds=[point.get("bonds") for point in plan["points"]]) for plan in result["plans"]]
+    group = battle_scenario_id(dict(result, plans=plans, clock=clock, times=None, window_s=None))
+    key = ("fixed_series", group)
+    if key not in figures.keys:
+        return key
+    previous = figures.charts[figures.keys.index(key)].series
+
+    def covers(longer, shorter):
+        return len(longer) == len(shorter) and all(
+            a.label == b.label and set(b.points).issubset(a.points)
+            for a,b in zip(longer,shorter))
+
+    if covers(previous, lines):
+        return None
+    if covers(lines, previous):
+        return key
+    return ("battle_experiment", battle_scenario_id(result))
+
+
+def _battle_experiment(figures: _ReplyFigures, result: dict, *, fixed_scopes=(False,)) -> None:
+    if result.get("_window_dps_scan"):
+        from .report_components import scan_dps
+        # Compare slices of the same target, never mix states or substitute team shares.
+        axis = result["sweep"]["name"]
+        measure = "主目标" if result["metric"]=="leader_damage" else "全部目标"
+        first = next(iter(result["targets"].values()))
+        target = first.get("label") or first.get("name") or next(iter(result["targets"]))
+        slices = [s for s in scan_dps(result) if s[1] == target]
+        if not slices:
+            return
+        for i in sorted({0,(len(slices)-1)//2,len(slices)-1}):
+            label,_,subjects,rows = slices[i]
+            lines = tuple(_series(name,[r[0] for r in rows],[r[j] for r in rows])
+                          for j,name in enumerate(subjects[:_MAX_SERIES],1))
+            figures.add(Chart(title=f"{label}｜{target}",x_label=axis+"层数",
+                              y_label=measure+" DPS（点/战斗秒）",series=lines,connect_points=True,
+                              note=f"{result['model']} · {result['window_s']} 战斗秒，每档 {len(result['seeds'])} 个种子。"
+                                   "连线连接实测点，其余数据见明细。"))
+        return
+    if "equipment" in result.get("matrix", {}) or result.get("matrix", {}).get("allocation", {}).get("movement"):
+        return  # A chart of the first few enumerated combinations is not a ranking.
+    if result.get("complete") is False or result.get("warnings"):
+        return
+    if len(result["targets"]) == 1 and not result.get("aggregation") and any(peer_series(result)):
+        _battle_peer_charts(figures, result)
+        if len(result["plans"]) == 1 and not all("value" in p for p in result["plans"][0]["points"]):
+            return  # Old archives can contain only per-operator shares.
     if len(result["targets"]) > 1 and not result.get("aggregation"):
         _battle_peer_charts(figures, result)
         return
@@ -359,12 +463,40 @@ def _battle_experiment(figures: _ReplyFigures, result: dict) -> None:
     if counts and counts[0] and len(set(counts)) == 1:
         heading = f"{counts[0]} 人{axis['name']}｜累计伤害"
     subject, labels = battle_damage_labels(result["plans"])
+    if result["target_kind"] == "fixed" and len(result["targets"]) == 1:
+        stats = next(iter(result["targets"].values())).get("stats", {})
+        if not subject:
+            actors = dict.fromkeys(u["name"] for plan in result["plans"] for u in plan.get("roster", [])
+                                   if u.get("name") and u.get("uid") in plan.get("focus", ()))
+            if 1 <= len(actors) <= 3:
+                subject = "、".join(actors)
+        if "def" in stats and "res" in stats:
+            heading = f'防御 {stats["def"]} · 法抗 {stats["res"]}｜{heading}'
     if subject:
         heading = f"{subject}｜{heading}"
     if result["model"] == "L2":
-        heading = f"L2 条件对照｜{heading}"
+        heading = f"L2 多目标｜{heading}"
     lines = []
+    scoped = (result["target_kind"] == "fixed" and not axis and len(result["targets"]) == 1
+              and not result.get("aggregation") and True in fixed_scopes)
+    if scoped:
+        if len(labels) * len(fixed_scopes) > _MAX_SERIES:
+            fixed_scopes = (True,)
+        heading += "（个人与全队）" if len(fixed_scopes)>1 else "（全队）"
     for plan, label in zip(result["plans"][:_MAX_SERIES], labels[:_MAX_SERIES], strict=True):
+        if scoped:
+            fight, = plan["points"][0]["fights"]
+            if [row["t"] for row in fight["timeline"]] != list(result["times"]):
+                return
+            for team in fixed_scopes:
+                metric = ("team_" if team else "") + result["metric"]
+                values = [row[metric] for row in fight["timeline"]]
+                if (not values or abs(values[-1] - fight["team" if team else "focus"][result["metric"]])>.001
+                        or any(b+.001<a for a,b in zip(values,values[1:]))):
+                    return
+                title = label + (" · 全队" if team else " · 个人") if len(fixed_scopes)>1 else label
+                lines.append(_series(title, result["times"], values, scale=1 / _DAMAGE_SCALE))
+            continue
         if axis:
             points = plan["points"]
             line = _series(label, (point["x"] for point in points), (point["value"] for point in points),
@@ -372,19 +504,36 @@ def _battle_experiment(figures: _ReplyFigures, result: dict) -> None:
         else:
             line = _series(label, result["times"], plan["points"][0]["timeline"], scale=1 / _DAMAGE_SCALE)
         lines.append(line)
-    note = f"{result['simulations']:g} 场逐帧仿真，{result['window_s']:g} 秒战斗窗口。"
+    note = f"{result['simulations']:g} 场逐帧仿真，{clock_label(result)}。"
     if aggregation := result.get("aggregation"):
         note += aggregation["method"] + "。"
-    if result["warnings"]:
-        note += "部分场景或技能覆盖不足。"
+    key = _fixed_series_key(result, figures, lines)
+    if key is None:
+        return
     figures.add(Chart(
         title=heading,
         x_label=f"{axis['name']}层数" if axis else _BATTLE_TIME, y_label=f"{scope}累计伤害（万）",
         series=tuple(lines), note=note, connect_points=True,
-    ), ("battle_experiment", battle_scenario_id(result)))
+        fixed_timeline=result["target_kind"] == "fixed" and not axis and not aggregation,
+    ), key)
+
+
+def _shop_waits(figures: _ReplyFigures, result: dict, *, include_charts: bool) -> None:
+    shop = result.get("equipment_shop", {})
+    if (shop.get("plot") or shop.get("table")) not in ("cdf", "pmf", "both"):
+        return
+    key = report_shop.scope(result)
+    group = figures.waits.setdefault(key, report_shop.WaitGroup(len(figures.waits) + 1))
+    group.add(result)
+    record_wait_tables(group)
+    if not include_charts or not shop.get("plot"):
+        return
+    for metric, chart in group.charts():
+        figures.add(chart, ("shop", key, metric))
 
 
 _CALCULATIONS = {
+    "lookup_ban_pool": _shop_waits,
     "clementia_agility_examples": _agility_cases,
     "compare_round15_clementia_bosses": _round15,
     "prepared_round15_tradeoff": _round15,
@@ -400,17 +549,51 @@ _CALCULATIONS = {
 }
 
 
-def record_calculation(name: str, result: dict) -> None:
+def refresh_packet_report(results, *, include_charts=True, tiers=None):
+    figures = _CURRENT_FIGURES.get()
+    if not report_enabled() and figures is None:
+        return
+    if figures is not None:
+        figures.remove_except("packet")
+    record_working([], packets=True)
+    try:
+        components, chart = packet_working(results, tiers=tiers)
+        record_working(components)
+        if figures is not None and chart and include_charts:
+            figures.add(chart, ("packet",))
+    except (ArithmeticError, AttributeError, IndexError, KeyError, StopIteration, TypeError, ValueError) as exc:
+        logging.getLogger(__name__).warning("Incomplete hit working (%s)", type(exc).__name__)
+
+
+def record_calculation(name: str, result: dict, *, fixed_scopes=(False,), include_charts=True, arguments=None) -> None:
     """Register a supported verified result without interrupting the reply."""
     if not isinstance(result, dict) or result.get("error"):
         return
     record_components(name, result)
+    if name == "calculate_hit_scan":
+        refresh_packet_report([result], include_charts=include_charts)
+    elif report_enabled() and name in {"calculate_draw_probability", "calculate_combat_attribute",
+            "calculate_attack_interval", "calculate_damage_packet", "compare_skill_timing", "lookup_ban_pool",
+            "calculate_shop_odds"}:
+        try:
+            args = json.loads(arguments) if isinstance(arguments, str) else arguments
+            if component := calculator_working(name, result, args or {}):
+                record_working([component])
+        except (ArithmeticError, AttributeError, IndexError, KeyError, TypeError, ValueError) as exc:
+            logging.getLogger(__name__).info("Incomplete working for %s (%s)", name, type(exc).__name__)
     figures = _CURRENT_FIGURES.get()
     chart = _CALCULATIONS.get(name)
     if figures is None or chart is None:
         return
     try:
-        chart(figures, result)
+        if chart is _shop_waits:
+            chart(figures, result, include_charts=include_charts)
+        elif not include_charts:
+            return
+        elif chart is _battle_experiment:
+            chart(figures, result, fixed_scopes=fixed_scopes)
+        else:
+            chart(figures, result)
     except (AttributeError, KeyError, IndexError, TypeError, ValueError, OverflowError):
         # Keep incomplete calculation metadata from suppressing the text answer.
         return
