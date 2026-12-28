@@ -180,8 +180,6 @@ python -m stronghold ask '普通和精锐的红蒂 S3 对克莱门莎 S3 怎么�
 
 ## 个人 ChatGPT 接口
 
-在本人控制的电脑或服务器上运行 `chatgpt` 子命令。它使用 [Sign in with ChatGPT](https://developers.openai.com/siwc/token-sharing-open-source) 授权，独立于 QQ 服务的 `MODEL_PROVIDER`。根据[订阅使用条款](https://openai.com/policies/sign-in-with-chatgpt-terms/)，仅用于本人发起的请求，不能用个人订阅处理其他人的提问。
-
 ```bash
 python -m stronghold chatgpt login
 python -m stronghold chatgpt models
