@@ -4,8 +4,9 @@ from unittest import IsolatedAsyncioTestCase, TestCase
 import numpy as np
 
 from stronghold.assistant import Assistant, run_local_tool
-from stronghold.collection import Market, NAME, Trials, plan_collection, relevant, review
+from stronghold.collection import Market, NAME, Trials, plan_collection, relevant, review, search_arguments
 from stronghold.match_pool import match_pool
+from stronghold.pool_state import promotion_copies
 from stronghold.providers import ModelTurn, ToolCall
 from stronghold.report_components import build_components
 from stronghold.store import KnowledgeStore
@@ -18,6 +19,41 @@ def route(**kw):
 
 
 class CollectionTest(TestCase):
+    def test_named_strategy_applies_to_open_and_fixed_routes(self):
+        raw = json.dumps(dict(upgrades=[2, 4, 6, 8], strategy="普通"))
+        for phrase in ("玩复奏策略", "玩策略·复奏", "选策略 复奏", "复奏（策略）"):
+            with self.subTest(phrase=phrase):
+                first = json.loads(search_arguments(raw, phrase + "，逐轮怎么拿齐？", []))
+                self.assertTrue(first["search"])
+                self.assertEqual(first["strategy"], "复奏")
+                fixed = json.loads(search_arguments(raw, phrase + "，固定升本路线", []))
+                self.assertNotIn("search", fixed)
+                self.assertEqual(fixed["strategy"], "复奏")
+        for phrase in ("不使用策略·复奏", "比较策略·复奏和普通", "先拿到复奏、空弦"):
+            self.assertEqual(json.loads(search_arguments(raw, phrase, []))["strategy"], "普通")
+
+    def test_promotion_recipe_with_and_without_roster_text(self):
+        self.assertEqual(promotion_copies("星极", []), 2)
+        self.assertEqual(promotion_copies("卡达", []), 3)
+        self.assertEqual(promotion_copies("示例干员", ["只需两名本干员即可合成精锐"]), 2)
+
+    def test_bought_copies_stay_until_promotion(self):
+        pool = match_pool(None, "AAPN", None, 6, None)
+        rows = sorted((r for r in pool.rows if not pool.blocked(r)), key=lambda r: r["tier"])
+        names = [""] + [r["name"] for r in rows]
+        market = Market(pool, ["空弦"], duet=True)
+        cards = np.array([names.index(name) for name in ("承曦格雷伊", "卡达")])
+        ids = np.arange(len(cards))
+        sim = Trials(market, len(ids), 5)
+        for count, kind in enumerate(("fighter", "build", "pair"), 1):
+            sim.row[:, 0] = cards
+            sim.cash[:] = market.price[cards]
+            sim.buy(ids, 2, 0, kind)
+            self.assertTrue((sim.cash == 0).all())
+            self.assertTrue((sim.held[ids, cards] == count).all())
+            self.assertTrue((sim.promotions == int(count == 3)).all())
+            self.assertTrue((sim.bonus == int(count == 3)).all())
+
     def test_credit_timing_and_cost(self):
         args = route(bounties=[dict(round_no=3, coin=2, outcomes=["队友", "自己"]),
                                dict(round_no=9, coin=3, outcomes=["未击倒"]),

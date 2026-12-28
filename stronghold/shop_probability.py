@@ -210,6 +210,7 @@ def answer_shop_acquisition(store: KnowledgeStore, request: ShopAcquisitionReque
 
 
 SHOP_NAME = "calculate_shop_odds"
+STOCK_SCOPE_NOTE = "社区库存表给出的是各阶常驻干员的共享初始张数，无法据此确定同局人数或共享人数。"
 
 
 def stock_data(patch):
@@ -218,6 +219,7 @@ def stock_data(patch):
         return None
     return {"source": "Stronghold-Protocol 社区模型，联合终极模拟共享初始库存，未作官服实测",
             "patch": patch, "asset_version": data["asset_version"],
+            "scope": STOCK_SCOPE_NOTE,
             "copies_per_operator": dict(data["ultimate_shop"]["pool_copies"])}
 
 
@@ -1279,6 +1281,25 @@ def shop_request_gap(question, results, operators, *, answer="", previous_questi
     return ""
 
 
+_PLAYER_COUNT = rf"(?:\d{{1,3}}|{HAN_COUNT}|双)"
+_PLAYERS = rf"{_PLAYER_COUNT}(?:个?人|[名位个]玩家)"
+_SHARING = re.compile(
+    rf"{_PLAYERS}(?:一起|共同|之间)?(?:共池|同池|(?:共享|共用)(?=的?$|[()·]|.{{0,6}}(?:库存|池|张|份|牌)))"
+    rf"|(?:共享|共池)人数(?:为|是|:){_PLAYER_COUNT}"
+)
+
+
+def _claims_stock_players(answer):
+    # The co-op stock multiplier and the two buyers in a shopping plan
+    # provide no evidence for how many players share the pool.
+    for clause in re.split(r'[,。;!?\n"]', normalize(answer)):
+        clause = re.sub(r"\s+", "", clause)
+        if _SHARING.search(clause) and not re.search(
+                r"假设|若|如果|题设|举例|例如|是否|不能|无法|不确定|不清楚|未确认|未核实|待核|并非|不是", clause):
+            return True
+    return False
+
+
 def shop_gap(question, answer, stock, results, operators):
     sales = compares_sales(question)
     if not (sales or stock_question(question)):
@@ -1357,6 +1378,8 @@ def shop_gap(question, answer, stock, results, operators):
             copies = stock["copies_per_operator"][tier]
             if not re.search(rf"(?<!\d){copies}\s*(?:张|份|枚)", answer):
                 return f"请明确交代社区模型的{tier}阶初始库存，每种{copies}张。"
+        if _claims_stock_players(answer):
+            return STOCK_SCOPE_NOTE
     return ""
 
 

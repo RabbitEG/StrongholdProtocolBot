@@ -64,11 +64,20 @@ def _visible_components(report: Report) -> dict[str, dict]:
     visible = {key: value for key, value in report.components.items()
             if not value.get("covered_by_verified_tables")
             and (report.show_citations or value["kind"] not in _CITATION_KINDS)}
-    if "working-calculate_shop_odds" in visible and "working-lookup_ban_pool" in visible:
-        prior = visible["working-lookup_ban_pool"]
-        target = visible["working-calculate_shop_odds"].get("promotion_target")
-        if target and prior.get("retention_target") == target:
-            visible["working-lookup_ban_pool"] = dict(prior, appendix=True)
+    pool_key = "working-lookup_ban_pool"
+    if pool_key in visible:
+        prior = visible[pool_key]
+        target = visible.get("working-calculate_shop_odds", {}).get("promotion_target")
+        # Pool working is either a retention check or an equipment wait.
+        # An incidental wait estimate is not part of a selected operating plan.
+        if prior.get("retention_target"):
+            supplemental = prior["retention_target"] == target
+        else:
+            chosen = {key for key, _ in report.layout}
+            supplemental = pool_key not in chosen and (
+                _primary_tree(report) is not None or any(visible.get(key, {}).get("plan_group") for key in chosen))
+        if supplemental:
+            visible[pool_key] = dict(prior, appendix=True)
     return visible
 
 

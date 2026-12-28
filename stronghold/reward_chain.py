@@ -5,7 +5,7 @@ from fractions import Fraction
 from functools import lru_cache
 
 from .match_pool import MATCH_FIELDS, NAMES, match_pool
-from .pool_state import shop_price
+from .pool_state import promotion_copies, shop_price
 from .shop_budget import TOOL as BUDGET_TOOL, shop_window, validate_funds
 
 NAME = "plan_reward_chain"
@@ -178,7 +178,7 @@ def plan_reward_chain(store=None, *, level, targets, buy=None, offer=None, pairs
             raise ValueError(f"{name}本局出池，请核对禁用或额外来源。")
     if buy and tiers[buy] > level:
         raise ValueError("要买的干员高于当前本数，不能视为普通商店已展示。")
-    needs = {k: (1 if "只需两名本干员即可合成精锐" in rows[k]["traits"] else 2) for k in sorted(ready)}
+    needs = {k: promotion_copies(k, rows[k]["traits"]) - 1 for k in sorted(ready)}
     _, _, occupied = shop_window(pool, sorted(targets), others if others is not None else taken, 0)
     for name, amount in needs.items():
         if others is not None:

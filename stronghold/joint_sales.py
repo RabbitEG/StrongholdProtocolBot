@@ -3,6 +3,7 @@ from collections import Counter
 from functools import cache
 from math import fsum, isclose
 
+from .pool_state import promotion_copies
 from .sale_plan import sale_price
 from .shop_budget import _hit
 
@@ -28,7 +29,7 @@ def _spares(pool, players, occupied):
         near = pool.names(player.get("one_away", []))
         if ("one_away" in player and not near) or not set(near).issubset(goals):
             raise ValueError("再来一张升精的名单请填本人要买的目标。")
-        ready[seat] = {n: 1 if "只需两名本干员即可合成精锐" in rows[n]["traits"] else 2 for n in near}
+        ready[seat] = {n: promotion_copies(n, rows[n]["traits"]) - 1 for n in near}
         held.update(ready[seat])
         if "spare" not in player:
             continue

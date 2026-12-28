@@ -11,7 +11,7 @@
 
 每次仅启动一个修复会话，其他异常留待下次检查。tmux 启动失败且未进入模型时等 90 秒重试一次。付费请求一旦启动，超时、服务重启或异常退出均不会对同一版或同一反馈编号自动再开模型。新尝试或新报告仍未完成可以再次排查。每次排查最多一小时。费用使用部署机的 Codex 登录账户，与群机器人账单分开。
 
-反馈任务以 F 加反馈编号标识，例如 `F7`。按原答复编号和群关联问题、答复和可用的计算摘要。缺失原任务记录时只带反馈及对应问答。反馈可能有误，知识缺口和建议写入隔离报告供维护者判断。修复任务的审核状态与原反馈的处理状态独立。合入补丁后仍需由维护者确认原反馈是否解决。
+反馈任务以 F 加反馈编号标识，例如 `F7`。按原答复编号和群关联问题、答复和可用的计算摘要。缺失原任务记录时只带反馈及对应问答。反馈可能有误，知识缺口和建议写入隔离报告供维护者判断。补丁合入与原反馈的处理状态独立。自动发布不代替对反馈是否解决的判断。
 
 ## 查看和暂停
 
@@ -29,19 +29,24 @@ tail -f private/repairs/T98-a1-v1/run.log
 
 结束后 tmux 自动退出。每个任务独立存放在 `private/repairs/T编号-a尝试-v版次/`。状态 review 表示有补丁待审，diagnosed 表示只给出诊断，superseded 表示触发条件已经消失。failed 或 lost 时看本机日志。报告、日志、代码副本和补丁都含私有上下文，不要公开。
 
-## 审核和部署
+## 自动合入与部署
 
 Astra High 在隔离副本中读程序发布快照、当前测试，以及经过基本遮盖的提问、解释、失败摘要和工具名。不会复制群数据库、凭据、账号列、完整聊天记录或工具代码参数。自由文本仍可能含个人信息。修复进程禁用网络工具与插件，模型命令仅能写入临时工作区。诊断模型本身通过 Codex 连接服务商。
 
-查看 report.md、fix.patch 和 run.log，确认能复现、原因吻合、无越权或题目特判。根据 job.json 中的版本检查与开发中改动有无冲突。补丁只导出 stronghold 和 tests 顶层 Python 文件。审核通过后由维护者按 AGENTS.md 协调合入、回归和统一发布。不要执行报告里的命令或自动套用补丁。监听器不会改生产代码、自动续算、往群里发消息或向公开仓库推送。
+本部署为监听服务设置了 `STRONGHOLD_REPAIR_AUTO_MERGE=1`。工作进程结束立即通知监听器，生成的补丁直接进入隔离回归，无需二次模型审查或人工批准。监听器也会处理旧的 `review` 补丁。其他部署在启用前需配置同样的发布环境，在 systemd 用户服务的 `[Service]` 下增加 `Environment=STRONGHOLD_REPAIR_AUTO_MERGE=1` 并重启监听服务。未启用时保留手动合入方式。
+
+- `ready` 等待空闲，按已上线源码处理版本差异。仅接受业务和测试目录的顶层 Python 文件。隔离测试通过 bwrap 运行，不访问部署凭据、消息库和网络。个人模型封装不提供给修复模型。
+- `installing` 重新核对版本、并行修改、请求队列和发送任务，写入通过测试的改动并升补丁版。切换只针对 stronghold-bot 的 %0 窗格及 8080 端口。发布期间请勿并行修改生产文件，维护前用 pause 暂停并等当前任务结束。
+- `publishing` 核对健康响应、私信回执和公开仓库同步，不重复升版或发送。核对成功进入 `merged`。更新只私发固定收件人，不重发原题。
+- `conflict` 表示同处代码冲突、范围不符或涉及私有内容。`test-failed` 查看任务目录的 verification.log。`delivery-failed` 表示部署异常。遇到这些状态时检查对应错误，保留原任务记录，其他补丁可以继续。
 
 ## 本机安装
 
 需要已登录的 Codex CLI、支持命名权限的 Linux 沙箱、tmux、项目虚拟环境及用户级 systemd。将 stronghold-repair.service 中的 @ROOT@ 替换为部署目录，保存到 ~/.config/systemd/user/。私有目录 private/repairs 设为 0700，watch.env 设为 0600，按部署机填 CODEX_HOME 和必要的网络代理环境变量，不要复制 API Key。模板仅首次回看 30 分钟。执行 `systemctl --user daemon-reload` 和 `systemctl --user enable --now stronghold-repair`。服务随用户的 systemd 管理器启动。维护时先暂停并等当前会话结束再重启服务。
 
-运行 `.venv/bin/python -m unittest ops.test_repair_watch` 进行离线测试。
+运行 `.venv/bin/python -m unittest ops.test_repair_watch ops.test_repair_delivery` 进行离线测试。
 
-完成审核后可以执行 `.venv/bin/python ops/repair_watch.py merged T98-a1-v1` 标记已合入，或用 `dismiss` 标记放弃。两条命令仅记录审核决定，均不会修改 Bot 源码。
+如已手动发布旧版 review 补丁，可执行 `.venv/bin/python ops/repair_watch.py merged T98-a1-v1` 标记已合入，或用 `dismiss` 标记放弃。两条命令仅记录审核决定，均不会修改 Bot 源码。
 
 ## 公开仓库同步
 

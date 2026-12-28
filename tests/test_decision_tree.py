@@ -3,12 +3,14 @@ from unittest import TestCase
 
 from stronghold.appendix import report_sections
 from stronghold.decision_tree import from_prose
+from stronghold.report_data import record_calculation
 from stronghold.report_html import report_html_pages
 from stronghold.report_layout import (
     accept_report_answer, capture_report, compose_report, record_components, text_report,
 )
 from stronghold.report_snapshot import dump_report, load_report
 from tests.test_collection_search import experiment
+from tests.test_equipment_wait_reports import lookup
 
 FORK = dict(when="当前还有空位吗？", choices=[["有", "上场"], ["没有", "留在手里"]], after="再核对费用")
 
@@ -67,6 +69,31 @@ class DecisionTests(TestCase):
         html = "".join(report_html_pages(title, lead, brief, ""))
         self.assertEqual(html.count('class="decision-node"'), 4)
         self.assertEqual(html.count('class="decision-arm"'), 8)
+
+    def test_unselected_equipment_probe_stays_in_details_of_plan(self):
+        with capture_report(True) as report:
+            record_components("plan_collection", self.paid)
+            plan = next(iter(report.components))
+            record_calculation("lookup_ban_pool", lookup(4, "寻呼模块", plot="off", p_override=.2, rows=[10]))
+            answer = accept_report_answer(response({"id": plan}), [])
+            saved, charts = load_report(dump_report(report, []))
+        sections = compose_report(saved, "逐轮拿齐", answer, charts)[2]
+        self.assertNotIn("寻呼模块", str(report_sections(sections, False)))
+        self.assertNotIn("寻呼模块", text_report(saved, answer))
+        self.assertIn("寻呼模块", str(report_sections(sections, True)))
+        self.assertIn("寻呼模块", text_report(saved, answer, details=True))
+        saved.layout.append(("working-lookup_ban_pool", ""))
+        selected = compose_report(saved, "同时看装备", answer, charts)[2]
+        self.assertIn("寻呼模块", str(report_sections(selected, False)))
+        self.assertIn("寻呼模块", text_report(saved, answer))
+
+    def test_standalone_equipment_formula_survives_without_explicit_selection(self):
+        with capture_report(True) as report:
+            record_calculation("lookup_ban_pool", lookup(3, "电话", plot="off", p_override=.1, copies=2))
+            answer = accept_report_answer(response(), [])
+        self.assertIn("简易通讯机", text_report(report, answer))
+        sections = compose_report(report, "几刷出两件电话", answer, [])[2]
+        self.assertIn("简易通讯机", str(report_sections(sections, False)))
 
     def test_fixed_plan_must_not_inherit_another_tree(self):
         with capture_report(True) as report:

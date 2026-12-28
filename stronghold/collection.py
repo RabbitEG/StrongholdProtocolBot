@@ -7,7 +7,7 @@ import numpy as np
 from .cancellation import check_cancelled
 from .level_route import _integer
 from .match_pool import MATCH_FIELDS, NAMES, match_pool
-from .pool_state import shop_price, snapshot
+from .pool_state import promotion_copies, shop_price, snapshot
 from .round_budget import Plan
 from .round_rewards import ECONOMY_FIELDS, base_income, settlements
 
@@ -56,8 +56,8 @@ def search_arguments(raw, question, previous):
     if not isinstance(args, dict) or not isinstance(args.get("upgrades"), list):
         return raw
     # A named strategy applies to every batch, including fixed-route checks.
-    if (re.search(r"二重奏|复奏(?:策略|开局|局)|(?:用|玩|选|带)复奏", question)
-            and not re.search(r"不用|不玩|不带|不选|排除|对比|比较|利滚利|换成|不考虑", question)):
+    if (re.search(r"二重奏|策略(?:\s*·)?\s*复奏|复奏\s*(?:策略|[（(]策略[）)]|开局|局)|(?:用|玩|选|带)复奏", question)
+            and not re.search(r"不(?:使用|采用|用|玩|带|选|考虑)|排除|对比|比较|利滚利|换成", question)):
         args["strategy"] = "复奏"
     if args["upgrades"] and not fixed and not searched:
         args.setdefault("search", True)
@@ -117,7 +117,7 @@ class Market:
         # Column zero is an empty slot, never selectable.
         self.tier = np.array([0] + [r["tier"] for r in rows])
         self.price = np.array([0] + [shop_price(cfg, r["name"], r["tier"]) for r in rows])
-        self.need = np.array([0] + [2 if "只需两名本干员即可合成精锐" in r["traits"] else 3 for r in rows])
+        self.need = np.array([0] + [promotion_copies(r["name"], r["traits"]) for r in rows])
         self.stock = np.array([0] + [cfg["pool_copies"][str(r["tier"])] for r in rows])
         self.wanted = np.array([False] + [n in targets for n in names])
         self.ids = np.flatnonzero(self.wanted)

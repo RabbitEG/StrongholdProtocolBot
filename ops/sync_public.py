@@ -24,7 +24,7 @@ EXTRAS = ("README.md", "AGENTS.md", "LICENSE", "THIRD_PARTY_NOTICES.md", ".gitig
           "docs/*.md", "docs/config-prompt.txt", "docs/equipment-odds.html", "docs/design/README.md",
           "docs/design/*.py", "docs/design/theme.css", "tests/*.py", "tests/*.mjs", "tests/luna_complex.json",
           "tests/model_questions.json", "tests/standard_questions.md", "ops/README.md",
-          "ops/repair_watch.py", "ops/test_repair_watch.py", "ops/stronghold-repair.service",
+          "ops/repair_watch.py", "ops/test_repair_watch.py", "ops/repair_delivery.py", "ops/test_repair_delivery.py", "ops/stronghold-repair.service",
           "ops/sync_public.py", "ops/test_sync_public.py", "ops/stronghold-public-sync.service",
           "ops/stronghold-public-sync.timer")
 SECRET = re.compile(r"sk-[\w-]{42,}|gh[pousr]_[\w]{32,}|github_pat_\w{30,}|"

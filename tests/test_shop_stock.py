@@ -5,11 +5,35 @@ from stronghold.answer_receipt import capture_answer_receipt
 from stronghold.assistant import Assistant
 from stronghold.providers import ModelTurn, ToolCall
 from stronghold.routing import TopicRouter
-from stronghold.shop_probability import SHOP_NAME, calculate_shop_odds, shop_gap, stock_question
+from stronghold.shop_probability import SHOP_NAME, calculate_shop_odds, shop_gap, stock_data, stock_question
 from tests.test_assistant import SampleStore, TracingProvider
 
 
 class StockTest(unittest.TestCase):
+    def test_stock_counts_do_not_establish_the_number_of_players(self):
+        stock = stock_data("1.0.1")
+        self.assertIn("共享人数", stock["scope"])
+        for question, answer in (
+            ("六本卡池里每张牌有几张", "每种留池的六阶常驻干员开局有 10 张，两人共享，不是每人 10 张。"),
+            ("五阶每种多少张？", "每种16张，由 4 名玩家共用一个池子。"),
+            ("三本干员初始库存", "社区模型每种36张，３人共池。"),
+            ("四阶每种几张？", "每种32张，共享人数为两人。"),
+            ("二阶每种几张？", "每种28张是两个人共享的。"),
+        ):
+            with self.subTest(answer=answer):
+                self.assertIn("共享人数", shop_gap(question, answer, stock, [], set()))
+
+    def test_stock_counts_and_hypothetical_buyers(self):
+        stock = stock_data("1.0.1")
+        question = "五阶每种多少张？"
+        for detail in ("共享库存，具体人数未核实。", "假设两人共用库存，各买一张就剩14张。",
+                       "同局有四人也无法证明是四人共享。", "不能确定是否四人共享。",
+                       "按题设，两人各拿一张。", "按题设的三人共池计算。",
+                       "两人先后买走3张。", "两人共享生命值。"):
+            with self.subTest(detail=detail):
+                self.assertFalse(shop_gap(question, "社区模型每种16张。" + detail, stock, [], set()))
+        self.assertIn("16张", shop_gap(question, "社区模型每种10张。", stock, [], set()))
+
     def test_stock_assumption_does_not_request_every_initial_count(self):
         for q in ("库存固定，三本和四本再看10排，哪边见到空弦的概率大？",
                   "按满库存算，五本找佩佩十排的概率", "保持库存不变，升六本再看3排",
@@ -87,6 +111,26 @@ class ShopReplyTest(unittest.IsolatedAsyncioTestCase):
         with capture_answer_receipt() as receipt:
             reply = await assistant.answer(question, "group", "member")
         return receipt, reply, provider
+
+    async def test_completed_stock_reply_can_correct_an_unsupported_player_count(self):
+        draft = json.dumps(dict(title="常驻库存", completion="answered", blocks=[],
+                                conclusion="每种10张，两人共享。"), ensure_ascii=False)
+        corrected = "按社区模型，六阶每种共享初始库存为10张。"
+        receipt, reply, provider = await self.run_reply([
+            ModelTurn(draft, [], []), ModelTurn(corrected, [], []),
+        ], "六本卡池里每张牌有几张")
+        self.assertEqual(len(provider.requests), 2)
+        self.assertTrue(any(e["stage"] == "evidence_advisory" and "共享人数" in str(e["issues"])
+                            for e in receipt.trace))
+        self.assertEqual(reply, corrected)
+
+    async def test_repeated_player_claim_is_flagged_without_changing_stock(self):
+        draft = ModelTurn("每种16张，四人共享。", [], [])
+        receipt, reply, provider = await self.run_reply([draft, draft], "五阶每种几张？")
+        self.assertEqual(len(provider.requests), 2)
+        self.assertNotIn("verified_answer", [e["stage"] for e in receipt.trace])
+        self.assertIn("共享人数", reply.splitlines()[0])
+        self.assertIn("16张", reply)
 
     async def test_shop_search_deduplicates_equivalent_queries(self):
         receipt, reply, provider = await self.run_reply([

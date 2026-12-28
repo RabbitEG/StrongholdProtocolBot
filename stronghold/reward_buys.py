@@ -4,7 +4,7 @@ from itertools import combinations, permutations
 
 from .cancellation import check_cancelled
 from .gear_recovery import _GIFTS
-from .pool_state import shop_price, snapshot
+from .pool_state import promotion_copies, shop_price, snapshot
 from .sale_plan import HAND
 
 NAME = "plan_reward_buys"
@@ -66,19 +66,15 @@ def _read(a):
             or not all(type(p) is int and 0 <= p <= 200 for p in prices)):
         raise ValueError("请按商店给出顺序逐一报实际买价，或全部省略用普通价。")
     held = Counter(a.get("held",[]))
-    if (any(count >= _recipe(n) for n,count in held.items())
+    if (any(count >= promotion_copies(n) for n,count in held.items())
             or sum(held.values())-min(len(held),8) > HAND-a["free_slots"]):
         raise ValueError("请只列未合成的初始干员。每人最多一张在场，星极两张就会合成。")
     need = Counter(a.get("targets",[]))
     for n in a.get("promote",[]):
-        need[n] = max(need[n],_recipe(n)-held[n])
+        need[n] = max(need[n],promotion_copies(n)-held[n])
     if not need:
         raise ValueError("请给要再拿的干员或要合出的精锐。")
     return reward, shop, prices, held, need
-
-
-def _recipe(n):
-    return 2 if n=="星极" else 3
 
 
 def _row(source, i, n, cost):
@@ -106,10 +102,10 @@ def _orders(reward, shop, prices, held, need, keep):
                         # Both actions check for a vacant hand slot BEFORE merging.
                         required = max(required,1-delta)
                         normal[n] += 1
-                        merged = normal[n] == _recipe(n)
+                        merged = normal[n] == promotion_copies(n)
                         if merged:
                             normal[n] = 0
-                            delta += _recipe(n)-2
+                            delta += promotion_copies(n)-2
                         else:
                             delta -= 1
                         steps.append((action,slot,n,price,merged,delta))

@@ -36,6 +36,15 @@ def shop_price(config, name, tier):
     return 1 if name in ("真理", "至简") else config["buy_prices"][str(tier)]
 
 
+def promotion_copies(name, traits=()):
+    """Initial cards needed to merge, independent of the elite's stock cost.
+
+    The offline pool snapshot can lack the optional roster's trait text.
+    Use the same regulation I recipe as the visible reward planner.
+    """
+    return 2 if name == "星极" or "只需两名本干员即可合成精锐" in traits else 3
+
+
 @dataclass(frozen=True)
 class Bond:
     name: str

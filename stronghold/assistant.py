@@ -121,7 +121,7 @@ from .shop_history import promotion_window
 from .shop_probability import (
     SHOP_NAME, SHOP_TOOL, answer_shop_acquisition, calculate_shop_odds, compares_sales, observed_pool_actor,
     conditional_shop_table, plain_shop_details, shop_decision_conflict, shop_followup_context, shop_gap, shop_request_gap,
-    stock_data, stock_question, stock_summary,
+    STOCK_SCOPE_NOTE, stock_data, stock_question, stock_summary,
 )
 from .lineup_defaults import (CHONGYUE_SUPPORT_GUIDE, carry_lineup, chongyue_support,
                               chongyue_support_observation, tier_followup, tier_mentions)
@@ -2230,7 +2230,9 @@ class Assistant:
             instructions += (
                 "\n商店库存见初始库存及工具 stock，份数按阶级区分，联合模拟共享数量已含倍率。标明社区模型，"
                 "禁用条件按 ban_condition 说明，空名单表示未知。普通多排用 rows_only，逐局算完再加权，不能对平均单排命中率直接乘方。"
-                "不可声称官服已核实。库存无需再搜索。优先用结构化工具，每次查表只补还缺的规则。"
+                "不可声称官服已核实。库存张数无需再搜索。不能从库存倍率或两人购物方案推断共享人数。"
+                "只问张数时省略人数，问共享范围时另查规则，缺少依据就说明未核实。"
+                "优先用结构化工具，每次查表只补还缺的规则。"
                 "只算同阶保底格的买卖对照用 calculate_shop_odds 的 tier_draws，未指定可先取100，"
                 "tier_size 仅在玩家指定时填。sale.layers 非空时直接用各盟约实算值，逐项报告两种期望，"
                 "空表时先核对特质再换算（顶层仅是双倍假设）。给出"
@@ -4111,7 +4113,7 @@ class Assistant:
                 decided = fields.get("completion") == "answered" or bool(alternative)
                 if (notes and not partial and tools and len(tool_results) not in reviewed_batches
                         and len(reviewed_batches) < 3 and (not decided or conflict or trial_issue or no_run or claims_measurement
-                                                          or pool_note or shop_issue or share_issue or collection_note
+                                                          or pool_note or shop_issue or share_issue or collection_note or STOCK_SCOPE_NOTE in notes
                                                           or ((layer_note or conversion_issue or (condition_note and not alternative))
                                                               and not reviewed_batches))):
                     reviewed_batches.add(len(tool_results))
@@ -4159,6 +4161,8 @@ class Assistant:
                     answer_text = _add_measured_note(answer_text, trial_issue, first=True)
                 if shop_issue:
                     answer_text = _add_measured_note(answer_text, "商店概率核对 · " + shop_issue, first=True)
+                if STOCK_SCOPE_NOTE in notes:
+                    answer_text = _add_measured_note(answer_text, STOCK_SCOPE_NOTE, first=True)
                 if share_issue:
                     answer_text = _add_measured_note(answer_text, "同场占比核对 · " + share_issue,
                                                      first=bool(re.search(r"\d\s*[%％]", answer_text)))
