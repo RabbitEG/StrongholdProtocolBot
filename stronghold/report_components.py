@@ -2807,9 +2807,17 @@ def _collection(result):
                    + f"。逐行独立于初筛复验{result['trials']}局，未齐按第{limit+1}轮记。免费补人指至少补到一名目标。")
         if rule:
             summary += f"自然排见持牌同名时第{rule['late'][0]}轮升，否则第{rule['early'][0]}轮升。"
+            for branch in rule.get("branches", ()):
+                seen = "有同名" if branch["seen"] else "无同名"
+                early, late = branch["early"], branch["late"]
+                summary += (f"{seen}的{branch['n']}局里，早升和晚升的平均轮数分别为"
+                            f"{early['mean_turn']:.2f}和{late['mean_turn']:.2f}。")
         tables.append(_table("collection-search-" + _digest([result["targets"], schedule, group]),
                              f"升本对照 · {result['economy']} · {cash}",
                              ["升本轮", "对子", "免费补人", "均轮", f"{limit}轮齐"], rows, summary))
+    if policy := result.get("search", {}).get("policy"):
+        tables.append(_component("collection-policy-" + _digest(result), "decision_tree",
+                                 policy["title"] + " · " + result["economy"] + "经济", nodes=policy["nodes"], spotlight=True))
     return tables
 
 

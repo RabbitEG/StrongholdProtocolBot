@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 
 from .case_details import TABLE_ID as CASE_TABLE_ID, case_details
 from .chart_requests import chart_preference
+from .decision_tree import as_text, from_prose
 from .reply_citations import without_citations
 from .report_components import build_components
 from .report_image import Chart
@@ -268,6 +269,10 @@ def layout_instructions(charts: Sequence[Chart]) -> str:
         return ""
     catalog = {**_visible_components(report), **_chart_components(charts)}
     choices = {key: value["title"] for key, value in catalog.items()}
+    policy = ""
+    if any(c["kind"] == "decision_tree" for c in catalog.values()):
+        policy = ("逐轮决策图放结论后，选对应的 collection-policy- 组件。结论先说看什么条件、两边各怎么做。"
+                  "不必把图中每一步再抄一遍。整条固定路线只作对照。")
     return (
         '\n\n最终答复使用紧凑 JSON：{"title":"问题的简要概括","completion":"answered 或 partial","conditions":["本题采用的条件"],'
         '"conclusion":"直接回答问题，给出核心结果",'
@@ -288,7 +293,7 @@ def layout_instructions(charts: Sequence[Chart]) -> str:
         "正文需要的轮次试算、合战、换人或多份局面方案表，在 blocks 中明确选出。仅作机制验证的其他轮次留在明细。仅为验证条件而试的升本、付款、战斗方案留在明细。"
         "决定数字是否成立的条件不能省。证据不足就直说还缺什么。核对旧结果但缺原文时，请玩家引用当时的答复并补充所问条件。"
         "标题概括问题，不逐字复述提问。不要输出 HTML 或自造组件。"
-        "本轮已计算的组件标识：" + json.dumps(choices, ensure_ascii=False)
+        + policy + "本轮已计算的组件标识：" + json.dumps(choices, ensure_ascii=False)
     )
 
 
@@ -372,6 +377,11 @@ def accept_report_answer(text: str, charts: Sequence[Chart], *, partial=False) -
         return text if report.show_citations else clean(text)
     allowed = {*_visible_components(report), *_chart_components(charts)}
     placements = []
+    if "decisions" in data and not any(c["kind"] == "decision_tree" for c in report.components.values()):
+        tree = from_prose(data["decisions"], clean)
+        if tree:
+            report.components[tree["id"]] = tree
+            placements.append((tree["id"], ""))
     for block in data["blocks"]:
         if not isinstance(block, dict):
             continue
@@ -400,6 +410,8 @@ def accept_report_answer(text: str, charts: Sequence[Chart], *, partial=False) -
     remaining = _visible_components(report) if partial else {}
     for key, note in placements:
         component = remaining.pop(key, None)
+        if component and component["kind"] == "decision_tree":
+            lines.append(clean(as_text(component)))
         if component and component.get("plan_group") and component["kind"] == "table" and component.get("rows"):
             lines.append(clean(_plain_table(component)))
         lines.append(note)
@@ -413,6 +425,22 @@ def _component_order(component_id: str, component: dict) -> tuple[int, int, int]
         return 3, 0, int(component["kind"] == "chart")
     priorities = {"metrics": 0, "conditions": 4, "formula": 4, "sources": 5}
     return priorities.get(component["kind"], 2), 0, 0
+
+
+def _primary_tree(report):
+    trees = [v for v in report.components.values() if v.get("kind") == "decision_tree"]
+    if not trees:
+        return None
+    for key, _ in report.layout:
+        if key in report.components and report.components[key]["kind"] == "decision_tree":
+            return report.components[key]["id"]
+    selected = {report.components[k].get("plan_group") for k, _ in report.layout if k in report.components}
+    matching = [v for v in trees if v.get("plan_group") in selected]
+    if len(matching) == 1:
+        return matching[0]["id"]
+    if any(k and k.startswith("collection-") for k in selected):
+        return None
+    return trees[0]["id"] if len(trees) == 1 else None
 
 
 def _supplemental_plans(report):
@@ -431,9 +459,18 @@ def _supplemental_plans(report):
 
 def compose_report(report: Report, question: str, answer: str, charts: Sequence[Chart]) -> tuple[str, str, list[dict]]:
     catalog = {**_visible_components(report), **_chart_components(charts)}
+    tree_id = _primary_tree(report)
     chosen = {k for k, _ in report.layout}
     for key in _supplemental_plans(report) & catalog.keys():
         catalog[key] = dict(catalog[key], appendix=True)
+    for key, value in list(catalog.items()):
+        if value["kind"] == "decision_tree":
+            if key == tree_id:
+                catalog[key] = dict(value, appendix=False, spotlight=True)
+            else:
+                del catalog[key]
+        elif tree_id and key.startswith("collection-"):
+            catalog[key] = dict(value, appendix=True)
     # Multiple fixed-target trials may validate a mechanism with unrelated
     # units or time windows. Keep their evidence available in the appendix.
     timelines = [s for s in catalog.values() if s["kind"] == "chart" and s["chart"].fixed_timeline]
@@ -533,6 +570,8 @@ def compose_report(report: Report, question: str, answer: str, charts: Sequence[
     for item in (primary, chart):
         if item and len(sections) > 1:
             sections[sections.index(item)] = dict(item, spotlight=True)
+    if tree_id and tree_id in catalog:
+        sections = [catalog[tree_id]] + [s for s in sections if s.get("id") != tree_id]
     return title, conclusion, sections
 
 
@@ -546,7 +585,14 @@ def text_report(report: Report | None, answer: str, *, details=False) -> str:
     lines = []
     selected = {component_id for component_id, _ in report.layout}
     supplemental = _supplemental_plans(report)
+    tree_id = _primary_tree(report)
     for component_id, component in _visible_components(report).items():
+        if component["kind"] == "decision_tree":
+            if component_id == tree_id and as_text(component) not in answer:
+                lines.insert(0, as_text(component))
+            continue
+        if tree_id and not details and component_id.startswith("collection-"):
+            continue
         detail_only = (component_id in supplemental or component_id == CASE_TABLE_ID or component_id.startswith(("rates-", "battle-shares-"))
                        or (component_id == "working-lookup_ban_pool" and component.get("appendix"))
                        or (component.get("trial_id") == component_id and component_id not in selected)

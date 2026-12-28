@@ -2875,6 +2875,14 @@ class Assistant:
                              "直接提交一批计算。确实缺字段时用 search_reference 搜缺项，下一轮开放完整查表工具。")
         if (draw_item or code_query) and not any(tool["name"] == BAN_TOOL_NAME for tool in available_tools):
             available_tools = [*available_tools, BAN_POOL_TOOL]
+        if core and (collecting or re.search(r"决策树|树状图|流程图|怎么运营|如何运营|分情况|看牌|怎么选|怎么分配", analysis_question)):
+            instructions += ("\n需要随来牌、余额、战力或目标状态改变做法时，主答写决策树。每个节点只用当下可见信息，"
+                             "两条分支都给动作、后续时点或合流条件。不要先列固定日程再给例外。情景未实测就注明依据和缺口。"
+                             "实测效果接近给可选分支，不宣称严格更优。确实只有唯一答案或用户要求固定路线时不强行分叉。")
+            if report_enabled():
+                instructions += ('已有 search.policy 就选现成图。其他策略题可在回复 JSON 顶层提供 decisions，格式为'
+                                 '[{"when":"当前看什么","choices":[["条件甲","执行动作甲"],["条件乙","执行动作乙"]],"after":"两边接下来怎么做"}]。'
+                                 '1至4个节点，when 最多26字，条件14字，动作38字，after 可省略最多42字。只写普通中文，结论保留关键选择。')
         if collecting:
             instructions += ("\n从开局尽早拿齐干员，先核实全员留池。未给禁用可明确选代表局。用 plan_collection 首批传一个基准日程，开放问题默认 search=true，题设固定路线用 false。"
                              "尽快用 fastest，限期概率用 by_deadline。搜索会动首个和后续升本点，比较低本手刷对子和看牌再升，勿逐条重复调用。另对照"
@@ -3568,7 +3576,7 @@ class Assistant:
                     if collection.NAME in completed:
                         turn_instructions += ("\nplan_collection 每组 complete 从第1轮起累计。pursue 只控制是否顺路另买最后一张，"
                                               "search.groups 分赏金条件，verified 才是独立复验。给首个升本点的早晚对照，区分凑对、晋升和最终集齐。"
-                                              "看牌建议要读 on_offer 分组，不能用固定日程冒充。不同情景不可提前知道赏金。只在实测范围内推荐。"
+                                              "看牌建议要读对应日程的 on_offer 分组，不能用固定日程冒充。search.policy 是可执行分支，先讲当下看什么，明确停在目标本数继续刷。不同情景不可提前知道赏金。只在实测范围内推荐。"
                                               "自然合成仍生效。free_target 是至少免费补到一名目标的局占比。赏金是条件对照，不是实战击倒率。"
                                               "用实际过渡开销、保留金和条件集齐率判断值不值得，接近抽样误差的差别不可定胜负。")
                     if round_hunt.NAME in completed:
@@ -3945,7 +3953,7 @@ class Assistant:
                         and (collection.NAME in completed or len(named_operators) >= 3)):
                     collection_note = collection.review(answer_text, collection.NAME in completed)
                     if not collection_note and any(n == collection.NAME and r.get("search") for n,r in tool_results):
-                        if not re.search(r"晚升|早升|推迟|晚一轮|晚一回合|留一本|停一本|低本|多留一轮|延后|升本对照|collection-search", answer_text):
+                        if not re.search(r"晚升|早升|推迟|晚一轮|晚一回合|留一本|停一本|低本|多留一轮|延后|升本对照|collection-search|collection-policy|decisions", answer_text):
                             collection_note = "已有升本时机搜索。请用复验数据解释早升与低本找对子对最终集齐的影响，没拉开差距就说明。"
                     suggest(collection_note)
 

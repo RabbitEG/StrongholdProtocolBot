@@ -433,3 +433,35 @@ section.panel h2 .icon {
 .derivation .equation { font: bold 22px/1.5 var(--mono); overflow-wrap: anywhere; }
 .derivation .key-step { background: #e3e5ff; box-shadow: inset 5px 0 var(--electric); }
 .derivation .key-step .equation { color: var(--cobalt); }
+
+/* Keep each decision and both actions together on a phone screen. */
+.content > .decision-map { padding: 0 12px 12px; background: #efeff9; }
+.decision-map .component-title { margin-bottom: 13px; }
+.decision-node { text-align: center; }
+.decision-node + .decision-node::before {
+  display: block; width: 12px; height: 16px; content: ""; background: var(--border-strong);
+  clip-path: polygon(40% 0,60% 0,60% 55%,100% 55%,50% 100%,0 55%,40% 55%);
+  margin: 3px auto 5px;
+}
+.decision-test {
+  display: flex; width: fit-content; max-width: 100%; align-items: center;
+  margin: auto; padding: 4px 20px 5px 10px; gap: 10px;
+  font-size: 21px; font-weight: 800; line-height: 1.4;
+  color: var(--on-dark); background: var(--panel-dark);
+  clip-path: polygon(0 0,100% 0,100% calc(100% - 9px),calc(100% - 9px) 100%,0 100%);
+}
+.decision-test b { font: 800 17px var(--mono); color: var(--cyan); border-right: 1px solid var(--violet); padding-right: 9px; }
+.decision-fork { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px; position:relative; padding: 17px 0; }
+.decision-fork::before,.decision-fork::after {
+  position:absolute; content:""; left:24.4%; right:24.4%; top:7px; height:9px;
+  border:2px solid var(--border-strong); border-bottom:0;
+}
+.decision-fork::after { transform:rotate(180deg); top:auto; bottom:7px; }
+.decision-arm { background: var(--surface); border: 1px solid #968fd9; box-shadow: inset 0 3px #4737d9; }
+.decision-arm + .decision-arm { border-color:#6597b0; box-shadow: inset 0 3px #108295; }
+.decision-arm strong { display:block; color:var(--cobalt); font-size:19px; padding:5px 3px 2px; background:#e2e1ff; }
+.decision-arm + .decision-arm strong { color:#075d70; background:#d9f5fc; }
+.decision-arm p { padding:5px 9px 8px; font-size:19px; line-height:1.38; font-weight:600; }
+.decision-join { color:#363259; font-weight:550; font-size:18px; line-height:1.42; }
+.decision-fork i { position:absolute; width:2px; height:8px; left:calc(50% - 1px); top:0; background:var(--border-strong); }
+.decision-fork i:last-child { top:auto; bottom:0; }

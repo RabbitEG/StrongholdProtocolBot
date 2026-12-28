@@ -67,11 +67,14 @@ def _study(market, anchor, budgets, economy, save_until, income, pursue, n, seed
         return dict(credits=income, feasible=0, screened=0, verified=[], on_offer=None)
     schedules = {path: list(_schedule(path, budgets, economy, end, income)) for path in paths}
     base = paths[0]
-    # A natural offer can only be used to decide between policies with the
-    # very same past, including cash reserves. Never select by future rolls.
-    alternative = next((p for p in paths if p and p[0] != base[0] and p[1:] == base[1:]), None)
-    decision = min(base[0], alternative[0]) if alternative else 0
-    if decision and schedules[base][:decision-1] != schedules[alternative][:decision-1]:
+    # Compare openings on the SAME continuation as the funded path.
+    # The baseline can have a different date for every later upgrade.
+    fastest = min(paths, key=lambda x: (x[-1], x)) if anchor else base
+    early = fastest
+    peers = [p for p in paths if p and p[0] != early[0] and p[1:] == early[1:]]
+    alternative = min(peers, key=lambda p: abs(p[0]-early[0]), default=None)
+    decision = min(early[0], alternative[0]) if alternative else 0
+    if decision and schedules[early][:decision-1] != schedules[alternative][:decision-1]:
         decision = 0
     farm = bool(pursue and market.tier[market.ids].min() > 1)
     candidates = [(path, mode) for path in paths for mode in ([False,True] if farm else [False])]
@@ -91,12 +94,11 @@ def _study(market, anchor, budgets, economy, save_until, income, pursue, n, seed
     # matched early/late contrast, and the strongest change elsewhere.
     scores = {k: run(k, screen_n, screen_seed)[1]["loss"] for k in candidates}
     nominated = min(candidates, key=scores.get)
-    fastest = min(paths, key=lambda x: (x[-1], x)) if anchor else base
     selected = [(base, False), (base, farm), nominated, (fastest, farm)]
     if alternative:
-        fast_peer = (alternative[0],) + fastest[1:]
-        if fast_peer in schedules:
-            selected.append((fast_peer, farm))
+        baseline_peer = (alternative[0],) + base[1:]
+        if baseline_peer in schedules:
+            selected.append((baseline_peer, farm))
         selected.extend([(alternative, False), (alternative, farm)])
     other = [k for k in candidates if k[0] not in (base, alternative)]
     if other:
@@ -106,7 +108,7 @@ def _study(market, anchor, budgets, economy, save_until, income, pursue, n, seed
         sim, row = run(key, n, validation_seed)
         row["nominated"] = key == nominated
         verified.append(row)
-        if decision and key[0] in (base, alternative) and key[1] == farm:
+        if decision and key[0] in (early, alternative) and key[1] == farm:
             branches[key[0]] = sim.offer, sim.finished
 
     adaptive = None
@@ -125,12 +127,12 @@ def _study(market, anchor, budgets, economy, save_until, income, pursue, n, seed
                                    early=_metrics(before[ids], end, goal), late=_metrics(after[ids], end, goal)))
             adaptive = dict(round=decision, early=list(early), late=list(late), farm=farm,
                             branches=groups, **_metrics(fixed_rule, end, goal))
-    return dict(credits=income, feasible=count, screened=len(scores), screen_n=screen_n,
+    return dict(credits=income, earliest=list(fastest), feasible=count, screened=len(scores), screen_n=screen_n,
                 screen_seed=screen_seed, validation_seed=validation_seed, verified=verified, on_offer=adaptive)
 
 
 def compare(market, upgrades, budgets, economy, save_until, scenarios, pursue, n, seed, goal):
-    return dict(goal=goal, groups=[_study(market, tuple(upgrades), budgets, economy, save_until, income,
+    result = dict(goal=goal, groups=[_study(market, tuple(upgrades), budgets, economy, save_until, income,
                                          pursue, n, seed, goal) for income in scenarios],
                 guide="按相同过渡预算搜索各层升本时机，保留固定路线及首个升本早晚对照。feasible 是资金可行日程数，"
                 "screened 是抽样初筛策略数，verified 另用新种子按 trials 局复核。nominated 仅指初筛首选，非全局最优。"
@@ -138,3 +140,8 @@ def compare(market, upgrades, budgets, economy, save_until, scenarios, pursue, n
                 "on_offer 按首个分歧轮自然排有持牌同名则晚升、否则早升。branches 分有无同名的两组，各比早晚升。"
                 "mean_turn 为集齐轮均值，未齐记截止轮+1。loss 越低越好，fastest 用 mean_turn，by_deadline 用未齐率。"
                 "se 为该指标的抽样标准误。差距小于约两倍双方标准误之和时不分胜负。各赏金情景仅作条件对照。")
+    from .decision_tree import recruitment
+    policy = recruitment(result["groups"], budgets, economy, market, pursue)
+    if policy:
+        result["policy"] = policy
+    return result

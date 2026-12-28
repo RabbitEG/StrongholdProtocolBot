@@ -511,6 +511,37 @@ def _derivation(section, title):
     return blocks
 
 
+def _decision_blocks(section, title):
+    blocks, nodes, height = [], [], 0
+
+    def emit():
+        body = "".join(nodes)
+        blocks.append(_Block(f'<section class="decision-map">{_title(title)}{body}</section>', height + 61))
+
+    for i, node in enumerate(_items(section["nodes"], 6), 1):
+        question = _text(node["when"], 80)
+        after = _text(node.get("after", ""), 90)
+        choices = _items(node["choices"], 2)
+        if len(choices) != 2:
+            raise ReportHTMLError("决策节点需要两个分支")
+        arms, sizes = [], []
+        for label, action in choices:
+            label, action = _text(label, 28), _text(action, 80)
+            arms.append(f'<div class="decision-arm"><strong>{escape(label)}</strong><p>{escape(action)}</p></div>')
+            sizes.append(30 * _lines(label, 27) + 27 * _lines(action, 25))
+        size = 73 + 31 * _lines(question, 45) + max(sizes) + (26 * _lines(after, 57) if after else 0)
+        if nodes and height + size > 845:
+            emit()
+            nodes, height = [], 0
+        nodes.append(f'<div class="decision-node"><div class="decision-test"><b>{i:02d}</b>{escape(question)}</div>'
+                     f'<div class="decision-fork"><i></i>{"".join(arms)}<i></i></div>'
+                     f'<p class="decision-join">{escape(after)}</p></div>')
+        height += size
+    if nodes:
+        emit()
+    return blocks
+
+
 def _blocks(sections: Sequence[dict]) -> list[_Block]:
     blocks = []
     for section in _items(sections, _MAX_SECTIONS):
@@ -526,6 +557,8 @@ def _blocks(sections: Sequence[dict]) -> list[_Block]:
                 else:
                     for part in _text_segments(text):
                         blocks.append(_Block(f'<p class="body">{_inline(part)}</p>', 29 * _lines(part)))
+        elif kind == "decision_tree":
+            blocks.extend(_decision_blocks(section, title))
         elif kind == "derivation":
             blocks.extend(_derivation(section, title))
         elif kind == "metrics":
@@ -584,7 +617,7 @@ def _report_blocks(conclusion: str, sections: Sequence[dict]) -> list[_Block]:
             conditions.append(section)
         elif section.get("appendix") or kind in ("sources", "references"):
             appendix.append(section)
-        elif section.get("spotlight") and kind in ("metrics", "chart", "table"):
+        elif section.get("spotlight") and kind in ("metrics", "chart", "table", "decision_tree"):
             spotlight.append(section)
         else:
             analysis.append(section)
