@@ -69,10 +69,10 @@ METHODS = (
            "offers 是普通店里已经看到的新人。给原盘、预算 budget、留钱 reserve、轮数，可限空格 cells 和 directions，默认只朝右。"
            "已带棋盘只用原盘。max_leaks 给每场漏怪上限。",
            "比较不买、留够钱时达标最便宜的 minimum、留够钱总漏最少的 best 和放宽留钱的结果。普通余钱不跨轮。"),
-    Method("lane_gear", "plan_lane_gear", ("分装", "分给谁", "分着穿", "集中给", "给谁穿", "留一件", "只穿", "两件都给", "闲置装备"),
+    Method("lane_gear", "plan_lane_gear", ("分装", "分给谁", "分着穿", "集中给", "给谁穿", "留一件", "只穿", "两件都给", "闲置装备", "先穿一件", "看怪再穿", "看清来敌再穿", "通用分装", "提前穿"),
            "第五轮手里有短刀和怀表，分给谁漏得最少？只穿一件够吗？",
-           "loose 列已经拿到的一两件闲置常驻装备。可用 wearers 限人、max_leaks 限每场漏怪数。带入棋盘时不再填 units、stage、layers、code。",
-           "按 minimum 看每场达标的最少用量，best 看总漏最少。比较单件、集中和分穿，保留现装，给出选中的棋盘码。"),
+           "loose 列已经拿到的一两件闲置常驻装备。可用 wearers 限人、max_leaks 限每场漏怪数。带入棋盘省略 units、stage、layers、code。多种来敌用 kinds、wave_seeds 或 wave_count。",
+           "minimum 看每场达标的最少用量。单波 best 看总漏最少，多波先比最差场。one_early 先穿一件，再按波补穿。给出选中的棋盘码。"),
     Method("facing_defense", "run_facing_defense", ("不挪", "不动格", "转身", "转向", "朝向", "转一人", "转两人", "朝哪"),
            "格子不动，最多转两人，谁朝哪能不漏怪？",
            "units 按原盘列行列和朝向，turn 只列允许转的人，省略可转全队，max_turns 给一或二。max_leaks 是每场最多可漏，默认零。"

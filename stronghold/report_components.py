@@ -1761,7 +1761,81 @@ def _lane_purchase(r):
     return [_table("lane-purchase-" + _digest(r), title, ["人选与落点", "买价 / 剩钱", "每场漏怪", "结果"], rows, note)]
 
 
+def _lane_gear_waves(r):
+    from .board_codes import cell
+
+    key = _digest(r)
+    at = {u["name"]: cell(u) for u in r["board"]}
+    limit = r["max_leaks"]
+    target = f"每场最多漏 {limit} 只" if limit else "每场零漏"
+
+    def counts(values):
+        return "/".join(map(str, values))
+
+    def equip(give):
+        worn = {}
+        for who, what in give:
+            worn.setdefault(who, []).append(what)
+        return "，".join(f"{at[who]}{who}戴" + "再戴".join(items) for who, items in worn.items()) or "都留着"
+
+    def label(wave):
+        enemy = wave["featured"] or "、".join(f["name"] for f in wave["foes"][:2])
+        return f"{enemy}（{wave['wave_seed']}）"
+
+    def compare(when, action, worst):
+        return [when, action, str(worst), "达标" if worst <= limit else f"超 {worst-limit} 只"]
+
+    best, minimum, early = r["best"], r["minimum"], r["one_early"]
+    head = [compare("原盘", "不加装备", r["original"]["worst"]),
+            compare("提前定好", equip(best["give"]), best["worst"])]
+    if minimum and minimum != best:
+        head.append(compare("固定最省", equip(minimum["give"]), minimum["worst"]))
+    if early:
+        head.append(compare("先穿一件", equip(early["first"]["give"]), early["worst"]))
+    head.append(compare("看怪再穿", "各波分别选", r["adaptive_worst"]))
+    note = f"要求{target}。"
+    if not minimum:
+        note += "没有固定分法能每场达标。"
+    elif not minimum["give"]:
+        note += "原盘已经达标，可以全留。"
+    else:
+        note += f"固定穿法有 {r['passed']} 种达标，最少穿 {len(minimum['give'])} 件。"
+    if r["count"] == 1:
+        note += "指定人选没有可用空位。"
+    elif r["gap"]:
+        note += f"若能看清来敌再穿，比提前定好最差一场少漏 {r['gap']} 只。"
+    note += f"同图试 {r['count']} 种分法，共 {r['simulations']} 场。先比最差场，再比总漏数。"
+    if r["auto_stage"]:
+        note += "地图取自首波。"
+    if any(u["auto"] for u in r["board"]):
+        note += "没写格子的人按名单自动摆放。"
+    tables = [_table("gear-timing-" + key, f"第 {r['round_no']} 轮 · {r['stage']} · 什么时候穿",
+                     ["时机", "先做什么", "最差漏数", "结果"], head, note)]
+
+    if early:
+        rows = []
+        for wave, step in zip(r["waves"], early["steps"], strict=True):
+            extra = equip(step["extra"]) if step["extra"] else "留着不穿"
+            rows.append([label(wave), extra, counts(step["result"]["leaks"])])
+        tables.append(_table("gear-reserve-" + key, "先让" + equip(early["first"]["give"]),
+                             ["来敌（种子）", "第二件怎么用", "各场漏数"], rows,
+                             f"先穿的装备不动。若开战前能看到来敌，再决定{early['first']['keep'][0]}给谁。"
+                             f"战斗种子按 {counts(r['seeds'])} 排列。"))
+
+    rows = []
+    for w in r["waves"]:
+        rows.append([label(w), counts(w["original"]), counts(w["fixed"]),
+                     equip(w["best"]["give"]) + f"（漏 {counts(w['best']['leaks'])}）"])
+    note = ("固定漏数按提前定好的穿法。看怪再穿时，每波从原盘重新选一次。"
+            f"漏数按战斗种子 {counts(r['seeds'])} 排列。只看本路同一轮的不同来敌，不推算出现概率和联防扣血。")
+    tables.append(_table("gear-enemies-" + key, "提前定好和看怪再穿，各场漏几只",
+                         ["来敌（种子）", "原盘漏数", "固定漏数", "看怪再穿（漏数）"], rows, note))
+    return tables
+
+
 def _lane_gear(r):
+    if "waves" in r:
+        return _lane_gear_waves(r)
     from .board_codes import cell
 
     at = {u["name"]: cell(u) for u in r["board"]}

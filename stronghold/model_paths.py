@@ -31,7 +31,7 @@ GUIDE = """
 普通轮比较手摆召唤物、装置、打字机、狼群战术点和不手摆，调用 plan_lane_summons。owner 填召唤者本名，固定本体及技能。带入棋盘时省略 code、units、stage、layers。默认单个全合法格四向，凯瑟琳默认试正对本队干员的一至两个。spots 限候选格，格子后可写方向，max_deploy 限数量。给出完整摆法用 plans，如 [["B6下"],["C6右"]]，每组所有格都要写方向，不与前两项合用。只比较一人手里的召唤物。不手摆仍保留自动机制。
 同一轮换不同来敌、最怕哪波、几波共用站位或看怪再挪，用 plan_lane_waves。kinds 可选飞行、隐匿、折射、复苏、特异、元素、持续、频次、致命。指定波次种子用 wave_seeds，只说试几种来敌用 wave_count。三种选法只用一种。默认允许挪任意一人，move 限人，空列表只看原盘。trials 为每波次数。带棋盘不填 code、units、layers、stage。连续多轮不要用这个工具。
 这排买谁守线、只上一个新人放哪、与不买或少留一块比较本路漏怪，用 plan_lane_purchase。offers 列现有商店不同名常驻新人，budget、reserve 是当前余额和上场后本轮要留的钱，level 用实际本数，max_leaks 是每场上限。带入棋盘不填 code、units、layers、stage，只有名单填原队 units。cells 指定空格，默认试全部空格，directions 默认只向右。不要自行删除候选。不含换人、同名晋升和买入后补穿。
-普通轮手里已有一两件装备，比较给谁少漏、能否留一件或集中分穿，用 plan_lane_gear。loose 只列已合成后闲置的常驻装备，原装备不卸。有棋盘只填轮数、loose 和可选 wearers、max_leaks、种子，省略 code、units、stage、layers。只有名单时填 units。不同玩家不能互送。
+普通轮手里已有一两件装备，比较给谁少漏、能否留一件或集中分穿，用 plan_lane_gear。loose 只列已合成后闲置的常驻装备，原装备不卸。有棋盘只填轮数、loose 和可选 wearers、max_leaks、种子，省略 code、units、stage、layers。只有名单时填 units。不同玩家不能互送。同一轮试多种来敌的穿法仍用 plan_lane_gear。多波只选 kinds、wave_seeds、wave_count 之一，单波用 wave_seed。trials 是每波的战斗样本数。多波自动对比提前固定、先穿一件及看怪再穿，不用另跑换位。
 普通轮格子不动、转一人或两人用 run_facing_defense。按题设还原 units 的原朝向，turn 指定可转名单，max_turns 指人数上限。若题中有普通轮棋盘，按各自的图号、行列、方向、精锐、技能填写，别用自动站位覆盖。棋盘列明的技能只对该队生效。
 普通轮单看一路的漏怪、换位和再部署用 calculation 的 run_lane_defense。move 列所有允许移动的人，最多挪其中一人到空格，best 为空保留原位。倒地和漏怪在时间上重叠不能证明因果。回答时区分冷却、等费、整场未再部署。复盘漏的敌人、剩血、缺几刀时开 review_leaks，按 leak_review 区分冲线和超时，说明明细种子。没有我方实扣记录也可能打过护盾。按末段实扣折算的段数不能当成攻击次数。不同阵容另算同一地图与种子。
 第14轮联合终极，只查点准备时激活的层数、旧层能否救回、手牌换谁能凑到进隐藏的线，用 plan_hidden_swaps。boards、hands、layers 按人给，keep 保护场上，candidates 限制谁可换上，手里其他人仍列在 hands。未列队友确认能计入的总层数给 other_layers。能进隐藏还要赢且结算生命够。若继续试打，手牌写入每个合战方案的 hands，换下的人带原装备回手。

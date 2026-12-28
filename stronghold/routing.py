@@ -406,7 +406,7 @@ direct 表示模型自行推导或解释。它可与工具路径并列，也可�
 问普通轮召唤物怎么摆、狼群选战术点、凯瑟琳装置朝谁、打字机和机动盾放哪或不手摆会漏几只，走 calculation 的 plan_lane_summons，objectives 留空。只查特性和描述走资料。
 问同一轮几种来敌谁最难守、几波通用站位、提前挪一人还是看怪再挪，走 calculation 的 plan_lane_waves，objectives 留空。同一波多试几次走 run_lane_defense。
 问这排买一名新人守线、放哪个空格少漏、如何留够钱且守住，走 calculation 的 plan_lane_purchase，objectives 留空。只看眼前商店和本路普通轮。只求人数开约走 plan_lineup。
-普通轮手里一两件闲置装备给谁、集中还是分穿、几件够守住一路，走 calculation 的 plan_lane_gear，objectives 留空。只用现有空位。
+普通轮手里一两件闲置装备给谁、集中还是分穿、几件够守住一路，走 calculation 的 plan_lane_gear，objectives 留空。换几种来敌比较提前穿、先穿一件和看怪再穿也走此工具。只用现有空位。
 普通轮固定格子只转一人或两人，比较朝向、转身、要转几人才能少漏，走 calculation 的 run_facing_defense，objectives 留空。普通轮棋盘里的技能编号和行列是起始条件。
 普通轮只看自己一路、查漏的是谁和出门时剩多少血、找少漏怪的站位、查倒地再部署为什么等费，走 calculation 的 run_lane_defense，objectives 留空。无需虚构队友。多路一起结算另用联防。
 联合终极第14轮只问开战算多少层、手牌换上一人能否捞回旧层数、谁能凑够进隐藏的门槛，走 calculation 的 plan_hidden_swaps，objectives 留空。需要实际胜负、扣血时再试打。

@@ -48,6 +48,15 @@ def _settings(args, preferences, choices, *, min_waves=2):
     target = args.get("max_leaks", 0)
     if not defense._int(target, 0, 999):
         raise ValueError("每场漏怪上限请给0至999的整数。")
+    select = wave_selection(args, min_waves=min_waves)
+    payload = dict(round_no=args["round_no"], lane=True, cross_wave=True, units=units, layers=layers,
+                   seed=seed, trials=trials, move=move, lineup_skills=LINEUP_SKILLS)
+    if stage is not None:
+        payload["stage"] = stage
+    return payload, select, target
+
+
+def wave_selection(args, *, min_waves=2):
     if len({"kinds","wave_seeds","wave_count"} & args.keys()) > 1:
         raise ValueError("指定特训敌种、指定波次种子和自动选几波，只用一种选法。")
     select = {"count": args.get("wave_count", 3)}
@@ -61,11 +70,7 @@ def _settings(args, preferences, choices, *, min_waves=2):
         select = {"kinds" if typed else "seeds": values, "count": len(values)}
     if not defense._int(select["count"], min_waves, 6):
         raise ValueError(f"请选{min_waves}至6波来敌。")
-    payload = dict(round_no=args["round_no"], lane=True, cross_wave=True, units=units, layers=layers,
-                   seed=seed, trials=trials, move=move, lineup_skills=LINEUP_SKILLS)
-    if stage is not None:
-        payload["stage"] = stage
-    return payload, select, target
+    return select
 
 
 def _preview(engine, payload, select):

@@ -58,7 +58,7 @@ def _command_rows(scheme: CommandScheme, keys: Iterable[str], *, quick: bool = F
         if gear_forms:
             rows.append({"command": "\n".join(scheme.render(f) for f in gear_forms),
                          "description": "同一张棋盘怎么守\n不卖人换装请报副本、店里亮出的牌和拟态。装备区另有几格已占也要说。\n召唤物可以指定摆法，如 B6下。也能找空格和方向，跟不手摆比。\n换几种来敌，可指定特训敌种。比较提前挪一次和看清来敌再挪。\n买人补空位要报余额、留几块和这排人选。新人默认朝右，可指定空格和方向。\n装备报一两件闲置成品。只填空位，原装备不动。"
-                                        "\n可限定穿给谁、每场最多漏几只。对比单穿、集中和分穿，再拿新棋盘码。"})
+                                        "\n可限定穿给谁、每场最多漏几只。对比单穿、集中和分穿，再拿新棋盘码。另可问先穿一件，看到来敌再穿第二件。"})
         if compare_forms:
             rows.append({"command": "\n".join(scheme.render(f) for f in compare_forms),
                          "description": "照抄哪一盘\n同图可比两到四张盘，成员可以不同。各自守同一路，试相同来敌。可问每盘只转一人、看清来敌再选。"

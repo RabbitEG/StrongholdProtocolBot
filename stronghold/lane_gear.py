@@ -1,7 +1,7 @@
 """Allocate one or two items already in storage on a fixed ordinary lane."""
 from itertools import combinations_with_replacement, permutations
 
-from . import board_codes as codes, board_loadout, gear_picks, lane_board, normal_defense as defense
+from . import board_codes as codes, board_loadout, gear_picks, lane_board, lane_waves, normal_defense as defense
 from .cancellation import check_cancelled
 from .case_conditions import condition_key
 from .equipment_rules import _MORPH
@@ -12,13 +12,18 @@ from .skill_selection import LINEUP_SKILLS
 
 NAME = "plan_lane_gear"
 _FIELDS = defense.TOOL["parameters"]["properties"]
+_WAVE_FIELDS = ("wave_seeds", "kinds", "wave_count")
 TOOL = {
     "name": NAME, "type": "function", "strict": False,
     "description": "第1至13轮本路守线，手里已有一两件闲置常驻装备。穷举不穿、穿一件、同人两件和分穿，比较本路漏怪。"
+                   "多种来敌用 wave_seeds、kinds、wave_count 之一，比较提前穿好、先穿一件和看清来敌再穿。单波才填 wave_seed。"
                    "只用空位，原装不动。给棋盘码或 units。已用 -队 带棋盘时省略 code、units、stage 和 layers。最多360场。",
     "parameters": {"type": "object", "additionalProperties": False, "required": ["round_no", "loose"],
         "properties": {
             **{k: _FIELDS[k] for k in ("round_no", "stage", "seed", "wave_seed", "trials")},
+            **{k: lane_waves.TOOL["parameters"]["properties"][k] for k in ("kinds", "wave_seeds")},
+            "wave_count": dict(lane_waves.TOOL["parameters"]["properties"]["wave_count"],
+                               description="按出怪种类和数量去重，选前几波。省略全部多波参数时只试单波。"),
             "board_from": defense._SOURCE,
             "code": {"type": "string", "description": "本地复算可直接给原盘 B1 或 B2 码。"},
             "units": defense._BOARD, "layers": defense._LAYERS,
@@ -98,13 +103,28 @@ def _group(row):
     return "给同一人" if give[0][0] == give[1][0] else "分给两人"
 
 
-def _rank(rows, target, board, stage, layers):
+def _entry(row, board, stage, layers, target=None):
+    result = dict(row, code=codes.encode(stage, _dressed(board, row), layers))
+    if target is not None:
+        leaks = row["leaks"]
+        result.update(worst=max(leaks), total=sum(leaks), passed=max(leaks) <= target)
+    return result
+
+
+def _minimum(rows, target, score):
+    return min((r for r in rows if max(r["leaks"]) <= target),
+               key=lambda r: (len(r["give"]), score(r)), default=None)
+
+
+def _rank(rows, target, board, stage, layers, *, robust=False):
     def score(row):
+        if robust:
+            return _wave_score(row)
         leaks = row["leaks"]
         return sum(leaks), max(leaks), -leaks.count(0), len(row["give"])
 
     def entry(row):
-        return dict(row, code=codes.encode(stage, _dressed(board, row), layers))
+        return _entry(row, board, stage, layers, target if robust else None)
 
     groups = {}
     for row in rows:
@@ -115,14 +135,119 @@ def _rank(rows, target, board, stage, layers):
         breakdown.append(dict(label=name, count=len(options), tied=sum(score(r) == score(chosen) for r in options),
                               best=entry(chosen), passed=sum(max(r["leaks"]) <= target for r in options)))
     best = min(rows, key=score)
-    passing = [r for r in rows if max(r["leaks"]) <= target]
-    minimum = min(passing, key=lambda r: (len(r["give"]), score(r))) if passing else None
+    minimum = _minimum(rows, target, score)
     return dict(groups=breakdown, best=entry(best), minimum=entry(minimum) if minimum else None,
                 tied=sum(score(r) == score(best) for r in rows), original=entry(rows[0]))
 
 
+def _wave_score(row):
+    leaks = row["leaks"]
+    return max(leaks), sum(leaks), -leaks.count(0), len(row["give"])
+
+
+def _second_item(first, row):
+    """None if that final kit cannot follow this irreversible first equip."""
+    who, item = first
+    given = row["give"]
+    # Per-wearer order matters. Across wearers the enumeration uses board order.
+    if next((name for owner, name in given if owner == who), None) != item:
+        return None
+    rest = given.copy()
+    rest.remove(first)
+    return rest
+
+
+def _one_early(rows, per_wave, describe, target):
+    choices = []
+    for early in rows:
+        if len(early["give"]) != 1:
+            continue
+        first, = early["give"]
+        allowed = [(i, extra) for i, row in enumerate(rows)
+                   if (extra := _second_item(first, row)) is not None]
+        # One action per observed wave. Never select separately by combat seed.
+        steps = []
+        for group in per_wave:
+            i, extra = min(allowed, key=lambda pair: _wave_score(group[pair[0]]))
+            steps.append(dict(extra=extra, result=describe(group[i])))
+        leaks = [n for step in steps for n in step["result"]["leaks"]]
+        score = max(leaks), sum(leaks), -leaks.count(0), sum(len(s["extra"]) for s in steps)
+        choices.append((score, early, steps))
+    if not choices:
+        return None
+    score, early, steps = min(choices, key=lambda opt: opt[0])
+    initial = {k: v for k, v in describe(early).items() if k in ("give", "keep", "code")}
+    return dict(first=initial, steps=steps, worst=score[0], total=score[1],
+                passed=score[0] <= target, tied=sum(s == score for s, _, _ in choices))
+
+
+def _wave_plans(waves, kits, results, board, stage, layers, target, two_items):
+    per_wave = [[dict(kit, leaks=values) for kit, values in zip(kits, samples, strict=True)]
+                for samples in results]
+    rows = [dict(kit, leaks=[n for wave in results for n in wave[i]]) for i, kit in enumerate(kits)]
+
+    def describe(row):
+        return _entry(row, board, stage, layers, target)
+
+    summary = _rank(rows, target, board, stage, layers, robust=True)
+    best = summary["best"]
+    index = next(i for i, row in enumerate(rows) if row["give"] == best["give"])
+    details = []
+    for wave, group in zip(waves, per_wave, strict=True):
+        chosen = min(group, key=_wave_score)
+        fixed = group[index]["leaks"]
+        cheapest = _minimum(group, target, _wave_score)
+        details.append(dict(**wave, original=group[0]["leaks"], fixed=fixed, best=describe(chosen),
+                            minimum=describe(cheapest) if cheapest else None,
+                            gap=max(fixed) - max(chosen["leaks"])))
+    worst = max(w["best"]["worst"] for w in details)
+    early = _one_early(rows, per_wave, describe, target) if two_items else None
+    if early:
+        for wave, step in zip(waves, early["steps"], strict=True):
+            step["wave_seed"] = wave["wave_seed"]
+    return dict(**summary, rows=rows, waves=details,
+                passed=sum(max(row["leaks"]) <= target for row in rows),
+                hardest=[w["wave_seed"] for w in details if max(w["fixed"]) == best["worst"]],
+                adaptive_worst=worst, adaptive_pass=worst <= target, gap=best["worst"] - worst,
+                one_early=early)
+
+
+def _multi(engine, payload, wearers, kits, target, select):
+    trials, seed = payload["trials"], payload["seed"]
+    planned = len(kits) * trials * select["count"]
+    if planned > 360:
+        raise ValueError(f"共{len(kits)}种分装、{select['count']}波，各试{trials}场合计{planned}场，超过360场。"
+                         "请减少穿戴人选、波数或每波场次。")
+    setup = dict(payload, cross_wave=True, kits=kits)
+    setup.pop("wave_seed")
+    stage, waves, layout = lane_waves._preview(engine, setup, select)
+    if (layout["moves"] != kits or layout["stage_id"] != f"act3autochess_m{stage:02}"
+            or layout["roster"] != waves[0]):
+        raise ValueError("棋盘、出怪或穿戴顺序与分装预检不符，无法比较。")
+    board, layers = layout["board"], payload["layers"]
+    codes.encode(stage, board, layers)
+    check_scale(planned, max(w["seconds"] for w in waves))
+    seeds = list(range(seed, seed + trials))
+    results = lane_waves._measure(engine, dict(setup, stage=stage), layout, waves, seeds)
+    ranked = _wave_plans(waves, kits, results, board, stage, layers, target, len(payload["loose"]) == 2)
+    return dict(**ranked, board=board, layers=layers, stage=layout["stage"], stage_id=layout["stage_id"],
+                round_no=payload["round_no"], seeds=seeds, trials=trials, selection=select,
+                auto_stage="stage" not in payload, loose=payload["loose"], wearers=wearers, max_leaks=target,
+                count=len(kits), simulations=planned, rules_revision=RULE_REVISION, engine_commit=engine.commit,
+                scope="同图同轮不同来敌的独立样本，满练无机变。保留原装、格子和朝向，只用空位。"
+                      "best 是提前固定穿法，先看最差场、总漏、零漏场数，再少用装备。minimum 是每场都达标时最省装备的穿法。"
+                      "按 waves 顺序，再按战斗种子排列漏数。每波 best 为看清来敌再穿，不能提前知道战斗结果。"
+                      "若能在开战前看清来敌，one_early 先按 first 穿一件，再按该波 steps 的 extra 补穿，空则留着。"
+                      "result 是最终穿法，不能再次穿第一件。不同波都从原盘出发，不能按战斗种子临时改装。"
+                      "gap 对比两种时机的最差场。闲置物不进棋盘码。只看本路，不代表出现概率或联防扣血。")
+
+
 def run(engine, arguments, *, skill_preferences=None, player_skills=None):
     payload, wearers, kits, target = _settings(arguments, skill_preferences, player_skills)
+    if any(k in arguments for k in _WAVE_FIELDS):
+        if "wave_seed" in arguments:
+            raise ValueError("单波 wave_seed 与多波选法不能同时填写。战斗种子另给 seed。")
+        return _multi(engine, payload, wearers, kits, target, lane_waves.wave_selection(arguments))
     layout = defense.simulate(engine, dict(payload, layout_only=True))
     if layout.pop("moves") != [None]:
         raise ValueError("分装试打不应移动站位。")
@@ -160,7 +285,8 @@ def run(engine, arguments, *, skill_preferences=None, player_skills=None):
 
 
 def case_keys(result):
-    return {condition_key([result["stage_id"], result["round_no"], result["wave_seed"], result["layers"],
+    waves = [w["wave_seed"] for w in result["waves"]] if "waves" in result else [result["wave_seed"]]
+    return {condition_key([result["stage_id"], result["round_no"], wave_seed, result["layers"],
                            [{k: v for k, v in u.items() if k != "auto"} for u in _dressed(result["board"], plan)]])
-            for plan in result["rows"] if plan["leaks"]}
+            for plan in result["rows"] if plan["leaks"] for wave_seed in waves}
 
