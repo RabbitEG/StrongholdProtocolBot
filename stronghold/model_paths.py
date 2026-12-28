@@ -52,6 +52,7 @@ GUIDE = """
 每轮经济或免费刷新收益用 plan_refresh_income。缺手刷次数就列不同种数或刷完的条件答案，缺阵容别直接认定触发。铃兰前一格（精锐可达两格）才算奥斯塔，先前触发满档用 prior=4。miracle、investor 仅在已激活的分支填层数，零层也表示已开。安洁莉娜可随实际刷新次数叠奇迹。部分禁用推不出完整留池。
 终极逐轮收入、悬赏、机变、领装备用 lookup_round_rewards。第几轮就填 rounds 数组，名单用 details。选中的悬赏传 bounties 及逐场 outcomes，跨轮规划也能复用，别重复加钱。
 多轮留钱、逐轮收支、免费次数跨轮、先扣后领、随机或任选奖励用 plan_round_budget，没升本要求可不填本数。steps.income 替换当轮基础收入，due 先付，late 后领。只结转表示余钱全带无息。未知掉落不作收入。
+从开局尽快凑齐多人用 plan_collection，逐轮比较补战力吃悬赏和自然碰精、另买一张碰精。未指定局先查全员留池。
 跨轮买齐、多轮追人、锁店升本或比较先刷先买的达成率用 plan_round_hunt。已知局追一张用 operator，明确每排概率才填 row_chance。多人请用 routes，组内都买、组间任选，任一人即可要拆成两个单人组。按阵容补位传 owned 和 targets。当前排用 offers，空格用 empty_slots。每轮手刷上限用 caps，保留额逐轮填 reserve。默认最多买两张，允许先买后改追看 if_third_allowed。看 gain_effects 和不锁对照 without_freeze。单张提前买填 buy_by，deadline 涵盖后续硬开销。windows 对比不同买人期限，不能把放宽后的机会算成按期买到。
 仅反推升本期限、缺面板价时用 plan_level_route。先确认想要自然开店就到目标本数还是当轮可升。commitments 列必付金额与确定的未来额外收入，缺面板价省略 upgrade_price。无需禁用。
 追一个干员还缺一到三张，问买、锁店、过轮、利滚利留五块，用 plan_shop_freeze。按当前回合、余额、本数、展示张数和已空格计算。普通余钱清零。追精锐已持有的份数计入 taken。

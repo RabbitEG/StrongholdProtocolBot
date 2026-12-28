@@ -55,7 +55,7 @@ from .battle_shares import SHARE_QUERY, combined_requested, requested_bases, und
 from .answer_receipt import answer_incomplete, record_answer_event, record_answer_exchange, record_answer_failure, record_recovered_answer
 from .ban_codes import current_bans
 from .ban_pool import BAN_POOL_TOOL, describe_ban_pool, lookup_ban_pool
-from . import layer_deadline, round_budget, round_hunt, round_rewards
+from . import collection, layer_deadline, round_budget, round_hunt, round_rewards
 from . import cash_items, coupon, gear_recovery, hammer_rewards, level_route, pair_promotion, refresh_income, sale_plan, smith_upgrades
 from . import beacon_gift, board_codes, board_contrast, board_transfer, coop_assault, facing_defense, gear_picks, hidden_swaps, joint_shops, lane_boards, lane_defense, lane_gear, lane_purchase, lane_summons, lane_waves, lineup_search, normal_defense, pair_lineups, reward_buys, reward_chain, roster_coverage, round_progress, shop_budget, shop_finish, shop_freeze
 from . import roster_identity
@@ -410,7 +410,7 @@ METHOD_PYTHON = {
 }
 CALCULATORS = [
     *COMBAT_TOOLS, *CALCULATOR_TOOLS, COVENANT_TOOL, WINDOW_TOOL, DRAW_TOOL, SWALLOW_TOOL,
-    cash_items.TOOL, coupon.TOOL, hammer_rewards.TOOL, smith_upgrades.TOOL, level_route.TOOL, round_rewards.TOOL, round_budget.TOOL, round_hunt.TOOL, gear_recovery.TOOL, pair_promotion.TOOL, refresh_income.TOOL, sale_plan.TOOL,
+    cash_items.TOOL, coupon.TOOL, hammer_rewards.TOOL, smith_upgrades.TOOL, level_route.TOOL, round_rewards.TOOL, round_budget.TOOL, round_hunt.TOOL, collection.TOOL, gear_recovery.TOOL, pair_promotion.TOOL, refresh_income.TOOL, sale_plan.TOOL,
     ROUND15_BOSS_TOOL, EQUIPMENT_TOOL, gear_picks.TOOL, CONVERSION_ANALYSIS_TOOL, BAN_POOL_TOOL, STACK_TOOL, layer_deadline.TOOL,
     lineup_search.TOOL, pair_lineups.TOOL, roster_coverage.TOOL, shop_budget.TOOL, shop_finish.TOOL, joint_shops.TOOL, shop_freeze.TOOL, reward_chain.TOOL, reward_buys.TOOL, beacon_gift.TOOL,
 ]
@@ -547,6 +547,8 @@ def run_local_tool(
         return round_rewards.lookup_round_rewards(**arguments)
     if name == round_budget.NAME:
         return round_budget.plan_round_budget(**arguments)
+    if name == collection.NAME:
+        return collection.plan_collection(store, **arguments)
     if name == round_hunt.NAME:
         return round_hunt.plan_round_hunt(store, **arguments)
     if name == shop_freeze.NAME:
@@ -562,7 +564,7 @@ def run_local_tool(
             arguments, run_tool=run_local_tool,
             allowed_tools=CALCULATOR_NAMES - {SWALLOW_TOOL_NAME, ROUND15_TOOL_NAME, BAN_TOOL_NAME, STACK_NAME, layer_deadline.NAME, *ROUND_TOOLS,
                                               lineup_search.NAME, pair_lineups.NAME, roster_coverage.NAME, shop_budget.NAME, shop_finish.NAME, joint_shops.NAME, shop_freeze.NAME, reward_chain.NAME, reward_buys.NAME, beacon_gift.NAME, gear_picks.NAME,
-                                              cash_items.NAME, coupon.NAME, hammer_rewards.NAME, smith_upgrades.NAME, level_route.NAME, round_rewards.NAME, round_budget.NAME, round_hunt.NAME, gear_recovery.NAME, pair_promotion.NAME, refresh_income.NAME, sale_plan.NAME},
+                                              cash_items.NAME, coupon.NAME, hammer_rewards.NAME, smith_upgrades.NAME, level_route.NAME, round_rewards.NAME, round_budget.NAME, round_hunt.NAME, collection.NAME, gear_recovery.NAME, pair_promotion.NAME, refresh_income.NAME, sale_plan.NAME},
         )
     if name == SWALLOW_TOOL_NAME:
         return calculate_swallow_sensitivity(**arguments)
@@ -704,6 +706,8 @@ def _computed_cases(
     if name == round_budget.NAME:
         trials = result.get("alternatives") or result.get("first") or ()
         return name, {condition_key([arguments, t.get("option", t.get("after"))]) for t in trials} or {arguments}
+    if name == collection.NAME:
+        return name, {condition_key([arguments, c["pursue"], c["credits"]]) for c in result["cases"]}
     if name == round_hunt.NAME:
         keys = {condition_key([arguments, t["action"]]) for t in result.get("first", ())}
         keys.update(condition_key([arguments, t["buy_by"]]) for t in result.get("windows", ())
@@ -1886,7 +1890,12 @@ class Assistant:
         prep_tools = [layer_deadline.TOOL] if layer_timing else []
         cross_round = (core and re.search(r"下[轮回]|下个回合|跨轮|逐轮|每轮|[一二三四五六七八九十0-9](?:轮|回合)", analysis_question)
                        and re.search(r"刷|店|升本|块|利滚利|领钱|开局[一二三四五六1-6]本|[余金]额|到[账帐]|留钱|付钱|买[到下齐]|付清", analysis_question))
-        reward_query = core and round_rewards.relevant(analysis_question)
+        collecting = core and collection.relevant(analysis_question)
+        if collecting:
+            cross_round = True
+            prep_tools.extend((collection.TOOL, reward_chain.TOOL, BAN_POOL_TOOL))
+            required_calculators = set(required_calculators) | {collection.NAME}
+        reward_query = collecting or (core and round_rewards.relevant(analysis_question))
         if reward_query:
             prep_tools.append(round_rewards.TOOL)
         if cross_round:
@@ -2861,6 +2870,11 @@ class Assistant:
                              "直接提交一批计算。确实缺字段时用 search_reference 搜缺项，下一轮开放完整查表工具。")
         if (draw_item or code_query) and not any(tool["name"] == BAN_TOOL_NAME for tool in available_tools):
             available_tools = [*available_tools, BAN_POOL_TOOL]
+        if collecting:
+            instructions += ("\n从开局尽早拿齐干员，先核实全员留池。未给禁用可明确选代表局。用 plan_collection 同批对照"
+                             "快升和留钱补战力再升，给可行的逐轮操作。比较第3、9、11轮补战力本人拿赏与未拿的净影响，"
+                             "未知击倒率不平均，不保证第11轮有悬赏。按本数决定何时碰精，实付最后一张，免费三选一补缺后更新后续集齐率。"
+                             "不能只在末尾附单次命中率。若自写程序也要把这些事件并入同一条路径。")
         if reward_query:
             instructions += ("\n涉及联合终极各轮收入、奖励敌人、机变和装备轮选，先用 lookup_round_rewards 查轮次和卡面，"
                              "不用普通抽池概率。后续逐轮规划可原样带入 bounties，已计赏金不可再填 extra。")
@@ -3545,6 +3559,10 @@ class Assistant:
                         turn_instructions += ("\n按问题选plan（只做必需操作）、roll_plan（另加最多手刷）或spend_plan（另花最多现金），"
                                               "两上限不可相加。写明开局、先后收支、付费和免费、余钱、断点。"
                                               "随机未揭晓用guarantee，不得提前按好结果行动。不知道概率不取平均。")
+                    if collection.NAME in completed:
+                        turn_instructions += ("\nplan_collection 每组 complete 从第1轮起累计。pursue 只控制是否顺路另买最后一张，"
+                                              "自然合成仍生效。free_target 是至少免费补到一名目标的局占比。赏金是条件对照，不是实战击倒率。"
+                                              "用实际过渡开销、保留金和条件集齐率判断值不值得，接近抽样误差的差别不可定胜负。")
                     if round_hunt.NAME in completed:
                         turn_instructions += ("\n先给首步和按时买到率。若有 routes，任选一整组才算成功。看 first、dry_route 和 next_row。"
                                               "注明购买上限和 gain_effects 的社区假设。if_third_allowed 是允许多买一张转路的对照，"
@@ -3914,6 +3932,12 @@ class Assistant:
                         notes.append(str(issue))
 
                 suggest(layer_note)
+                collection_note = ""
+                if (collecting and not (partial or alternative or reviewed_batches)
+                        and (collection.NAME in completed or len(named_operators) >= 3)):
+                    collection_note = collection.review(answer_text, collection.NAME in completed)
+                    suggest(collection_note)
+
                 trial_issue = ""
                 if case_evidence and not (partial or alternative or verified_tables):
                     trial_issue = case_evidence.direction_conflict(fields.get("conclusion", answer_text))
@@ -3963,7 +3987,7 @@ class Assistant:
                 if share_issue:
                     suggest(share_issue)
                 shop_issue = ""
-                budget_only = (any(n in completed for n in (round_rewards.NAME, shop_budget.NAME, shop_finish.NAME, joint_shops.NAME, shop_freeze.NAME, reward_chain.NAME, reward_buys.NAME, level_route.NAME, round_budget.NAME, round_hunt.NAME,
+                budget_only = (any(n in completed for n in (collection.NAME, round_rewards.NAME, shop_budget.NAME, shop_finish.NAME, joint_shops.NAME, shop_freeze.NAME, reward_chain.NAME, reward_buys.NAME, level_route.NAME, round_budget.NAME, round_hunt.NAME,
                                                             pair_promotion.NAME, gear_recovery.NAME, pair_lineups.NAME, sale_plan.NAME, refresh_income.NAME, cash_items.NAME, coupon.NAME))
                                and SHOP_NAME not in completed)
                 if shop_query and SHOP_NAME in required_calculators and not draw_item and (
@@ -4051,7 +4075,7 @@ class Assistant:
                 decided = fields.get("completion") == "answered" or bool(alternative)
                 if (notes and not partial and tools and len(tool_results) not in reviewed_batches
                         and len(reviewed_batches) < 3 and (not decided or conflict or trial_issue or no_run or claims_measurement
-                                                          or pool_note or shop_issue or share_issue
+                                                          or pool_note or shop_issue or share_issue or collection_note
                                                           or ((layer_note or conversion_issue or (condition_note and not alternative))
                                                               and not reviewed_batches))):
                     reviewed_batches.add(len(tool_results))
@@ -5361,6 +5385,9 @@ class Assistant:
             if name == reward_buys.NAME:
                 for field in ("held","targets","promote","shop","reward"):
                     resolve_list(arguments, field, "operator")
+            if name == collection.NAME:
+                resolve_list(arguments, "targets", "operator")
+                resolve_list(arguments, "banned_covenants", "alliance")
             if name == reward_chain.NAME:
                 resolve_field(arguments, "buy", "operator")
                 for field in ("targets", "offer", "pairs"):

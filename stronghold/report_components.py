@@ -2770,6 +2770,25 @@ def _round_bills(s):
     return actions
 
 
+def _collection(result):
+    schedule = result["schedule"]
+    levels = "、".join(str(s["round_no"]) for s in schedule if s["level"] != s["opening"])
+    fighters = "、".join(f"第{s['round_no']}轮{s['fighters']}块" for s in schedule if s["fighters"])
+    title = result["economy"] + (" · 第" + levels + "轮升本" if levels else " · 不升本")
+    cases = result["cases"]
+    rows = []
+    for i, s in enumerate(schedule):
+        values = [c["complete"][i] for c in cases]
+        if any(values) or i == len(schedule)-1:
+            rows.append([str(i+1), *(f"{v:.1%}" for v in values)])
+    heads = [("领赏" if c["credits"] else "无赏") + ("顺碰" if c["pursue"] else "不追") for c in cases]
+    income = "、".join(f"第{r}轮+{v}" for r, v in cases[-1]["credits"].items())
+    note = ("、".join(result["targets"]) + f"各一张。过渡预算为{fighters or '零'}。"
+            + (f"条件到账为{income}，不保证击倒。" if income else "")
+            + f"每组{result['trials']}局。顺碰会另买最后一张，不追也可自然晋升。")
+    return [_table("collection-" + _digest(result), title + " · 累计集齐率", ["轮次", *heads], rows, note)]
+
+
 def _round_hunt(result):
     if "routes" in result:
         return _round_finish(result)
@@ -3280,6 +3299,7 @@ _BUILDERS = {
     "plan_shop_freeze": _shop_freeze,
     "lookup_round_rewards": _round_rewards,
     "plan_round_budget": _round_budget,
+    "plan_collection": _collection,
     "plan_round_hunt": _round_hunt,
     "plan_level_route": _level_route,
     "plan_cash_items": _cash_items,

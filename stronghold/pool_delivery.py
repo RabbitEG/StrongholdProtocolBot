@@ -60,6 +60,7 @@ def review(question, names, tools, observed=None):
                             or (name == "plan_beacon_gift" and "leaders" in data)
                             or (name == "plan_reward_chain" and "options" in data)
                             or (name == "plan_shop_freeze" and "options" in data)
+                            or (name == "plan_collection" and data.get("cases"))
                             or (name == "plan_round_hunt" and "feasible" in data)
                             or (name == "plan_joint_shops" and "prefer_first" in data) for name, data in valid):
         return PoolReview([], derived=True)
