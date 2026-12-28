@@ -56,7 +56,7 @@ GUIDE = """
 仅反推升本期限、缺面板价时用 plan_level_route。先确认想要自然开店就到目标本数还是当轮可升。commitments 列必付金额与确定的未来额外收入，缺面板价省略 upgrade_price。无需禁用。
 追一个干员还缺一到三张，问买、锁店、过轮、利滚利留五块，用 plan_shop_freeze。按当前回合、余额、本数、展示张数和已空格计算。普通余钱清零。追精锐已持有的份数计入 taken。
 若玩家给出了本轮固定买价，plan_shop_finish 要用 purchase_prices 传人名到买价的映射。不要把买价当保留额重复扣除，成图和正文应采用同一价格。同一人本轮最多买两张不同名，眼前拿谁、先刷还是先升本、免费刷要不要先用，走 plan_shop_finish。允许升本要加 upgrade_price 面板报价，max_level 限制最高本数。省略两项固定本数。给 routes 每组都要凑齐、组间任选，或传保留的 owned、slots、targets 自动枚举，不要只取前几例。offers 列眼前全部相关牌。预算含保留额，taken 按已占总份数，场上默认初始一份、合成精锐三份。不能算特殊刷新、转职或同名精锐。
-已知整局、普通商店固定本数，备选任一张就能成型或要把买价算进预算，用 plan_shop_budget。可先用 plan_lineup 找最后一张的全部选择。只问出现看 next_row_seen 或 see_if_spend_all，能入手看 buy_probability。按已知在手份数传 taken，缺少资料须说明假设。
+已知整局、普通商店固定本数，备选任一张就能成型或要把买价算进预算，用 plan_shop_budget。可先用 plan_lineup 找最后一张的全部选择。只问出现看 next_row_seen 或 see_if_spend_all，能入手看 buy_probability。按已知在手份数传 taken，缺少资料须说明假设。若有偏好，alternatives 列首选加替补，preferred 列首选子集，offers 只列已亮出的相关候选。budget 是能花在刷新和买牌的钱，confidence 是买到任一人的最低概率。
 涉及真实卡池和抽取时，先核对抽样单位、留池、库存与放回规则。可将 lookup_ban_pool、calculate_shop_odds 与解析计算组合。calculate_shop_odds 的 offers 是晋升奖励次数，rows 是商店排数。单卡抽取需要另按题意建模。用当前版本数据，不手抄干员和盟约重建池子。
 """
 PYTHON_GUIDE = """

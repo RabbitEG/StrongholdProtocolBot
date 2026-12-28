@@ -3123,6 +3123,61 @@ def _shop_finish_tables(result):
     return [_table(key, title, ["可花的钱", "眼前的选择", "余钱", "买齐概率"], rows, note)]
 
 
+def _shop_priority(result):
+    p = result["priority"]
+    pick, limit = p["recommended"], p["limit"]
+    goal = display_probability(result["confidence"])
+    target = "、".join(p["preferred"])
+    main, backup = p["preferred_now"], p["backup_now"]
+    if main:
+        note = "这排直接买" + "、".join(main) + "中的一位。" if len(main) > 1 else f"这排直接买{main[0]}。"
+    elif backup:
+        note = "这排能拿" + "、".join(backup) + "。"
+        if p["action"] == "买替补":
+            note += "建议现在拿，确定补齐。"
+        else:
+            note += "想追首选可以跳过这排。"
+    elif p["offers"]:
+        note = "这排的目标买不起。"
+    else:
+        note = ""
+    if p["offers"]:
+        note += "下表只算放弃这排的情况。"
+    if not pick:
+        note += f"从下一排就收替补，也到不了 {goal}。"
+    elif not p["last_preferred"]:
+        note += "后面没有能买到的首选，有合适的替补就拿。"
+    else:
+        if pick["only_first"]:
+            note += f"前 {pick['only_first']} 排只追首选，第 {pick['accept_from']} 排起也收替补。"
+        else:
+            note += "下一排起就收替补。"
+        if limit["only_first"] > pick["only_first"]:
+            note += "最后一次买得起首选时，没见到就收替补。"
+    note += "同排优先首选。先扣刷新费，买到一人就停。"
+    rows = []
+    seen = set()
+    for row in (p["immediate"], pick, limit, p["one_more"], p["exclusive"]):
+        if not row or row["only_first"] in seen:
+            continue
+        k = row["only_first"]
+        seen.add(k)
+        when = f"前 {k} 排" if k else "不等"
+        if k and k == p["last_useful"]:
+            when = "只拿首选"
+
+        def pct(name):
+            alternatives = row["possible"]
+            if name == "bought":
+                return display_probability(row[name], miss=not row["certain"])
+            if not row[name] and name in alternatives:
+                return "<0.01%"
+            return display_probability(row[name], miss=len(alternatives) > 1)
+
+        rows.append([when, pct("preferred"), pct("backup"), pct("miss"), pct("bought")])
+    title = f"先追{target} · 补齐目标 {goal}"
+    return _table("shop-priority-" + _digest(result), title, ["只追首选", "拿首选", "拿替补", "空手", "补齐"], rows, note)
+
 def _shop_budget(result):
     current, threshold = result.get("current"), result["threshold"]
     rows = {}
@@ -3138,8 +3193,9 @@ def _shop_budget(result):
         budget = current["budget"]
         label = "当前" if budget not in rows else "当前 · " + rows[budget][0]
         rows[budget] = [label, chance(current["buy_probability"])]
+    tables = [_shop_priority(result)] if "priority" in result else []
     if not rows:
-        return []
+        return tables
     target = display_probability(result["confidence"])
     title = f"{result['ban_code']} · {result['level']} 本 · 买到任一张的目标为 {target}"
     detail = result["alternatives"]
@@ -3159,7 +3215,7 @@ def _shop_budget(result):
     if result["taken"]:
         note += f"目标剩 {result['target_copies']} 份，当前可抽共 {result['eligible_copies']} 份。"
     note += "按社区引擎估算，未列占用按满库存。"
-    return [_table("shop-budget-" + _digest(result), title, ["总预算", "对照", "买到概率"],
+    return tables + [_table("shop-budget-" + _digest(result), title, ["总预算", "对照", "买到概率"],
                    [[str(b), *row] for b, row in sorted(rows.items())], note)]
 
 

@@ -170,11 +170,12 @@ METHODS = (
            "同一人本轮买齐。给 upgrade_price 比较先刷还是先升，省略固定本数。routes 列还缺的不同名组合，任选一组，或用 owned、slots、targets 枚举。offers 列已展示的相关牌。"
            "budget 包含 reserve，taken 是已占总份数，场上默认初始一份、合成精锐三份。只买补位牌，不卖、不升精锐、不转职。",
            "有升本时 options 只固定第一步，fixed 指立即升至某本后不再升级。固定本数时 one_less 多留一块，one_more 多花一块。"),
-    Method("shop_budget", "plan_shop_budget", ("预算", "留多少", "任一", "任意", "买得起", "几成", "八成", "够不够", "刷到几块"),
+    Method("shop_budget", "plan_shop_budget", ("预算", "留多少", "任一", "任意", "买得起", "几成", "八成", "够不够", "刷到几块", "首选", "收替补", "只追几排", "接受替补"),
            "最后一格四选一，剩十块够不够八成？",
            "已知整局和固定本数。alternatives 可用 plan_lineup 的 last_card_choices。budget 含买价，从下一排算，"
-           "taken 按人填本人与队友共占几份，free_refreshes 填免费整排。比较库存时保留其他条件。",
-           "按 current.buy_probability 判断能否买到。threshold 给跨线和少一块的概率。说明替补买价不同，没钱时不再计入。"),
+           "taken 按人填本人与队友共占几份，free_refreshes 填免费整排。比较库存时保留其他条件。"
+           "先追首选时 alternatives 包含首选，preferred 只列首选，offers 列本排相关牌。",
+           "普通预算看 current.buy_probability 和 threshold。问何时收替补看 priority 的推荐、继续多追一排和空手风险。"),
     Method("equipment_shop", "lookup_ban_pool", ("刷装备", "刷到装备", "找装备", "装备出现", "装备概率"),
            "四本刷装备，找到精准狙击镜平均几刷，多少刷有九成把握？",
            "query.equipment_shop 填 target、level、rows，已连续未出填 missed_rows。", "分清每刷与累计，标明权重是假设。"),

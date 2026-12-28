@@ -2146,6 +2146,8 @@ class Assistant:
             instructions += (
                 "\n\n获牌问题要区分是否留池、普通商店命中和晋升奖励。只有留池结果时，"
                 "若已知整局，问任一替补的购入预算、刷新和买价一起算，用 plan_shop_budget，别把各人命中率直接相加。"
+                "最后一格有首选和替补，问第几排开始将就，用 plan_shop_budget。alternatives 含首选和全部替补，"
+                "preferred 是首选子集，offers 只填本排亮出的候选，给 budget 和所需补齐率 confidence。"
                 "本轮同一人用一笔钱凑齐不同名的两张，或有多组可选，比较眼前买谁和刷掉，用 plan_shop_finish。"
                 "若玩家明确指定买价，用 plan_shop_finish 的 purchase_prices 按姓名传入，单张目标也适用。不要按默认价另出表，不要再扣一次或用保留额代替。"
                 "当轮买到任一人或一组，比较先刷还是先升本，用同工具加 upgrade_price 当前升本价，若未给按可能的报价分别核算或追问。"
@@ -3593,7 +3595,10 @@ class Assistant:
                                               "只在所有路线可核对时说全局最少，先耗闲置搭档是社区引擎的假设。")
                     if shop_budget.NAME in completed:
                         turn_instructions += ("\n先报刷新及购买合计的最低预算、手头的钱是否过线和最后一排能买谁。"
-                                              "区分只刷不买和实际买得起。说明本数、已扣占用、免费刷新和社区引擎估算。")
+                                              "区分只刷不买和实际买得起。说明本数、已扣占用、免费刷新和社区引擎估算。"
+                                              "有 priority 时先说眼下拿不拿和 recommended 从第几排开始收替补。所有概率按放弃本排再刷。"
+                                              "报首选、替补、空手和补齐率，对照 limit 与 one_more，达不到就明说。"
+                                              "同排先选首选。最后一次买得起首选时不用拒绝替补。threshold 是见谁都收的预算。")
                     if lineup_search.NAME in completed:
                         turn_instructions += ("\n按本局的补位结果说明够不够、实际买谁、哪些人同时计数和买价。"
                                               "先交代必要的转职或调和，展示的是例子，不把最低代价组合当成唯一可行队伍。")
@@ -5360,6 +5365,9 @@ class Assistant:
                 resolve_field(arguments, "buy", "operator")
                 for field in ("targets", "offer", "pairs"):
                     resolve_list(arguments, field, "operator")
+            if name == shop_budget.NAME:
+                resolve_list(arguments, "preferred", "operator")
+                resolve_list(arguments, "offers", "operator")
             if name in (shop_freeze.NAME, round_hunt.NAME):
                 resolve_field(arguments, "operator", "operator")
             if name in (shop_budget.NAME, shop_finish.NAME, joint_shops.NAME, shop_freeze.NAME, round_hunt.NAME, reward_chain.NAME):
