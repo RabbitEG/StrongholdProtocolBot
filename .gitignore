@@ -43,3 +43,6 @@ __pycache__/
 # Incoming screenshots and private name dictionaries
 /*.png
 /ew_acg_codes*.json
+
+# Static web build
+/dist/

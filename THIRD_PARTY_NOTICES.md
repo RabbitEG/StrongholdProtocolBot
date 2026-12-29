@@ -13,3 +13,5 @@ QQ 报告和帮助界面参考了鹰角网络《明日方舟》卫戍协议终�
 部署方可单独安装固定提交的 Stronghold-Protocol，用本项目的 JSON 适配器运行逐帧仿真。Bot 发布包只包含适配器源码和独立编写的实验输入。上游代码、游戏数据和素材的适用条款见对应签出。 [固定提交的 LICENSE](https://github.com/sganggs/Stronghold-Protocol/blob/8c3c6696019b86a3c2340ff0382a557762913ea2/LICENSE) · [上游 NOTICE](https://github.com/sganggs/Stronghold-Protocol/blob/8c3c6696019b86a3c2340ff0382a557762913ea2/NOTICE.md)
 
 QQ 写作技能改编自 starx237 的《自然语言写作规则》。本项目摘取并改写适合群聊和数值报告的规则，补充了工具、计算和报告格式的适用范围。改编版采用 CC BY 4.0 授权。 [Make AI-Writing More Readable](https://github.com/starx237/readable-ai-writing/tree/42b686c6d676f88743ee9827398db9492ed98e69) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+
+网页版的终端插画、界面图标和样式在本项目内绘制。浏览器计算使用 [Pyodide](https://pyodide.org/) 及其分发的 NumPy、Pillow、SQLite 组件，按需从 jsDelivr 加载。计算包内附 [pypinyin](https://github.com/mozillazg/python-pinyin) 及其许可证，见 `engine.zip` 中的 `pypinyin-licenses/`。各组件遵循其原许可。

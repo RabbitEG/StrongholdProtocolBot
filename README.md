@@ -1,11 +1,12 @@
 # 卫戍协议 QQ 数值助手
 
-[更新记录](CHANGELOG.md) · [版本标签](https://github.com/RabbitEG/StrongholdProtocolBot/tags) · [本地运行](#本地使用) · [接入 QQ](#小号接入步骤) · [群指令](#群指令速查)
+[网页数值终端](https://rabbiteg.github.io/StrongholdProtocolBot/) · [免费部署网页](web/README.md#免费部署到-github-pages) · [更新记录](CHANGELOG.md) · [版本标签](https://github.com/RabbitEG/StrongholdProtocolBot/tags) · [本地运行](#本地使用) · [接入 QQ](#小号接入步骤) · [群指令](#群指令速查)
 
 查 Ban 后的卡池、算跨轮追牌概率、比较装备和六种领袖下的伤害。群里用 QQ 的 @ 功能选中机器人，再发 `/ask` 提问。也可以单独运行本地计算器，无需 QQ 或模型密钥。
 
 | 想做什么 | 从这里开始 |
 | --- | --- |
+| 直接选人填数、查 Ban 位或查看商店概率 | [网页数值终端](https://rabbiteg.github.io/StrongholdProtocolBot/) · [浏览器版与本机扩展](web/README.md) |
 | 看完整问法和追问 | [群聊验收题库](tests/standard_questions.md) · [复杂算例](docs/luna-complex.md) · [报告示例](docs/design/README.md) |
 | 查机制和计算依据 | [Ban 位组合与条件概率](docs/ban-pool.md) · [计算方法](docs/calculation-methods.md) · [计算覆盖](#计算覆盖) · [战斗仿真](#通用战斗仿真) |
 | 配置模型和管理群聊 | [群内运行配置](#群内运行配置) · [配置生成提示词](docs/config-prompt.txt) · [答复反馈](#答复反馈和人工审阅) |

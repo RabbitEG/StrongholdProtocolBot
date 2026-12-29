@@ -1,0 +1,180 @@
+.roster-panel {
+  padding: 22px;
+  margin-bottom: 18px;
+  min-width: 0;
+}
+.roster-panel .panel-title {
+  margin: 0 0 14px;
+}
+.roster-note {
+  color: #555574;
+  line-height: 1.6;
+  margin: 8px 0 16px;
+  font-size: 0.92rem;
+}
+.roster-filters {
+  display: grid;
+  grid-template-columns: minmax(180px, 2fr) repeat(3, minmax(110px, 1fr)) auto;
+  gap: 12px;
+  align-items: end;
+}
+.roster-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  color: #30304f;
+  min-width: 0;
+}
+.roster-field input,
+.roster-field select {
+  width: 100%;
+  box-sizing: border-box;
+}
+.roster-check {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+  padding-bottom: 12px;
+  color: #30304f;
+  font-size: 0.9rem;
+}
+.roster-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 16px 0 10px;
+}
+.roster-count {
+  font-size: 0.85rem;
+  color: #626284;
+}
+.roster-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(142px, 1fr));
+  gap: 8px;
+  max-height: 520px;
+  overflow: auto;
+  padding: 2px;
+}
+.roster-card {
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  background: #fff;
+  color: #1a1937;
+  border: 1px solid #b4aef3;
+  border-left: 4px solid #6355d8;
+  padding: 12px;
+  cursor: pointer;
+  min-width: 0;
+}
+.roster-card:hover,
+.roster-card:focus-visible,
+.roster-card.is-selected {
+  background: #e8e5ff;
+  border-color: #5142ce;
+  outline-offset: 2px;
+}
+.roster-card-name {
+  font-size: 1rem;
+  font-weight: 750;
+}
+.roster-card-meta,
+.roster-card-bonds {
+  font-size: 0.78rem;
+  color: #5b5975;
+  overflow-wrap: anywhere;
+}
+.roster-info {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 8px;
+  margin: 10px 0 18px;
+}
+.roster-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  border-left: 3px solid #8b7fed;
+  background: #f7f6fd;
+  padding: 9px 12px;
+  font-size: 0.86rem;
+}
+.roster-row span {
+  color: #6e6b89;
+}
+.roster-row strong {
+  color: #201d3e;
+}
+.roster-actions,
+.roster-selected,
+.roster-operator-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+.roster-operator-links {
+  max-height: 180px;
+  overflow: auto;
+}
+.roster-status {
+  font-size: 0.85rem;
+  color: #4d419f;
+}
+.roster-extra pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 450px;
+  overflow: auto;
+  font-size: 0.82rem;
+  background: #f4f2ff;
+  padding: 12px;
+}
+.roster-add {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+  margin: 14px 0;
+}
+.roster-add .roster-field {
+  flex: 1;
+}
+.roster-team-list {
+  display: grid;
+  gap: 8px;
+}
+.roster-team-entry {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}
+.roster-team-entry > button:first-child {
+  flex: 1;
+  text-align: left;
+}
+@media (max-width: 700px) {
+  .roster-panel {
+    padding: 16px;
+  }
+  .roster-filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .roster-filters .roster-field:first-child {
+    grid-column: 1/-1;
+  }
+  .roster-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    max-height: 420px;
+  }
+  .roster-card {
+    padding: 10px;
+  }
+  .roster-check {
+    padding: 0;
+  }
+}

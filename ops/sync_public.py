@@ -26,7 +26,9 @@ EXTRAS = ("README.md", "AGENTS.md", "LICENSE", "THIRD_PARTY_NOTICES.md", ".gitig
           "tests/model_questions.json", "tests/standard_questions.md", "ops/README.md",
           "ops/repair_watch.py", "ops/test_repair_watch.py", "ops/repair_delivery.py", "ops/test_repair_delivery.py", "ops/stronghold-repair.service",
           "ops/sync_public.py", "ops/test_sync_public.py", "ops/stronghold-public-sync.service",
-          "ops/stronghold-public-sync.timer")
+          "ops/stronghold-public-sync.timer",
+          "web/index.html", "web/README.md", "web/*.js", "web/*.css", "web/logo.svg", "web/terminal.svg",
+          "web/*.py", "web/py/*.py", "web/py/*.js")
 SECRET = re.compile(r"sk-[\w-]{42,}|gh[pousr]_[\w]{32,}|github_pat_\w{30,}|"
                     r"-----BEGIN [A-Z ]*PRIVATE KEY-----|https?://(?!test-user:test-password@127\.0\.0\.1)[^\s/]+:[^\s/]+@|"
                     r"[?&](?:token|key|api_key)=[^\s&'\"]{16,}", re.I)
