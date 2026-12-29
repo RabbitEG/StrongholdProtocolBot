@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="zh-Hans">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+    <meta name="theme-color" content="#14102f" />
+    <meta
+      name="description"
+      content="卫戍协议本地数值终端。查 Ban 位和干员池，算商店招募概率、盟约效果、装备收益与伤害。"
+    />
+    <title>卫戍协议 · 数值终端</title>
+    <link rel="icon" type="image/svg+xml" href="./logo.svg" />
+    <link rel="stylesheet" href="./theme.css" />
+    <link rel="stylesheet" href="./ban.css" />
+    <link rel="stylesheet" href="./shop.css" />
+    <link rel="stylesheet" href="./roster.css" />
+    <link rel="stylesheet" href="./forms.css" />
+  </head>
+  <body>
+    <a class="skip" href="#content">跳到内容</a>
+    <header class="mast">
+      <div class="mast-inner">
+        <button
+          class="plain mobile-toggle"
+          aria-label="打开导航"
+          aria-expanded="false"
+          aria-controls="rail"
+          data-icon="menu"
+        ></button>
+        <a class="brand" href="#home"
+          ><img src="./logo.svg" alt="" width="37" height="37" /><b>卫戍协议</b><i></i>数值终端</a
+        >
+        <div class="mast-right">
+          <span id="mode" class="status-pip">本地计算</span>
+          <button class="plain" data-icon="help" id="guide" aria-label="使用指南"><span>使用指南</span></button>
+          <a
+            class="plain"
+            data-icon="github"
+            aria-label="GitHub 仓库"
+            href="https://github.com/RabbitEG/StrongholdProtocolBot"
+            rel="noopener"
+            target="_blank"
+            ><span>GitHub</span></a
+          >
+        </div>
+      </div>
+    </header>
+    <div id="layout">
+      <div class="veil" hidden></div>
+      <aside id="rail">
+        <nav aria-label="主导航"></nav>
+        <div id="match"></div>
+      </aside>
+      <main id="content" tabindex="-1">
+        <div id="page">
+          <div class="boot"><span></span>正在载入终端…</div>
+        </div>
+        <noscript>请启用 JavaScript 后使用本地计算工具。</noscript>
+        <footer>
+          <span>卫戍协议 · 规程 Ⅰ　1.0.1</span
+          ><a
+            id="version"
+            rel="noopener"
+            href="https://github.com/RabbitEG/StrongholdProtocolBot/blob/main/CHANGELOG.md"
+            target="_blank"
+            >更新记录</a
+          >
+        </footer>
+      </main>
+    </div>
+    <dialog id="info"></dialog>
+    <div id="toast" role="status"></div>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>
