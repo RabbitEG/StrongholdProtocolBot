@@ -35,6 +35,29 @@
   font-weight: 400;
   color: #5d5b70;
 }
+.shop-target {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 12px;
+}
+.shop-target-avatar {
+  display: flex;
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+}
+.shop-target > div {
+  display: grid;
+  gap: 2px;
+}
+.shop-target small {
+  color: #55516c;
+  font-size: 12px;
+}
+.shop-target strong {
+  color: #211b48;
+}
 .shop-metrics {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -56,6 +79,8 @@
   font-weight: 850;
   color: #3227b7;
   letter-spacing: -0.03em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .shop-chart {
   margin-top: 19px;
@@ -83,8 +108,8 @@
   stroke-width: 1;
 }
 .shop-chart svg text {
-  fill: #77738e;
-  font: 11px sans-serif;
+  fill: #514e69;
+  font: 12px sans-serif;
 }
 .shop-line {
   stroke: #4d3ada;
@@ -102,6 +127,20 @@
   display: flex;
   gap: 8px 20px;
   flex-wrap: wrap;
+}
+.shop-point.current {
+  fill: #241981;
+  stroke: #ffe16b;
+  stroke-width: 2;
+}
+.shop-ticks span {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.shop-ticks .current {
+  background: #ffe88b;
+  color: var(--ink);
+  padding-inline: 4px;
 }
 .shop-ticks b {
   color: #27224a;
@@ -134,23 +173,34 @@
 .shop-economy h3 {
   font-size: 14px;
 }
-.shop-tablewrap {
-  overflow-x: auto;
-}
-.shop-economy table {
-  border-collapse: collapse;
+.shop-income {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0;
   text-align: center;
-  min-width: 400px;
-  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.shop-income > div {
+  padding-block: 5px;
+  background: #eae8fa;
+}
+.shop-income dt {
   font-size: 12px;
+  color: #514d6e;
 }
-.shop-economy td,
-.shop-economy th {
-  padding: 7px;
-  border: 1px solid #d8d4e6;
+.shop-income dd {
+  margin: 2px 0 0;
+  font-size: 16px;
+  font-weight: 700;
 }
-.shop-economy th {
-  background: #eeecfa;
+@container (min-width: 472px) {
+  .shop-income {
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+  }
+}
+.shop-economy > div {
+  container-type: inline-size;
 }
 .shop-prices {
   display: grid;
@@ -187,13 +237,26 @@
     grid-column: 1/-1;
   }
   .shop-metrics {
-    gap: 4px;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
   }
   .shop-metrics > div {
-    padding: 10px 6px;
+    padding: 8px 10px;
   }
-  .shop-metrics small {
-    min-height: 30px;
+  .shop-metrics > div:first-child {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    background: #dfdefb;
+  }
+  .shop-ticks {
+    margin-top: 10px;
+    gap: 8px 14px;
+  }
+  .shop-ticks span {
+    font-size: 13px;
   }
   .shop-economy {
     grid-template-columns: 1fr;
@@ -209,7 +272,7 @@
 }
 @media (max-width: 369px) {
   .shop-metrics strong {
-    font-size: 17px;
+    font-size: 18px;
   }
   .shop-prices {
     grid-template-columns: repeat(3, 1fr);

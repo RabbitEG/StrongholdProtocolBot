@@ -2957,7 +2957,7 @@ def _peer_shop(result):
 
 
 def _peer_dps(result):
-    rows = []
+    rows, operators = [], {}
     for r in result["rows"]:
         c = r["case"]
         name = c["operator"] + " S" + str(c["skill"]) + (" 精锐" if c.get("elite",True) else " 普通")
@@ -2965,8 +2965,9 @@ def _peer_dps(result):
         conditions.extend(c.get("items",[]))
         scene = "、".join([f"{c['boss']} · {c['seconds']}秒 · {c.get('players',1)}人 · 潜{c.get('potential',6)}",*conditions])
         rows.append([name, scene, r["metric"], _number(r["dps"],2)])
-    return [_table("terminal-" + _digest(result), result["source"] + " · 独立验算",
-                   ["干员","预设","指标","DPS"],rows,result["scope"])]
+        operators[name] = c["operator"]
+    return [dict(_table("terminal-" + _digest(result), result["source"] + " · 独立验算",
+                        ["干员","预设","指标","DPS"],rows,result["scope"]), operators=operators)]
 
 
 def _collection(result):
@@ -3637,7 +3638,8 @@ def _equipment_slots(result):
         note = "只列装备自身已核实的攻击力加成，不含盟约增益。其他效果另计。"
     else:
         note = "整套放不下。表中只核对格数，未结算任何转职或装备效果。"
-    return [_table("gear-slots-" + _digest(check), title, headers, rows, note)]
+    return [dict(_table("gear-slots-" + _digest(check), title, headers, rows, note),
+                 title_operator=check["wearer"] or "")]
 
 
 def _limited_budget(result):

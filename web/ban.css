@@ -223,20 +223,40 @@
 }
 .ban-roster-list {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(155px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
   gap: 7px;
+  padding: 0;
+  margin: 0;
+  list-style: none;
 }
-.ban-roster-list div {
+.ban-roster-list > div {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 10px;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  padding: 8px 10px;
   background: #f1f0f8;
   border-left: 3px solid #a499ef;
 }
-.ban-roster-list span {
-  color: #6b6682;
+.ban-roster-avatar {
+  display: flex;
+  flex: 0 0 36px;
+  width: 36px;
+  height: 36px;
+}
+.ban-roster-text {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.ban-roster-text strong {
+  overflow-wrap: anywhere;
+}
+.ban-roster-text > span {
+  color: #59546e;
   font-size: 0.77rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
 }
 @media (max-width: 720px) {
   .ban-layout {

@@ -32,6 +32,7 @@ body {
   background:
     repeating-linear-gradient(0deg, #ac9bfe06 0 1px, transparent 1px 5px),
     linear-gradient(132deg, #100e2a 5%, #191439 55%, #21154a) fixed;
+  background-color: var(--chassis);
   color: var(--on-dark);
   font:
     16px/1.55 system-ui,

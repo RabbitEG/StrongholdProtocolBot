@@ -4,6 +4,7 @@ import math
 import unicodedata
 
 from .operator_profile import STAT_NAMES
+from .report_html import _operator_mark
 
 
 def training(x):
@@ -150,9 +151,10 @@ def _heading(x, index):
     if index:
         return f'<header class="small"><b>{escape(x["name"])}</b>　{escape(training(x))}</header>'
     prefix = "模式角色" if x["kind"] == "mode" else "国服干员"
+    mark = _operator_mark(x["name"], x.get("id"), profession=x.get("profession"))
     return (f'<header><div class="identity"><div class="stars">{"★" * x["stars"]}'
-            f'<span>{prefix}</span></div><h1>{escape(x["name"])}</h1>'
-            f'<div class="job">{escape(_subtitle(x))}</div></div>{_range(x)}'
+            f'<span>{prefix}</span></div><div class="identity-name">{mark}<div><h1>{escape(x["name"])}</h1>'
+            f'<div class="job">{escape(_subtitle(x))}</div></div></div></div>{_range(x)}'
             f'<div class="alias">{escape(_alias_line(x))}</div></header>')
 
 
@@ -205,6 +207,10 @@ header{display:grid;grid-template-columns:1fr auto;gap:10px;background:#102a3b;c
 .stars{color:#ffc862;font-size:24px;letter-spacing:2px}
 .stars span{font-size:20px;color:#bfd9e1;margin-left:15px;letter-spacing:1px}
 h1{font-size:49px;line-height:1.33;margin:2px 0 5px}
+.identity-name{display:flex;align-items:center;gap:12px}
+.identity-name > div{min-width:0}
+.identity-name .operator-job{width:54px;height:54px;background:#312755;border-radius:4px;flex:none}
+.identity-name .operator-mark{width:68px;height:68px;object-fit:cover;border-radius:4px;flex:none}
 .job{color:#a4ebda;font-size:25px;font-weight:600}
 .alias{grid-column:1/-1;font-size:21px;color:#dcf0f5}
 .small{display:block;font-size:21px;padding:18px 24px}

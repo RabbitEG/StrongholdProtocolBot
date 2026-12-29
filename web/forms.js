@@ -1,4 +1,5 @@
 import { highlights } from './summary.js'
+import { avatar } from './avatars.js'
 import { extraLabels, extraEnums } from './labels.js'
 import { samples } from './samples.js'
 // Parameter forms are generated from the same schemas used by the local tools.
@@ -222,6 +223,10 @@ const labels = {
   initial_sp: '初始技力',
   directions: '方向',
   damage: '伤害',
+  comparison: '对比结果',
+  active_seconds: '有效输出（秒）',
+  relative_damage: '相对伤害',
+  assumption: '计算假设',
   dps: 'DPS',
   time_s: '时间（秒）',
   total_damage: '累计伤害',
@@ -634,6 +639,22 @@ function control(schema, value, key, root, ctx, depth = 0) {
   input.placeholder = schema.default !== undefined ? `默认 ${schema.default}` : '留空使用默认'
   const holder = el('div')
   holder.append(input)
+  const isOperator = input.type === 'text' && (
+    ['operator', 'wearer', 'owner', 'carrier', 'fighter'].includes(key) ||
+    (key === 'name' && ctx._toolName === 'compare_damage_windows')
+  )
+  if (isOperator) {
+    holder.classList.add('forms-operator-input')
+    const portrait = el('span', 'forms-operator-preview')
+    portrait.setAttribute('aria-hidden', 'true')
+    const updatePortrait = () => {
+      portrait.replaceChildren(avatar(input.value.trim(), 32))
+      portrait.hidden = !portrait.hasChildNodes()
+    }
+    input.addEventListener('input', updatePortrait)
+    updatePortrait()
+    holder.prepend(portrait)
+  }
   if (input.type === 'text') setOptions(input, inputList(key, ctx))
   return {
     node: holder,
@@ -691,7 +712,20 @@ function pretty(v) {
   if (typeof v === 'number') return Number.isInteger(v) ? String(v) : String(Number(v.toPrecision(7)))
   return String(Object.hasOwn(enums, v) ? enums[v] : v)
 }
-function resultView(value, depth = 0) {
+function operatorResult(tool, path, key) {
+  if (['operator', 'wearer', 'owner', 'carrier', 'fighter'].includes(key)) return true
+  if (key !== 'name') return false
+  return (tool === 'lookup_ban_pool' && /(?:^|\.)(retained|excluded|special_acquisition|catalog)$/.test(path)) ||
+    (tool === 'compare_damage_windows' && path === 'comparison')
+}
+function appendResultValue(node, value, withAvatar, avatarOptions) {
+  if (withAvatar && typeof value === 'string') {
+    node.classList.add('forms-person')
+    node.append(avatar(value, 26, avatarOptions))
+  }
+  node.append(document.createTextNode(value === undefined ? '—' : pretty(value)))
+}
+function resultView(value, depth = 0, tool = '', path = '') {
   if (depth > 5) return el('pre', 'forms-result-json', JSON.stringify(value, null, 2))
   if (Array.isArray(value)) {
     if (!value.length) return el('p', 'forms-empty', '无')
@@ -703,13 +737,24 @@ function resultView(value, depth = 0) {
         .slice(0, 12)
       if (cols.length) {
         const box = el('div', 'forms-table-wrap')
+        box.tabIndex = 0
+        box.setAttribute('role', 'region')
+        box.setAttribute('aria-label', '结果表格，可横向滚动查看')
         const table = el('table', 'forms-table')
         const tr = el('tr')
-        for (const k of cols) tr.append(el('th', null, labelFor(k)))
+        for (const k of cols) {
+          const heading = el('th', null, labelFor(k))
+          heading.scope = 'col'
+          tr.append(heading)
+        }
         table.append(tr)
         for (const v of value) {
           const row = el('tr')
-          for (const k of cols) row.append(el('td', null, v[k] === undefined ? '—' : pretty(v[k])))
+          for (const k of cols) {
+            const cell = el('td', typeof v[k] === 'number' ? 'forms-number' : null)
+            appendResultValue(cell, v[k], operatorResult(tool, path, k))
+            row.append(cell)
+          }
           table.append(row)
         }
         box.append(table)
@@ -730,7 +775,7 @@ function resultView(value, depth = 0) {
     for (const [i, v] of value.entries()) {
       const d = el('details')
       if (i === 0) d.open = true
-      d.append(el('summary', null, `第 ${i + 1} 项`), resultView(v, depth + 1))
+      d.append(el('summary', null, `第 ${i + 1} 项`), resultView(v, depth + 1, tool, path))
       div.append(d)
     }
     return div
@@ -760,9 +805,16 @@ function resultView(value, depth = 0) {
           ].includes(k)
         )
           details.open = true
-        details.append(el('summary', null, labelFor(k)), resultView(v, depth + 1))
+        details.append(el('summary', null, labelFor(k)), resultView(v, depth + 1, tool, path ? path + '.' + k : k))
         row.append(details)
-      } else row.append(el('span', 'forms-result-key', labelFor(k)), el('strong', null, pretty(v)))
+      } else {
+        const result = el('strong')
+        const cnId = tool === 'lookup_cn_operator' && path === '' && k === 'name' &&
+          typeof (value.id || value.char_id) === 'string' ? (value.id || value.char_id) : null
+        appendResultValue(result, v, Boolean(cnId) || operatorResult(tool, path, k),
+          cnId ? { charId: cnId, pool: false } : undefined)
+        row.append(el('span', 'forms-result-key', labelFor(k)), result)
+      }
       div.append(row)
     }
     return div
@@ -959,7 +1011,7 @@ export function mountForms(root, ctx, toolName, initialArgs) {
           content.replaceChildren(el('p', 'forms-working', String(status || '正在计算…')))
       })
       if (!active || job !== serial) return
-      content.replaceChildren(highlights(toolName, output), resultView(output))
+      content.replaceChildren(highlights(toolName, output), resultView(output, 0, toolName))
       const details = el('details', 'forms-raw')
       details.append(
         el('summary', null, '查看完整结果'),

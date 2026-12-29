@@ -1,3 +1,5 @@
+import { avatar } from './avatars.js'
+
 // Only present values actually reported by a calculator. Detailed data stays accessible.
 function make(tag, text) {
   const el = document.createElement(tag)
@@ -9,11 +11,32 @@ const percent = (v) => (Number.isFinite(v) ? number(v * 100) + '%' : null)
 export function highlights(name, v) {
   const panel = make('section', '')
   panel.className = 'forms-summary'
-  function add(title, text, description) {
+  function add(title, text, description, person) {
     if (text === undefined || text === null || text === '') return
     const card = make('div', '')
-    card.append(make('span', title), make('strong', number(text)))
+    const heading = make('span', '')
+    if (person) {
+      heading.className = 'forms-person'
+      heading.append(avatar(person, 28))
+    }
+    heading.append(document.createTextNode(title))
+    card.append(heading, make('strong', number(text)))
     if (description) card.append(make('small', description))
+    panel.append(card)
+  }
+  function addPeople(title, total, people) {
+    const card = make('div', '')
+    card.append(make('span', title), make('strong', total))
+    const list = make('ul', '')
+    list.className = 'forms-summary-people'
+    for (const person of people) {
+      if (typeof person?.name !== 'string') continue
+      const item = make('li', '')
+      item.className = 'forms-person'
+      item.append(avatar(person.name, 24), document.createTextNode(person.name))
+      list.append(item)
+    }
+    card.append(list)
     panel.append(card)
   }
   if (name === 'lookup_ban_pool') {
@@ -26,13 +49,11 @@ export function highlights(name, v) {
     }
     const list = v.roster?.retained
     if (Array.isArray(list))
-      add(
+      addPeople(
         (v.roster.tier ? v.roster.tier + ' 阶' : '') + '留池',
-        list.length + ' / ' + v.roster.base_count + ' 人',
-        list.map((x) => x.name).join('、'),
+        list.length + ' / ' + v.roster.base_count + ' 人', list,
       )
-    if (Array.isArray(v.catalog))
-      add('符合筛选条件', v.catalog.length + ' 人', v.catalog.map((x) => x.name).join('、'))
+    if (Array.isArray(v.catalog)) addPeople('符合筛选条件', v.catalog.length + ' 人', v.catalog)
   } else if (name === 'calculate_damage_packet') {
     add('本次结算', v.amount)
     add('减伤前', v.raw)
@@ -57,10 +78,10 @@ export function highlights(name, v) {
         )
   } else if (name === 'compare_damage_windows') {
     for (const row of v.comparison || [])
-      add(row.name + ' · 累计伤害', row.damage, '有效输出 ' + number(row.active_seconds) + ' 秒')
+      add(row.name + ' · 累计伤害', row.damage, '有效输出 ' + number(row.active_seconds) + ' 秒', row.name)
   } else if (name === 'compare_skill_timing') {
     for (const [op, item] of Object.entries(v.support || {}))
-      add(op + ' · 技能覆盖率', percent(item.coverage_fraction))
+      add(op + ' · 技能覆盖率', percent(item.coverage_fraction), null, op)
   } else if (name === 'plan_equipment_picks') {
     if (v.feasible && v.plan?.take?.length) add('建议选取顺序', v.plan.take.join(' → '))
     if (v.feasible === false) add('选取结果', '当前条件不可行')

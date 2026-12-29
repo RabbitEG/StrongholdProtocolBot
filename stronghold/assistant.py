@@ -1564,7 +1564,8 @@ class Assistant:
                 LOGGER.info("Local calculation tool=%s source=direct_query", BAN_TOOL_NAME)
                 record_report_version(result["patch"])
                 answer = describe_ban_pool(result)
-                record_local_report(answer.title, answer.conclusion, answer.conditions, answer.analysis, answer.appendix)
+                record_local_report(answer.title, answer.conclusion, answer.conditions, answer.analysis, answer.appendix,
+                                    pool_result=result)
                 reply = answer.text()
         else:
             if routing is None:
@@ -3236,13 +3237,16 @@ class Assistant:
             # A pool-only template would discard the other parts of a mixed question.
             if not ban_query or (paths and (len(paths) > 1 or paths_extended)):
                 return None
-            answer = pool_delivery.review(analysis_question, named_operators, tool_results, observed_actor).exact()
+            review = pool_delivery.review(analysis_question, named_operators, tool_results, observed_actor)
+            answer = review.exact()
             if answer is None:
                 return None
             if observed_actor:
                 answer.conclusion = (f"本局普通商店出现过{observed_actor}，说明这局该干员仍在池中。"
                                      + answer.conclusion)
-            record_local_report(answer.title, answer.conclusion, answer.conditions, answer.analysis, answer.appendix)
+            pool_result = review.legacy or (review.results[0] if len(review.results) == 1 else None)
+            record_local_report(answer.title, answer.conclusion, answer.conditions, answer.analysis, answer.appendix,
+                                pool_result=pool_result)
             return answer.text()
 
         def save_case_details(*, partial=False):

@@ -1,3 +1,5 @@
+import { avatar } from './avatars.js'
+
 const DATA = 'data/pool-regulation-i-1.0.1.json'
 const REFERENCE = 'data/reference-regulation-i-1.0.1.json'
 const KEY = 'stronghold-web-roster-v1'
@@ -31,6 +33,13 @@ function button(text, fn, secondary = true) {
 }
 function title(text) {
   return el('h2', { class: 'panel-title' }, text)
+}
+function operatorTitle(name, suffix = '') {
+  return el('div', { class: 'roster-detail-title' }, avatar(name, 48), title(name + suffix))
+}
+function operatorButton(name, action, text = name, label = name) {
+  return el('button', { type: 'button', class: 'btn secondary roster-operator-button', 'aria-label': label, on: { click: action } },
+    avatar(name, 28), el('span', {}, text))
 }
 function field(label, node) {
   return el('label', { class: 'roster-field' }, el('span', {}, label), node)
@@ -142,9 +151,9 @@ function operators(root, ctx, pool, reference, initial) {
     bondSelect = select([['', '全部盟约'], ...pool.bonds.map((b) => [b[0], b[0]])]),
     professionSelect = select([['', '全部职业'], ...Object.entries(PROF)])
   const fav = el('input', { type: 'checkbox', checked: false }),
-    results = el('div', { class: 'roster-cards' }),
+    results = el('div', { class: 'roster-cards', tabindex: '0', role: 'region', 'aria-label': '干员列表，可滚动查看更多' }),
     details = el('div', { class: 'roster-detail' })
-  const count = el('span', { class: 'roster-count' })
+  const count = el('span', { class: 'roster-count', 'aria-live': 'polite' })
   function detail(name) {
     selected = name
     const o = list.find((x) => x.name === name)
@@ -163,6 +172,7 @@ function operators(root, ctx, pool, reference, initial) {
         save(state)
         detail(name)
         draw()
+        ;(details.querySelector('.roster-actions button') || query).focus({ preventScroll: true })
       }),
       button('保存别名', () => {
         const v = alias.value.trim()
@@ -173,7 +183,7 @@ function operators(root, ctx, pool, reference, initial) {
       }),
     )
     details.replaceChildren(
-      title(o.name + ' · ' + o.tier + ' 阶'),
+      operatorTitle(o.name, ' · ' + o.tier + ' 阶'),
       el(
         'div',
         { class: 'roster-info' },
@@ -211,25 +221,33 @@ function operators(root, ctx, pool, reference, initial) {
         (!onlyFavorite || state.favorites.includes(o.name))
       )
     })
-    count.textContent = filtered.length + ' 名干员'
+    if (selected && !filtered.some((o) => o.name === selected)) {
+      selected = ''
+      details.replaceChildren(title('干员详情'), note('请从当前列表选择一名干员查看。'))
+    }
+    count.textContent = filtered.length + ' 名干员' + (filtered.length > 12 ? ' · 滚动查看' : '')
     results.replaceChildren(
       ...filtered.map((o) =>
         el(
           'button',
           {
             type: 'button',
-            class: 'roster-card' + (o.name === selected ? ' is-selected' : ''),
+            class: 'roster-card roster-card-operator' + (o.name === selected ? ' is-selected' : ''),
+            'aria-pressed': String(o.name === selected),
             on: {
               click: () => {
                 detail(o.name)
                 draw()
+                results.querySelector('.is-selected')?.focus({ preventScroll: true })
                 reveal(details)
               },
             },
           },
-          el('span', { class: 'roster-card-name' }, o.name, state.favorites.includes(o.name) ? ' ★' : ''),
-          el('span', { class: 'roster-card-meta' }, o.tier + ' 阶 · ' + (PROF[o.profession] || o.profession)),
-          el('span', { class: 'roster-card-bonds' }, (o.covenants || []).join(' / ')),
+          avatar(o.name, 36),
+          el('span', { class: 'roster-card-content' },
+            el('span', { class: 'roster-card-name' }, o.name, state.favorites.includes(o.name) ? ' ★' : ''),
+            el('span', { class: 'roster-card-meta' }, o.tier + ' 阶 · ' + (PROF[o.profession] || o.profession)),
+            el('span', { class: 'roster-card-bonds' }, (o.covenants || []).join(' / '))),
         ),
       ),
     )
@@ -268,7 +286,7 @@ function operators(root, ctx, pool, reference, initial) {
         field('职业', professionSelect),
         el('label', { class: 'roster-check' }, fav, '只看收藏'),
       ),
-      el('div', { class: 'roster-heading' }, count),
+      el('div', { class: 'roster-heading' }, count, button('本地头像', () => ctx.guide())),
       results,
     ),
     box(details),
@@ -279,8 +297,10 @@ function operators(root, ctx, pool, reference, initial) {
 }
 
 function equipment(root, ctx, pool, initial) {
+  let selected = initial.name || ''
+  const count = el('span', { class: 'roster-count', 'aria-live': 'polite' })
   const entries = Object.entries(pool.ultimate_shop?.equipment || {}),
-    cards = el('div', { class: 'roster-cards' }),
+    cards = el('div', { class: 'roster-cards', tabindex: '0', role: 'region', 'aria-label': '装备列表，可滚动查看更多' }),
     detail = el('div'),
     input = el('input', {
       type: 'search',
@@ -291,6 +311,7 @@ function equipment(root, ctx, pool, initial) {
   function show(name) {
     const d = pool.ultimate_shop.equipment[name]
     if (!d) return
+    selected = name
     detail.replaceChildren(
       title(name),
       el(
@@ -306,16 +327,24 @@ function equipment(root, ctx, pool, initial) {
   }
   function draw() {
     let filtered = entries.filter(([name]) => match(name, input.value))
+    if (selected && !filtered.some(([name]) => name === selected)) {
+      selected = ''
+      detail.replaceChildren(title('装备详情'), note('请从当前列表选择一件装备查看。'))
+    }
+    count.textContent = filtered.length + ' 件装备' + (filtered.length > 12 ? ' · 滚动查看' : '')
     cards.replaceChildren(
       ...filtered.map(([name, d]) =>
         el(
           'button',
           {
             type: 'button',
-            class: 'roster-card',
+            class: 'roster-card' + (name === selected ? ' is-selected' : ''),
+            'aria-pressed': String(name === selected),
             on: {
               click: () => {
                 show(name)
+                draw()
+                cards.querySelector('.is-selected')?.focus({ preventScroll: true })
                 reveal(detail)
               },
             },
@@ -329,25 +358,28 @@ function equipment(root, ctx, pool, initial) {
   }
   input.oninput = draw
   root.replaceChildren(
-    box(title('浏览装备'), note('查看终极模拟中的装备池。'), field('搜索', input), cards),
+    box(title('浏览装备'), note('查看终极模拟中的装备池。'), field('搜索', input), el('div', { class: 'roster-heading' }, count), cards),
     box(detail),
   )
   draw()
-  if (initial.name) show(initial.name)
+  if (entries.some(([name]) => name === initial.name)) show(initial.name)
   else detail.replaceChildren(title('装备详情'), note('选择一件装备查看。'))
 }
 
 function bonds(root, ctx, pool, initial) {
+  let selected = initial.name || ''
+  const count = el('span', { class: 'roster-count', 'aria-live': 'polite' })
   const input = el('input', {
       type: 'search',
       placeholder: '搜索盟约',
       value: initial.name || '',
       'aria-label': '搜索盟约',
     }),
-    grid = el('div', { class: 'roster-cards' }),
+    grid = el('div', { class: 'roster-cards', tabindex: '0', role: 'region', 'aria-label': '盟约列表，可滚动查看更多' }),
     detail = el('div')
   function show(b) {
     const [name, core, weight] = b
+    selected = name
     const operators = pool.operators.filter((o) => o.covenants?.includes(name))
     detail.replaceChildren(
       title(name),
@@ -360,24 +392,32 @@ function bonds(root, ctx, pool, initial) {
       ),
       el(
         'p',
-        { class: 'roster-operator-links' },
-        ...operators.map((o) => button(o.name, () => ctx.go('operators', { name: o.name }))),
+        { class: 'roster-operator-links', tabindex: '0', role: 'region', 'aria-label': '关联干员，可滚动查看更多' },
+        ...operators.map((o) => operatorButton(o.name, () => ctx.go('operators', { name: o.name }))),
       ),
       button('计算盟约效果', () => ctx.go('tool/evaluate_covenant', { covenant: name }), false),
     )
   }
   function draw() {
     let filtered = pool.bonds.filter((b) => match(b[0], input.value))
+    if (selected && !filtered.some((b) => b[0] === selected)) {
+      selected = ''
+      detail.replaceChildren(title('盟约详情'), note('请从当前列表选择盟约查看。'))
+    }
+    count.textContent = filtered.length + ' 个盟约' + (filtered.length > 12 ? ' · 滚动查看' : '')
     grid.replaceChildren(
       ...filtered.map((b) =>
         el(
           'button',
           {
             type: 'button',
-            class: 'roster-card',
+            class: 'roster-card' + (b[0] === selected ? ' is-selected' : ''),
+            'aria-pressed': String(b[0] === selected),
             on: {
               click: () => {
                 show(b)
+                draw()
+                grid.querySelector('.is-selected')?.focus({ preventScroll: true })
                 reveal(detail)
               },
             },
@@ -387,9 +427,10 @@ function bonds(root, ctx, pool, initial) {
         ),
       ),
     )
+    if (!filtered.length) grid.append(note('没有找到符合条件的盟约。'))
   }
   input.oninput = draw
-  root.replaceChildren(box(title('浏览盟约'), field('搜索', input), grid), box(detail))
+  root.replaceChildren(box(title('浏览盟约'), field('搜索', input), el('div', { class: 'roster-heading' }, count), grid), box(detail))
   draw()
   const b = pool.bonds.find((x) => x[0] === initial.name)
   if (b) show(b)
@@ -398,7 +439,8 @@ function bonds(root, ctx, pool, initial) {
 
 function teams(root, ctx, pool) {
   const s = readState(),
-    names = new Set(pool.operators.map((o) => o.name))
+    names = new Set(pool.operators.map((o) => o.name)),
+    operatorsByName = new Map(pool.operators.map((o) => [o.name, o]))
   let chosen = s.teams[0]?.name || '',
     pending = []
   const input = el('input', { type: 'text', maxlength: '40', placeholder: '队伍名称' }),
@@ -412,21 +454,41 @@ function teams(root, ctx, pool) {
   const selected = el('div', { class: 'roster-selected' }),
     output = el('p', { class: 'roster-status', 'aria-live': 'polite' }),
     teamList = el('div', { class: 'roster-team-list' })
-  const mode = el('span', { class: 'roster-count' })
+  const mode = el('span', { class: 'roster-count', 'aria-live': 'polite' }),
+    summary = el('div', { class: 'roster-team-summary' })
   function draw() {
     input.value = chosen
     mode.textContent = pending.length + ' 名'
     selected.replaceChildren(
       ...pending.map((name, i) =>
-        button(name + ' ×', () => {
+        operatorButton(name, () => {
           pending.splice(i, 1)
           draw()
-        }),
+          search.focus()
+        }, name + ' ×', '移除' + name),
       ),
     )
     if (!pending.length) selected.append(note('还没有添加干员。'))
+    const professions = new Map(), covenants = new Map()
+    for (const name of pending) {
+      const o = operatorsByName.get(name)
+      if (!o) continue
+      const profession = PROF[o.profession] || o.profession
+      professions.set(profession, (professions.get(profession) || 0) + 1)
+      for (const covenant of o.covenants || []) covenants.set(covenant, (covenants.get(covenant) || 0) + 1)
+    }
+    function counts(label, values) {
+      const items = [...values].map(([name, n]) => el('span', {}, name + ' ' + n + ' 人'))
+      return el('div', {}, el('strong', {}, label), el('div', { class: 'team-counts' }, ...(items.length ? items : ['无'])))
+    }
+    summary.replaceChildren()
+    if (professions.size) summary.append(
+      counts('职业', professions),
+      counts('成员盟约', covenants),
+      el('small', {}, '此处统计人数，盟约层数请按实际条件计算。'),
+    )
     teamList.replaceChildren(
-      ...s.teams.map((t) =>
+      ...s.teams.map((t, index) =>
         el(
           'div',
           { class: 'roster-team-entry' },
@@ -434,6 +496,7 @@ function teams(root, ctx, pool) {
             chosen = t.name
             pending = [...t.operators]
             draw()
+            teamList.querySelectorAll('.roster-team-entry')[index]?.querySelector('button')?.focus({ preventScroll: true })
           }),
           button('删除', () => {
             s.teams = s.teams.filter((x) => x.name !== t.name)
@@ -443,6 +506,8 @@ function teams(root, ctx, pool) {
               pending = []
             }
             draw()
+            const next = teamList.querySelectorAll('.roster-team-entry')[Math.min(index, s.teams.length - 1)]
+            ;(next?.querySelector('button') || actions.children[1]).focus({ preventScroll: true })
           }),
         ),
       ),
@@ -546,6 +611,7 @@ function teams(root, ctx, pool) {
       dataList,
       el('div', { class: 'roster-heading' }, el('strong', {}, '已选干员'), mode),
       selected,
+      summary,
       actions,
       output,
     ),

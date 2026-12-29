@@ -47,7 +47,7 @@ def build(output):
         for path in dependency_modules(source):
             z.write(path, f"stronghold/{path.name}")
         for path in sorted((source / "data").glob("*.json")):
-            if not path.is_symlink():
+            if not path.is_symlink() and path.name not in {"avatar-checksums.json", "operator-identities.json"}:
                 z.write(path, f"stronghold/data/{path.name}")
         z.write(ROOT / "web/py/adapter.py", "web_adapter.py")
         package = Path(pypinyin.__file__).parent

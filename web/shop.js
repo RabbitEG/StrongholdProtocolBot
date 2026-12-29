@@ -1,4 +1,5 @@
 import { decodeBan } from './ban.js'
+import { avatar } from './avatars.js'
 
 const escapeHtml = (value) =>
   String(value).replace(
@@ -109,6 +110,20 @@ export function shopModel(pool, operator, level, banned = null) {
   return { target, states, retained: retained / states, next: probability(1), probability }
 }
 
+// Adjacent rounds with identical base income share one label. Round zero is a sentinel.
+function incomeRows(income) {
+  const ranges = []
+  for (let round = 1; round < income.length; round++) {
+    const last = ranges.at(-1)
+    if (last && last.value === income[round]) last.end = round
+    else ranges.push({ start: round, end: round, value: income[round] })
+  }
+  return ranges.map(({ start, end, value }) => {
+    const rounds = start === end ? start : `${start}–${end}`
+    return `<div><dt>${rounds} 轮</dt><dd>${escapeHtml(value)}</dd></div>`
+  }).join('')
+}
+
 export async function mountShop(root, ctx, initialArgs = {}) {
   root.innerHTML =
     '<section class="panel shop-panel"><div class="panel-title">商店招募概率</div><p>正在读取商店规则…</p></section>'
@@ -144,22 +159,14 @@ export async function mountShop(root, ctx, initialArgs = {}) {
   <div class="shop-fields"><label>目标干员<select data-shop="operator">${ops.map((name) => `<option${name === selected ? ' selected' : ''}>${escapeHtml(name)}</option>`).join('')}</select></label>
   <label>商店本数<select data-shop="level">${[1, 2, 3, 4, 5, 6].map((x) => `<option value="${x}"${Number(initialArgs.level ?? 5) === x ? ' selected' : ''}>${x} 本</option>`).join('')}</select></label>
   <label>查看排数<input data-shop="rows" type="number" value="${Number.isInteger(initialArgs.rows) && initialArgs.rows >= 0 && initialArgs.rows <= 10000 ? initialArgs.rows : 10}" min="0" max="10000" step="1"><small>计入你准备查看的免费商店和刷新排数</small></label></div>
-  <p class="shop-error" role="alert" hidden></p><div data-shop="result"></div><div data-shop="chart" class="shop-chart"></div>
+  <p class="shop-error" role="alert" hidden></p><div data-shop="result" aria-live="polite"></div><div data-shop="chart" class="shop-chart"></div>
   <p class="shop-assumption">计算采用社区引擎的初始库存模型。各格按剩余库存独立抽取，看到但不购买不会改变库存；未考虑已购买的卡、升级奖励和锁店。未知 Ban 位时先逐局计算，再平均各局概率。${!code ? '结果含目标被 Ban 出池的情况。' : ''}</p>
   <div class="shop-actions"><button class="btn secondary" data-shop="detail">更多条件与详细计算 →</button><button class="btn secondary" data-shop="ban">选择本局 Ban 位</button></div></section>
-  <section class="panel shop-panel"><div class="panel-title">回合收入与升本</div><p class="shop-intro">联合终极模拟的基础收入和升级价格，其他奖励、优惠与利息另计。</p><div class="shop-economy"><div><h3>回合基础收入</h3><div class="shop-tablewrap"><table><thead><tr>${pool.ultimate_shop.income
-    .slice(1)
-    .map((_, i) => `<th>${i + 1}</th>`)
-    .join('')}</tr></thead><tbody><tr>${pool.ultimate_shop.income
-    .slice(1)
-    .map((v) => `<td>${v}</td>`)
-    .join(
-      '',
-    )}</tr></tbody></table></div></div><div><h3>升级价格</h3><div class="shop-prices">${pool.ultimate_shop.upgrade_prices.map((v, i) => `<div><small>${i + 1} → ${i + 2} 本</small><strong>${v}</strong></div>`).join('')}</div><p>付费刷新每次 ${pool.ultimate_shop.refresh_price} 金币。</p></div></div></section>`
+  <section class="panel shop-panel"><div class="panel-title">回合收入与升本</div><p class="shop-intro">联合终极模拟的基础收入和升级价格，其他奖励、优惠与利息另计。</p><div class="shop-economy"><div><h3>每轮基础收入（金币）</h3><dl class="shop-income">${incomeRows(pool.ultimate_shop.income)}</dl></div><div><h3>升级价格</h3><div class="shop-prices">${pool.ultimate_shop.upgrade_prices.map((v, i) => `<div><small>${i + 1} → ${i + 2} 本</small><strong>${v}</strong></div>`).join('')}</div><p>付费刷新每次 ${pool.ultimate_shop.refresh_price} 金币。</p></div></div></section>`
   const select = root.querySelector('[data-shop="operator"]'),
     level = root.querySelector('[data-shop="level"]'),
     rows = root.querySelector('[data-shop="rows"]')
-  let model = null
+  let model = null, lastLevel = 0
   function draw() {
     const error = root.querySelector('.shop-error'),
       result = root.querySelector('[data-shop="result"]'),
@@ -168,16 +175,20 @@ export async function mountShop(root, ctx, initialArgs = {}) {
       const n = Number(rows.value)
       if (rows.value === '' || !Number.isInteger(n) || n < 0 || n > 10000)
         throw Error('排数请填 0 至 10000 的整数')
-      model = shopModel(pool, select.value, Number(level.value), banned)
+      if (model?.target.name !== select.value || lastLevel !== Number(level.value)) {
+        model = shopModel(pool, select.value, Number(level.value), banned)
+        lastLevel = Number(level.value)
+      }
       const p = model.probability(n),
         steps = [1, 3, 5, 10, 20, 50, 100].filter((x) => x <= Math.max(20, n))
       if (n > 0 && !steps.includes(n)) steps.push(n)
       steps.sort((a, b) => a - b)
-      result.innerHTML = `<div class="shop-metrics"><div><small>查看 ${n} 排至少遇到一次</small><strong>${percent(p)}</strong></div><div><small>下一排命中概率</small><strong>${percent(model.next)}</strong></div><div><small>目标留池概率</small><strong>${percent(model.retained)}</strong></div></div>${model.target.tier > Number(level.value) ? `<p class="shop-warning">${escapeHtml(model.target.name)} 是 ${model.target.tier} 阶，高于当前商店本数。</p>` : model.retained === 0 ? '<p class="shop-warning">目标被本局 Ban 出池。</p>' : ''}`
+      result.innerHTML = `<div class="shop-target"><span class="shop-target-avatar"></span><div><small>当前目标 · ${model.target.tier} 阶</small><strong>${escapeHtml(model.target.name)}</strong></div></div><div class="shop-metrics"><div><small>${n} 排内至少遇到一次</small><strong>${percent(p)}</strong></div><div><small>下一排命中</small><strong>${percent(model.next)}</strong></div><div><small>目标留池</small><strong>${percent(model.retained)}</strong></div></div>${model.target.tier > Number(level.value) ? `<p class="shop-warning">${escapeHtml(model.target.name)} 是 ${model.target.tier} 阶，高于当前商店本数。</p>` : model.retained === 0 ? '<p class="shop-warning">目标被本局 Ban 出池。</p>' : ''}`
+      result.querySelector('.shop-target-avatar').append(avatar(model.target.name, 40))
       const max = Math.max(...steps, 1),
-        w = 680,
-        h = 175,
-        left = 49,
+        w = Math.min(800, Math.max(250, chart.clientWidth)),
+        h = w > 550 ? 200 : 158,
+        left = 45,
         right = 18,
         top = 15,
         bottom = 27
@@ -189,9 +200,9 @@ export async function mountShop(root, ctx, initialArgs = {}) {
             `<line x1="${left}" y1="${y(v)}" x2="${w - right}" y2="${y(v)}"/><text x="${left - 8}" y="${y(v) + 4}" text-anchor="end">${Math.round(v * 100)}%</text>`,
         )
         .join('')
-      const points = [0, ...steps],
+      const points = [...new Set([0, ...steps, ...Array.from({ length: 40 }, (_, i) => Math.round(max * ((i + 1) / 40) ** 2))])].sort((a, b) => a - b),
         coords = points.map((i) => `${x(i)},${y(model.probability(i))}`).join(' ')
-      chart.innerHTML = `<div class="shop-chart-heading"><strong>随着排数增加</strong><span>至少遇到一次</span></div><svg viewBox="0 0 ${w} ${h}" role="img" aria-label="查看排数与命中概率曲线"><g class="shop-grid">${grid}</g><polyline class="shop-line" points="${coords}"/>${steps.map((i) => `<circle class="shop-point" cx="${x(i)}" cy="${y(model.probability(i))}" r="4"/>`).join('')}<text x="${left}" y="${h - 2}">0 排</text><text x="${w - right}" y="${h - 2}" text-anchor="end">${max} 排</text></svg><div class="shop-ticks">${steps.map((i) => `<span>${i} 排 <b>${percent(model.probability(i))}</b></span>`).join('')}</div>`
+      chart.innerHTML = `<div class="shop-chart-heading"><strong>累计命中概率</strong><span>至少遇到一次</span></div><svg viewBox="0 0 ${w} ${h}" role="img" aria-label="查看排数与命中概率曲线"><g class="shop-grid">${grid}</g><polyline class="shop-line" points="${coords}"/>${steps.map((i) => `<circle class="shop-point${i === n ? ' current' : ''}" cx="${x(i)}" cy="${y(model.probability(i))}" r="${i === n ? 5 : 3.5}"/>`).join('')}<text x="${left}" y="${h - 2}">0 排</text><text x="${w - right}" y="${h - 2}" text-anchor="end">${max} 排</text></svg><div class="shop-ticks">${steps.map((i) => `<span${i === n ? ' class="current"' : ''}>${i} 排 <b>${percent(model.probability(i))}</b></span>`).join('')}</div>`
       error.hidden = true
     } catch (err) {
       error.textContent = err.message
@@ -201,6 +212,15 @@ export async function mountShop(root, ctx, initialArgs = {}) {
       model = null
     }
   }
+  // Refit labels when the phone rotates without rebuilding the probability model.
+  let width = root.clientWidth
+  const resize = new ResizeObserver(() => {
+    if (!root.isConnected) return resize.disconnect()
+    if (root.clientWidth === width) return
+    width = root.clientWidth
+    draw()
+  })
+  resize.observe(root)
   select.addEventListener('change', draw)
   level.addEventListener('change', draw)
   rows.addEventListener('input', draw)

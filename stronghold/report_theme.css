@@ -268,6 +268,20 @@ th, td { padding: 6px 8px; border-bottom-color: #d3cbe9; }
 td.number, th.number { font-family: var(--mono); font-weight: 650; }
 td.number { color: #29215e; }
 tbody tr:nth-child(even) { background: #e9e8f0; }
+.operator-mark, .operator-job {
+  display: inline-block;
+  width: 28px;
+  height: 28px;
+  margin-right: 6px;
+  vertical-align: middle;
+  object-fit: cover;
+  background: #dedaf4;
+  border-radius: 3px;
+}
+.operator-job {
+  background: #312755;
+  print-color-adjust: exact;
+}
 .chart {
   padding: 0 12px 9px;
   background: #181233;
@@ -416,6 +430,8 @@ section.panel h2 .icon {
 .lane-board .origin { border: 2px dashed #4d47bf; color: #30288d; background: #fcfcff; }
 .lane-board .destination { color: #211c43; background: #ffe16b; box-shadow: inset 0 0 0 2px #c89318; }
 .lane-roster { margin: 6px 3px 0; font-size: 17px; font-weight: 700; line-height: 1.5; }
+.lane-person { display: inline-block; margin: 2px 0; }
+.lane-person .operator-mark, .lane-person .operator-job { width: 24px; height: 24px; line-height: 24px; }
 
 /* Keep each condition with the single substitution it explains. */
 .content > .derivation { padding: 0 0 5px; background: var(--surface); }

@@ -1358,7 +1358,8 @@ class AssistantTest(unittest.IsolatedAsyncioTestCase):
         document = "".join(report_html_pages(title, conclusion, sections, "", metadata=report.metadata))
         positions = [document.index(marker) for marker in (
             "<h1>Ban 后 5 阶调配池还剩谁？</h1>", ">结论<", ">模拟条件<", "已 Ban 大盟约",
-            ">完整分析<", "棘刺（伊比利亚）", ">附录<", "补位原型另计",
+            ">完整分析<", "5 阶常驻 · 留池名单", "棘刺</th><td>（伊比利亚）</td>",
+            "隐德来希</th><td>（不屈）</td>", ">附录<", "补位原型另计",
         )]
         self.assertEqual(positions, sorted(positions))
         self.assertIn("5 阶常驻调配池剩 2 / 4 人", reply)

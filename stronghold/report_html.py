@@ -13,6 +13,7 @@ from unicodedata import east_asian_width
 from .report_image import Chart, _axis_limits, _horizontal_ticks, _tick_labels, _validate_chart, render_chart_plot
 from .report_theme import SERIES_COLORS, TERMINAL_STYLE, choose_closure_avatar
 from .source_display import source_link
+from .avatars import ROLE_ICONS, avatar_bytes, resolve
 
 
 PAGE_WIDTH = 650
@@ -178,8 +179,43 @@ def _text_segments(text: str):
         yield chunk
 
 
-def _title(title: str) -> str:
-    return f'<h2 class="component-title">{_inline(title)}</h2>' if title else ""
+def _title(title: str, operator: str = "") -> str:
+    mark = _operator_mark(operator) if operator else ""
+    return f'<h2 class="component-title">{mark}{_inline(title)}</h2>' if title else ""
+
+
+def _operator_mark(name: str, char_id: str | None = None, *, profession: str | None = None,
+                   native_profession: str | None = None) -> str:
+    """Render one verified identity only. The adjacent name remains text."""
+    identity = resolve(name, char_id)
+    if not identity:
+        return ""
+    if native_profession and native_profession not in (identity.profession, "无", "—"):
+        if char_id is None:
+            # Only the three named Amiya forms have an explicit profession
+            # suffix in the identity directory. A transfer is handled separately.
+            form_name = (f"阿米娅({native_profession})"
+                         if name.strip() == "阿米娅" and native_profession in ("近卫", "医疗") else name)
+            alternate = resolve(form_name, pool=False)
+            if not alternate or alternate.profession != native_profession:
+                return ""
+            identity = alternate
+        # A character ID is authoritative, but an inconsistent role should
+        # not result in a misleading fallback label.
+    data = avatar_bytes(identity)
+    if data:
+        encoded = base64.b64encode(data).decode("ascii")
+        return f'<img class="operator-mark" src="data:image/png;base64,{encoded}" alt="">'
+    # An explicit transformed profession overrides the character's base job.
+    job = identity.profession
+    if (job not in ROLE_ICONS
+            or (native_profession and native_profession not in (job, "无", "—"))
+            or (profession and profession not in (job, "无", "未转职", "—"))):
+        return ""
+    color, path = ROLE_ICONS[job]
+    return (f'<svg class="operator-job" viewBox="-5 -5 34 34" role="img" aria-label="{escape(job)}">'
+            f'<path d="{path}" stroke="{color}" stroke-width="2" fill="none" '
+            'stroke-linejoin="round" stroke-linecap="round"/></svg>')
 
 
 def _metrics(items: Sequence, title: str) -> _Block:
@@ -203,7 +239,9 @@ def _metrics(items: Sequence, title: str) -> _Block:
     return _Block(f'<section class="metric-panel">{_title(title)}<div class="{grid_class}">{"".join(cards)}</div></section>', height)
 
 
-def _table(title: str, headers: Sequence[str], rows: Sequence[Sequence[str]], heights: Sequence[int], note: str = "") -> _Block:
+def _table(title: str, headers: Sequence[str], rows: Sequence[Sequence[str]], heights: Sequence[int], note: str = "",
+           operators: dict[str, str] | None = None, title_operator: str = "",
+           contexts: Sequence[tuple[str | None, str | None]] = ()) -> _Block:
     numeric = [False] + [
         all(not row[index] or _NUMBER.fullmatch(row[index]) for row in rows)
         for index in range(1, len(headers))
@@ -213,19 +251,21 @@ def _table(title: str, headers: Sequence[str], rows: Sequence[Sequence[str]], he
         number_class = ' class="number"' if is_numeric else ""
         cells.append(f'<th scope="col"{number_class}>{_inline(header)}</th>')
     body = []
-    for row in rows:
-        first = f'<th scope="row">{_inline(row[0])}</th>'
+    for row, (native, transfer) in zip(rows, contexts, strict=True):
+        name = (operators or {}).get(row[0], row[0] if headers[0] == "干员" else "")
+        mark = _operator_mark(name, profession=transfer, native_profession=native) if name else ""
+        first = f'<th scope="row">{mark}{_inline(row[0])}</th>'
         values = []
         for value, is_numeric in zip(row[1:], numeric[1:], strict=True):
             number_class = ' class="number"' if is_numeric else ""
             values.append(f'<td{number_class}>{_inline(value)}</td>')
         body.append(f'<tr>{first}{"".join(values)}</tr>')
     caption = f'<p class="caption">{_inline(note)}</p>' if note else ""
-    markup = (f'<section class="table-panel">{_title(title)}<div class="table-shell"><table><thead><tr>{"".join(cells)}</tr></thead>'
+    markup = (f'<section class="table-panel">{_title(title, title_operator)}<div class="table-shell"><table><thead><tr>{"".join(cells)}</tr></thead>'
               f'<tbody>{"".join(body)}</tbody></table></div>{caption}</section>')
     width = max(8, 58 // len(headers))
     header_wrap_height = 25 * (max(_lines(value, width) for value in headers) - 1)
-    title_height = 29 * _lines(title, 53) if title else 0
+    title_height = 29 * _lines(title, 48 if title_operator else 53) if title else 0
     caption_height = 9 + 23 * _lines(note, 69) if note else 0
     return _Block(markup, 66 + header_wrap_height + title_height + sum(heights) + caption_height)
 
@@ -236,11 +276,12 @@ def _lane_map(section: dict, title: str) -> _Block:
     board = _items(section["board"], 8)
     move = section.get("move")
     turns = section.get("turns")
-    cells, legend = {}, []
+    cells, legend, legend_html = {}, [], []
     for i, u in enumerate(board, 1):
         arrow = facing[u["dir"]]
         name = _text(u["name"], 32)
         legend.append(f"{i} {name}")
+        legend_html.append(f'<span class="lane-person">{_operator_mark(name)}{i} {escape(name)}</span>')
         moving = move and name == move["name"]
         cells[u["row"], u["col"]] = ("origin" if moving else "occupied", f"{i}{arrow}")
         if turns and name in turns:
@@ -264,18 +305,28 @@ def _lane_map(section: dict, title: str) -> _Block:
     names = "　".join(legend)
     markup = (f'<section class="table-panel">{_title(title)}<table class="lane-board">'
               f'<thead><tr><th>行/列</th>{top}</tr></thead><tbody>{"".join(lines)}</tbody></table>'
-              f'<p class="lane-roster">{escape(names)}</p><p class="caption">{caption}</p></section>')
-    return _Block(markup, 318 + 28 * _lines(names, 57) + 29 * _lines(title, 53))
+              f'<p class="lane-roster">{"　".join(legend_html)}</p><p class="caption">{caption}</p></section>')
+    return _Block(markup, 318 + 36 * _lines(names, 39) + 29 * _lines(title, 53))
 
 
-def _table_blocks(section: dict, title: str) -> list[_Block]:
+def _table_blocks(section: dict, title: str,
+                  contexts: Sequence[tuple[str | None, str | None]] | None = None) -> list[_Block]:
     headers = [_text(value, 100) for value in _items(section.get("headers"), 128)]
     note = _text(section.get("note") or "", 800)
     if not headers:
         return []
     all_rows = [[_text(value, 240) for value in _items(row, 128)] for row in _items(section.get("rows"), 100_000)]
+    operators = section.get("operators") or {}
+    title_operator = _text(section.get("title_operator") or "", 64)
+    if not isinstance(operators, dict) or any(not isinstance(k, str) or not isinstance(v, str)
+                                               for k, v in operators.items()):
+        raise ReportHTMLError("报告干员身份格式无效")
     if any(len(row) != len(headers) for row in all_rows):
         raise ReportHTMLError("报告表格的列数不一致")
+    if contexts is None:
+        contexts = [(next((row[i] for i, heading in enumerate(headers) if heading == "职业"), None),
+                     next((row[i] for i, heading in enumerate(headers) if heading == "转职"), None))
+                    for row in all_rows]
     # Keep plan identifiers visible on every page. If the same two plans
     # are best throughout, the headers can carry them without repeating
     # a separate identifier and winner on every row.
@@ -301,6 +352,13 @@ def _table_blocks(section: dict, title: str) -> list[_Block]:
         if len({row[0] for row in all_rows}) < len(all_rows):
             keys = next((k for k in (2, 3) if len({tuple(r[:k]) for r in all_rows}) == len(all_rows)), 1)
             if keys == 1:
+                # Numbering is a presentation detail. Keep each explicit identity
+                # associated with the same row in every horizontally split panel.
+                operators = {**operators, **{
+                    f"第{i}行 · {row[0]}": operators.get(row[0], row[0])
+                    for i, row in enumerate(all_rows, 1)
+                    if row[0] in operators or headers[0] == "干员"
+                }}
                 all_rows = [[f"第{i}行 · {r[0]}", *r[1:]] for i, r in enumerate(all_rows, 1)]
         step = 5 - keys
         blocks = []
@@ -308,19 +366,25 @@ def _table_blocks(section: dict, title: str) -> list[_Block]:
             sub_headers = headers[:keys] + headers[start:start + step]
             sub_rows = [row[:keys] + row[start:start + step] for row in all_rows]
             blocks.extend(_table_blocks({"headers": sub_headers, "rows": sub_rows,
-                                         "note": note if start + step >= len(headers) else ""}, title))
+                                         "operators": operators,
+                                         "title_operator": title_operator,
+                                         "note": note if start + step >= len(headers) else ""}, title, contexts))
         return blocks
     width = max(8, 58 // len(headers))
-    blocks, rows, heights = [], [], []
-    for row in all_rows:
-        height = 16 + 25 * max(_lines(value, width) for value in row)
+    blocks, rows, heights, row_contexts = [], [], [], []
+    for row, context in zip(all_rows, contexts, strict=True):
+        marked = bool(operators.get(row[0]) or headers[0] == "干员")
+        row_widths = [max(6, width - 4) if marked else width, *([width] * (len(row)-1))]
+        height = max(44 if marked else 0, 16 + 25 * max(_lines(value, w) for value, w in zip(row, row_widths)))
         if rows and (len(rows) >= 12 or sum(heights) + height > 750):
-            blocks.append(_table(title, headers, rows, heights))
-            rows, heights = [], []
+            blocks.append(_table(title, headers, rows, heights, operators=operators,
+                                 title_operator=title_operator, contexts=row_contexts))
+            rows, heights, row_contexts = [], [], []
         rows.append(row)
         heights.append(height)
+        row_contexts.append(context)
     if rows:
-        blocks.append(_table(title, headers, rows, heights, note))
+        blocks.append(_table(title, headers, rows, heights, note, operators, title_operator, row_contexts))
     return blocks
 
 

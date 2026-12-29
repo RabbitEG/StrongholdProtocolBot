@@ -277,6 +277,7 @@ def record_operator_sheet(sheet: dict, lead: str, body: str) -> None:
 
 def record_local_report(
     title: str, conclusion: str, conditions: list[str], analysis: list[str], appendix: list[str],
+    *, pool_result: dict | None = None,
 ) -> None:
     report = _ACTIVE_REPORT.get()
     if report is None:
@@ -284,8 +285,52 @@ def record_local_report(
     report.title = title
     report.conclusion = conclusion
     report.conditions = conditions
-    if analysis:
-        report.components["local-analysis"] = {"kind": "paragraph", "title": "", "text": "\n".join(analysis)}
+    # Only replace lines that exactly match the calculator's own roster rows.
+    # Never mine a model response or arbitrary prose for operator names.
+    matches = {}
+    roster_headings = set()
+    if isinstance(pool_result, dict):
+        try:
+            roster = pool_result.get("roster")
+            rosters = pool_result.get("rosters") or ([roster] if isinstance(roster, dict) and "retained" in roster else [])
+            for group in rosters:
+                label = f"{group['tier']} 阶常驻 · 留池名单"
+                if len(rosters) > 1 and group.get("retained"):
+                    roster_headings.add(f"{group['tier']} 阶常驻")
+                for entry in group.get("retained", []):
+                    name = entry["name"]
+                    bonds = "、".join(entry["remaining_determining_covenants"])
+                    matches[f"{name}（{bonds}）"] = (label, ["干员", "留池盟约"], [[name, f"（{bonds}）"]])
+            if isinstance(roster, dict) and "certain" in roster:
+                for key, label in (("certain", "确定留池"), ("possible_only", "仅部分组合留池"), ("absent", "确定出池")):
+                    names = [row["name"] for row in roster[key]]
+                    if names:
+                        matches[label + " · " + "、".join(names)] = (label, ["干员"], [[name] for name in names])
+        except (AttributeError, KeyError, TypeError, ValueError):
+            # Preserve the full original answer if structured evidence is incomplete.
+            matches.clear()
+            roster_headings.clear()
+    chunks = []
+    for line_index, line in enumerate(analysis):
+        if line in roster_headings and line_index + 1 < len(analysis) and analysis[line_index + 1] in matches:
+            continue
+        found = matches.get(line)
+        if found:
+            label, headers, rows = found
+            if chunks and chunks[-1].get("kind") == "table" and chunks[-1]["title"] == label:
+                chunks[-1]["rows"].extend(rows)
+            else:
+                chunks.append({"kind": "table", "title": label, "headers": headers, "rows": rows})
+        elif chunks and chunks[-1].get("kind") == "paragraph":
+            chunks[-1]["text"] += "\n" + line
+        else:
+            chunks.append({"kind": "paragraph", "title": "", "text": line})
+    for key in list(report.components):
+        if key == "local-analysis" or key.startswith("local-analysis-"):
+            del report.components[key]
+    for index, component in enumerate(chunks):
+        key = "local-analysis" if len(chunks) == 1 and component["kind"] == "paragraph" else f"local-analysis-{index}"
+        report.components[key] = component
     if appendix:
         report.components["local-appendix"] = {"kind": "paragraph", "title": "", "text": "\n".join(appendix),
                                               "appendix": True}
@@ -661,6 +706,9 @@ def text_report(report: Report | None, answer: str, *, details=False) -> str:
     supplemental = _supplemental_plans(report)
     tree_id = _primary_tree(report)
     for component_id, component in _visible_components(report).items():
+        # Local roster tables restyle lines already present in the plain answer.
+        if component_id.startswith("local-analysis-"):
+            continue
         if component["kind"] == "decision_tree":
             if component_id == tree_id and as_text(component) not in answer:
                 lines.insert(0, as_text(component))

@@ -287,7 +287,7 @@
     flex-wrap: wrap;
   }
   .forms-actions .btn {
-    flex: 1;
+    flex: 1 1 max-content;
   }
 }
 .forms-empty-list {
@@ -403,4 +403,53 @@
 }
 .forms-summary small {
   font-size: 14px;
+}
+
+/* Inline portraits complement text and never affect submitted values. */
+.forms-operator-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.forms-operator-preview {
+  flex: none;
+  line-height: 0;
+}
+.forms-operator-preview[hidden] {
+  display: none;
+}
+.forms-person {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  vertical-align: middle;
+}
+.forms-table td.forms-person {
+  display: table-cell;
+}
+.forms-table td.forms-person > :first-child {
+  margin-right: 6px;
+  vertical-align: middle;
+}
+.forms-summary-people {
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 4px 0 0;
+  margin: 0;
+  color: #342e53;
+  line-height: 1.45;
+}
+.forms-summary-people li {
+  font-size: 13px;
+}
+
+.forms-table .forms-number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.forms-table-wrap:focus-visible {
+  outline: 2px solid #7664ec;
+  outline-offset: 2px;
 }

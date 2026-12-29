@@ -554,6 +554,25 @@ python -m stronghold calc compare_damage_windows \
 
 原创代码采用 [MIT 许可](LICENSE)。第三方文本、游戏名称和资料按各自权利声明处理。仓库包括导入器、结构化游戏数据、测试、配置样例及用固定算例生成的报告和帮助示例。完整 PRTS 资料库由本地导入器生成。QQ 群记录、任务数据库及任务文件、反馈、用量、个人经验、生产报告、凭据和桥接登录状态保存在部署机，备份同样属于私有数据。 [第三方资料说明](THIRD_PARTY_NOTICES.md) · [视觉示例和生成方法](docs/design/README.md)
 
+### 干员小头像
+
+QQ 报告在多人伤害、留池名单、站位和装备归属等结构化位置标出干员，国服资料卡显示所选形态。默认只用姓名和项目自绘的职业图标。同一原型可以对应多名干员，因此按角色 ID 区分，只有姓名时才匹配全名或已收录的别名。同名无法判断时只显示文字。卫戍中的阿米娅按医疗形态显示，本篇资料按查询结果中的角色 ID 显示。
+
+本地小图可选。使用前请确认素材许可覆盖你的用途，包括向 QQ 收件人展示。公开仓库只有身份索引和校验值，报告渲染不会联网取图。把有权使用的对应版本 PNG 放在 `data/operator-avatars/` 下，用角色 ID 命名，例如 `char_332_archet.png`。单张最大 128 KiB。只接受与[校验清单](stronghold/data/avatar-checksums.json)一致的图片。缺图、文件损坏或图与人不符时仍可使用报告。
+
+```bash
+# 离线检查 142 名常驻、2 名特殊和 4 名自选干员。缺图时列出角色 ID 并返回非零状态
+.venv/bin/python tools/operator_avatars.py
+# 加上池外干员，核对清单中的全部 448 张
+.venv/bin/python tools/operator_avatars.py --all
+# 联网比对 PRTS 的文件版本，不修改本地文件
+.venv/bin/python tools/operator_avatars.py --all --updates
+# 仅在已获相应用途授权时运行，补齐缺失或损坏的小图
+.venv/bin/python tools/operator_avatars.py --all --fetch --authorized
+```
+
+上游文件变化时需人工核对角色、形态、版本与许可。工具不会自动接受新指纹。浏览器的[本地头像选择](web/README.md#干员小头像)独立于 QQ 部署。
+
 ### 干员目录和两字代号
 
 `.venv/bin/python -m stronghold.operator_index --sync-cn` 从 [PRTS 干员一览](https://prts.wiki/w/干员一览)和 [ArknightsGameData 国服表](https://github.com/Kengxxiao/ArknightsGameData/tree/master/zh_CN/gamedata/excel)构建 `data/operators.sqlite3`。这是一条显式维护命令。角色、转职、技能、天赋、潜能、模组和攻击范围按同一份国服提交校验，再比对 PRTS 名单和旧库覆盖，全部通过后才替换。快照和缓存留在部署机。可用 `--db` 指定独立目标文件，`--game-dir` 指定缓存的父目录。`--refresh` 仍可更新目录或导入已有的本地表，旧格式无法覆盖已具备完整模组和转职数据的新库。

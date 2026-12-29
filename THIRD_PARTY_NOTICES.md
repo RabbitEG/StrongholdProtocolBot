@@ -4,6 +4,8 @@ PRTS Wiki 及各条目编辑者提供了本项目引用的公开游戏机制和�
 
 PRTS 的一般内容按 CC BY-NC-SA 4.0 授权，具体页面可另行声明。游戏原生文本、图片、动画和音频的权利归相应权利人。单独分发快照或摘录前，应核对涉及页面和材料的许可，保留来源、署名和许可信息。 [PRTS 使用帮助](https://prts.wiki/w/PRTS:使用帮助) · [PRTS 版权脚注](https://prts.wiki/w/MediaWiki:Copyright/zh) · [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/)
 
+[干员身份表](stronghold/data/operator-identities.json)仅列角色 ID、中文名和职业，依据 [PRTS 干员一览第 439147 版](https://prts.wiki/index.php?title=干员一览&oldid=439147)及[国服目录对应版本](https://github.com/Kengxxiao/ArknightsGameData/tree/947d8064edd40d0b0174d6cb87525d5153944d84/zh_CN/gamedata/excel)核对。[小图校验清单](stronghold/data/avatar-checksums.json)用于核验对应 ID 的文件，来源是 PRTS 各干员的头像文件页，例如[空弦](https://prts.wiki/w/文件:头像_空弦.png)。游戏头像不随源码和网页发布，使用者须自行确认所需权限。八种职业线条图标由本项目绘制。
+
 QQ 报告和帮助界面参考了鹰角网络《明日方舟》卫戍协议终端主题「“全能的”可露希尔」。窗口层叠、计数器、表格及装饰用项目原创的几何样式实现，文字调用部署环境中的系统字体，图表由计算数据生成。设计参考包括官方展示、实机录屏和 Stronghold-Protocol 对 `ac_s_closur` 的实现说明。 [官方公告](https://ak.hypergryph.com/news/0787) · [官方主题演示](https://www.taptap.cn/moment/867730044699545227?group_id=53933) · [实机效果演示](https://www.bilibili.com/video/BV1NnWs6uEbU/?t=20) · [Stronghold-Protocol 主题指南](https://github.com/sganggs/Stronghold-Protocol/blob/master/docs/THEME-GUIDE.md)
 
 官方截图、动图、游戏字体和角色贴图的权利归相应权利人。安装了 `data/design-reference/closure-terminal/` 下的本地透明图后，报告和帮助卡页头会从 `dsh-closure-pet` 的三张可露希尔表情图中随机选用一张。素材保存在本地数据目录，公开源码发行包不包含这些素材。 [PRTS 游戏内预览](https://prts.wiki/w/文件:卫戍主题_“全能的”可露希尔_预览.png) · [桌宠素材权利说明](https://github.com/fengshiyangrouguan/dsh-closure-pet/blob/6a8b77ff4918c0fb8df500d87fe138cd02687f31/NOTICE.md)
