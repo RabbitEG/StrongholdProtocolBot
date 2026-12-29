@@ -1,3 +1,5 @@
+import { avatar } from './avatars.js'
+
 /* Stable code orders mirror stronghold.ban_codes. */
 const CORE = '炎 萨尔贡 维多利亚 谢拉格 阿戈尔 叙拉古 卡西米尔 乌萨斯 伊比利亚 莱塔尼亚'.split(' ')
 const ADDON = '精准 迅捷 灵巧 坚守 助力 远见 奇迹 突袭 不屈 聚合 奥术'.split(' ')
@@ -134,8 +136,8 @@ export async function mountBan(root, ctx) {
       <div class="ban-intro"><span class="ban-kicker">OPERATION BRIEF / 01</span><h1>本局禁用</h1><p>设置本局、查询代号，或随机抽一局。按照规程Ⅰ 1.0.1 联合终极模拟计算。</p></div>
       <div class="ban-layout"><section class="panel ban-panel"><h2 class="panel-title">选择禁用盟约</h2>
         <p class="ban-note">核心与附加盟约各选择 5 个。点击可取消。</p>
-        <div class="ban-pick-head">核心盟约 <span data-core-count></span></div><div class="ban-picks" data-core></div>
-        <div class="ban-pick-head">附加盟约 <span data-addon-count></span></div><div class="ban-picks" data-addon></div>
+        <div class="ban-pick-head">核心盟约 <span data-core-count aria-live="polite"></span></div><div class="ban-picks" data-core role="group" aria-label="核心盟约"></div>
+        <div class="ban-pick-head">附加盟约 <span data-addon-count aria-live="polite"></span></div><div class="ban-picks" data-addon role="group" aria-label="附加盟约"></div>
         <div class="ban-actions"><button type="button" class="btn" data-apply>确认本局</button><button type="button" class="btn secondary" data-clear>清空</button></div>
       </section><section class="panel ban-panel"><h2 class="panel-title">代号查询</h2>
         <p class="ban-note">输入两字、四字母短码或编号，例如 MATK。</p>
@@ -179,6 +181,8 @@ export async function mountBan(root, ctx) {
               }
               error('')
               picks()
+              // Rebuilding the choice buttons must not strand keyboard users.
+              Array.from($(selector).querySelectorAll('button')).find((next) => next.dataset.name === n)?.focus()
             }),
         )
     }
@@ -193,7 +197,10 @@ export async function mountBan(root, ctx) {
         (!q || o.name.toLowerCase().includes(q) || o.covenants.join(' ').toLowerCase().includes(q)),
     )
     $('[data-roster]').innerHTML =
-      `<p class="ban-roster-count">符合条件 ${ops.length} 人</p><div class="ban-roster-list">${ops.map((o) => `<div><strong>${esc(o.name)}</strong><span>${o.tier} 阶 · ${esc(o.covenants.join('、'))}</span></div>`).join('') || '<p>没有符合条件的干员</p>'}</div>`
+      `<p class="ban-roster-count" aria-live="polite">符合条件 ${ops.length} 人</p><div class="ban-roster-list" role="list">${ops.map((o) => `<div role="listitem"><div class="ban-roster-avatar" data-operator="${esc(o.name)}"></div><div class="ban-roster-text"><strong>${esc(o.name)}</strong><span>${o.tier} 阶 · ${esc(o.covenants.join('、'))}</span></div></div>`).join('')}</div>${ops.length ? '' : '<p>没有符合条件的干员</p>'}`
+    $('[data-roster]').querySelectorAll('.ban-roster-avatar').forEach((node) => {
+      node.append(avatar(node.dataset.operator, 36))
+    })
   }
   function show(match) {
     result = match

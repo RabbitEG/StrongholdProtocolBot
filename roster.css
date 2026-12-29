@@ -53,7 +53,7 @@
 }
 .roster-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(142px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
   gap: 8px;
   max-height: 520px;
   overflow: auto;
@@ -178,3 +178,83 @@
     padding: 0;
   }
 }
+
+/* Keep identity beside the name so each card stays readable without artwork. */
+.roster-card-operator {
+  display: flex;
+  flex-direction: row;
+  align-items: flex-start;
+  gap: 9px;
+}
+.roster-card-content {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.roster-card-name {
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+.roster-detail-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.roster-detail-title .panel-title {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.roster-operator-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  text-align: left;
+}
+@media (max-width: 700px) {
+  .roster-card-operator {
+    gap: 7px;
+  }
+}
+@media print {
+  .roster-cards, .roster-operator-links { max-height: none; overflow: visible; }
+  .roster-card, .roster-operator-button { display: flex !important; break-inside: avoid; }
+  .roster-filters, .roster-add { display: none; }
+}
+@media (max-width: 700px) {
+  .roster-info {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .roster-row strong { overflow-wrap: anywhere; }
+}
+@media (max-width: 350px) {
+  .roster-cards { grid-template-columns: minmax(0, 1fr); }
+}
+.roster-team-summary:not(:empty) {
+  display: grid;
+  gap: 7px;
+  padding: 12px;
+  background: #f7f6fd;
+  border-left: 3px solid #8b7fed;
+  font-size: .86rem;
+  line-height: 1.55;
+}
+.roster-team-summary > div {
+  display: grid;
+  grid-template-columns: 5em 1fr;
+  gap: 8px;
+}
+.roster-team-summary small { color: #555574; }
+@media (min-width: 1000px) {
+  .roster-info { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+.team-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 14px;
+  font-variant-numeric: tabular-nums;
+}
+.team-counts > span { white-space: nowrap; }

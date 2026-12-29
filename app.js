@@ -1,3 +1,4 @@
+import { avatar, initAvatars, packControls } from './avatars.js'
 import { icon, sprite } from './art.js'
 import { mountBan, decodeBan } from './ban.js'
 import { mountShop } from './shop.js'
@@ -69,7 +70,7 @@ let pool,
   historyItems = read('history', []),
   stars = new Set(read('stars', []))
 let localStatus = null
-const ctx = { decodeBan, ban: read('match', ''), go, run, cancel, setBan }
+const ctx = { guide, decodeBan, ban: read('match', ''), go, run, cancel, setBan }
 const canRun = (name) => ctx.localTools.includes(name) || catalog.find((t) => t.name === name)?.available
 function cancel() {
   if (controller) {
@@ -148,6 +149,7 @@ function drawer(open) {
 function title(k) {
   return links.find((x) => x[0] === k)?.[1] || toolInfo[k.split('/')[1]]?.[0] || '终端首页'
 }
+const avatarSettings = packControls()
 function guide() {
   dialog.innerHTML =
     '<div class="winbar"><strong>' +
@@ -161,6 +163,7 @@ function guide() {
     '<p>标记「本机」的工具需要在自己的电脑上运行服务，并安装对应的资料库或逐帧战斗引擎。<a href="https://github.com/RabbitEG/StrongholdProtocolBot/blob/main/web/README.md" target="_blank" rel="noopener">查看部署说明 ↗</a></p>' +
     '<p>非官方数值工具，依据规程 Ⅰ 1.0.1。<a href="https://github.com/RabbitEG/StrongholdProtocolBot/blob/main/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">数据来源及许可 ↗</a></p></div>'
   dialog.querySelector('button').onclick = () => dialog.close()
+  dialog.querySelector('.guide-body').prepend(avatarSettings)
   dialog.showModal()
 }
 const dots = '<span class="pixels" aria-hidden="true"><i></i><i></i><i></i></span>'
@@ -271,6 +274,10 @@ function search(text) {
     const button = document.createElement('button')
     button.className = 'search-result'
     button.innerHTML = '<span>' + esc(label) + '</span><b>' + esc(name) + '</b>' + icon('angle', 16)
+    if (route === 'operators') {
+      button.classList.add('operator-result')
+      button.prepend(avatar(name, 36))
+    }
     button.onclick = () => go(route, args)
     grid.append(button)
   }
@@ -457,6 +464,7 @@ async function init() {
   ])
   const local =
     meta.local && ['localhost', '127.0.0.1'].includes(location.hostname) ? await load('api/status') : null
+  initAvatars(meta)
   pool = data
   rewards = rounds
   localStatus = local
