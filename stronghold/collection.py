@@ -32,17 +32,24 @@ TOOL = {
                          "description": "从第1轮逐轮自然排额外买过渡干员的预算上限，默认[4]，如[4,0,3]。不保证买到或击倒。"},
             "bounties": dict(ECONOMY_FIELDS["bounties"], description="条件情景，另给零赏金对照。省略示例为3轮2块两场、9轮3块、11轮2块均自己击倒。空数组只算无赏。"),
             "pursue": {"type": "boolean", "description": "默认顺路买最后一张碰精，另跑不追对照。假则仅自然合成。"},
-            "search": {"type":"boolean", "description":"开放式规划首组默认搜索各升本点和低本找对子，独立验证。题设锁死路线才关。"},
-            "goal": {"type":"string", "enum":["fastest","by_deadline"], "description":"默认尽早集齐。只求指定轮集齐率才用 by_deadline。"},
+            "search": {"type":"boolean", "description":"常规运营首组默认搜索各升本点和低本找对子，独立验证。固定路线或仅作辅助试算时可关闭。"},
+            "goal": {"type":"string", "enum":["fastest","by_deadline"], "description":"fastest 比较平均集齐轮次，by_deadline 比较截止轮集齐率。两者都不能证明理论最早轮次。"},
             "trials": {"type": "integer", "minimum": 1000, "maximum": 30000, "description": "每组默认一万局。"},
             "seed": {"type": "integer", "minimum": 0, "maximum": 2147483647},
         }},
 }
 
 
+def best_case(text):
+    """An explicitly favourable draw sequence calls for a feasibility argument."""
+    return bool(re.search(r"最早|最快|最少.{0,4}(?:轮|回合)|极限.{0,4}(?:轮|回合)", text)
+                and re.search(r"理论(?:上)?[，, ]?(?:最早|最快|最少)|极限|天胡|运气(?:足够|够|特别|非常|很|最|极)?好|"
+                              r"好运|最优来牌|最好.{0,4}(?:情况|来牌)", text))
+
+
 def relevant(text):
-    return bool(re.search(r"尽快|最快|运营|每(?:个回合|回合|轮)|逐轮|逐回合|几轮|哪轮|跨轮|开局|几回合|第[一二三四五六七八九十0-9]+(?:轮|回合)", text)
-                and re.search(r"拿到|集齐|拿齐|凑[齐出]|买[到齐]|抽[到齐]|找齐|成型|搜齐|碰对子|找对子|留对子|补战力", text))
+    return bool(re.search(r"拿到|集齐|拿齐|凑[齐出]|买[到齐]|抽[到齐]|找齐|成型|搜齐|碰对子|找对子|留对子|补战力", text)
+                and (best_case(text) or re.search(r"尽快|最快|运营|每(?:个回合|回合|轮)|逐轮|逐回合|几轮|哪轮|跨轮|开局|几回合|第[一二三四五六七八九十0-9]+(?:轮|回合)", text)))
 
 
 def search_arguments(raw, question, previous):
@@ -59,7 +66,7 @@ def search_arguments(raw, question, previous):
     if (re.search(r"二重奏|策略(?:\s*·)?\s*复奏|复奏\s*(?:策略|[（(]策略[）)]|开局|局)|(?:用|玩|选|带)复奏", question)
             and not re.search(r"不(?:使用|采用|用|玩|带|选|考虑)|排除|对比|比较|利滚利|换成", question)):
         args["strategy"] = "复奏"
-    if args["upgrades"] and not fixed and not searched:
+    if args["upgrades"] and not fixed and not searched and not best_case(question):
         args.setdefault("search", True)
     elif "strategy" not in args:
         return raw

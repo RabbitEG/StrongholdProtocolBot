@@ -147,6 +147,22 @@ class WorkflowTest(IsolatedAsyncioTestCase):
 
 
 class ShopStartingPointTest(IsolatedAsyncioTestCase):
+    async def test_best_case_prompt_counts_the_entire_route(self):
+        from unittest.mock import patch
+
+        async def inline(func, /, *args, **kwargs):
+            return func(*args, **kwargs)
+
+        with patch("asyncio.to_thread", inline):
+            prompt, names = await self.prepared("卫戍协议，运气够好时两种策略最快几轮买齐甲乙？")
+            self.assertIn(NAME, names)
+            for term in ("启动轮", "最后一张", "共用步骤", "休整期", "平均集齐轮次"):
+                self.assertIn(term, prompt)
+            self.assertNotIn("开放问题默认 search=true", prompt)
+            normal, _ = await self.prepared("卫戍协议，从开局怎么逐轮买齐甲乙？")
+            self.assertIn("开放问题默认 search=true", normal)
+            self.assertNotIn("共用步骤", normal)
+
     async def test_estimate_after_actual_shop_tool_ends_the_turn(self):
         from stronghold.answer_receipt import capture_answer_receipt
         from stronghold.report_layout import capture_report

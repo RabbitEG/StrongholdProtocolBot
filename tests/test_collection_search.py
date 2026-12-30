@@ -60,6 +60,21 @@ class SearchTests(TestCase):
         self.assertEqual(raw,search_arguments(raw,"固定升本路线",[]))
         self.assertEqual(raw,search_arguments(raw,"逐轮凑齐",[(NAME,{"search":{"groups":[]}})]))
 
+    def test_best_case_is_not_an_implicit_mean_turn_search(self):
+        from stronghold.collection import relevant, search_arguments
+        for question in ("运气特别好，最快几轮买齐甲乙？", "理论最早哪回合凑齐两人？",
+                         "天胡开局，最少几轮拿齐甲乙？"):
+            with self.subTest(question=question):
+                self.assertTrue(relevant(question))
+                args = dict(upgrades=[2, 4])
+                self.assertEqual(json.loads(search_arguments(json.dumps(args), question, [])), args)
+                explicit = dict(args, search=True)
+                self.assertEqual(json.loads(search_arguments(json.dumps(explicit), question, [])), explicit)
+        for question in ("平均最快几轮集齐？", "开局怎么运营尽快买齐？", "天胡开局后逐轮集齐率多少？",
+                         "运气不好，怎样运营最快凑齐？", "理论上平均最快几轮集齐？"):
+            with self.subTest(question=question):
+                self.assertTrue(json.loads(search_arguments('{"upgrades":[2]}', question, []))["search"])
+
     def test_schedule_enumeration_agrees_with_cash_ledger(self):
         from itertools import combinations
         from stronghold.collection_search import _routes

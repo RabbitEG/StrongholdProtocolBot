@@ -368,8 +368,8 @@ def layout_instructions(charts: Sequence[Chart], *, dossier=False) -> str:
     choices = {key: value["title"] for key, value in catalog.items()}
     policy = ""
     if any(c["kind"] == "decision_tree" for c in catalog.values()):
-        policy = ("逐轮决策图放结论后，选对应的 collection-policy- 组件。结论先说看什么条件、两边各怎么做。"
-                  "不必把图中每一步再抄一遍。整条固定路线只作对照。")
+        policy = ("采用模拟的逐轮运营建议时，选对应的 collection-policy- 组件放结论后，"
+                  "说明看什么条件、两边各怎么做，不必逐步复述。仅作辅助试算时不选。")
     return (
         '\n\n最终答复使用紧凑 JSON：{"title":"问题的简要概括","conditions":["本题采用的条件"],'
         '"conclusion":"直接回答问题，给出核心结果",'
@@ -557,7 +557,10 @@ def _primary_tree(report):
         return matching[0]["id"]
     if any(k and k.startswith("collection-") for k in selected):
         return None
-    return trees[0]["id"] if len(trees) == 1 else None
+    # A lone policy may belong to a probe whose tables are already in the appendix.
+    if len(trees) == 1 and trees[0]["id"] not in _supplemental_plans(report):
+        return trees[0]["id"]
+    return None
 
 
 def _supplemental_plans(report):

@@ -1948,6 +1948,7 @@ class Assistant:
             cross_round = collecting = finishing = current_shop = opening_plan = False
             schedule_origin = {}
         collecting = collecting and (not current_shop or opening_plan)
+        best_case_collection = collecting and collection.best_case(analysis_question)
         shop_only = current_shop and not collecting
         if shop_only:
             cross_round = True
@@ -3012,17 +3013,25 @@ class Assistant:
                              "直接提交一批计算。确实缺字段时用 search_reference 搜缺项，下一轮开放完整查表工具。")
         if (draw_item or code_query) and not any(tool["name"] == BAN_TOOL_NAME for tool in available_tools):
             available_tools = [*available_tools, BAN_POOL_TOOL]
-        if core and (collecting or re.search(r"决策树|树状图|流程图|怎么运营|如何运营|分情况|看牌|怎么选|怎么分配", analysis_question)):
+        if core and ((collecting and not best_case_collection)
+                     or re.search(r"决策树|树状图|流程图|怎么运营|如何运营|分情况|看牌|怎么选|怎么分配", analysis_question)):
             instructions += ("\n需要随来牌、余额、战力或目标状态改变做法时，主答写决策树。每个节点只用当下可见信息，"
                              "两条分支都给动作、后续时点或合流条件。不要先列固定日程再给例外。情景未实测就注明依据和缺口。"
                              "实测效果接近给可选分支，不宣称严格更优。确实只有唯一答案或用户要求固定路线时不强行分叉。")
             if report_enabled():
-                instructions += ('已有 search.policy 就选现成图。其他策略题可在回复 JSON 顶层提供 decisions，格式为'
+                instructions += ('采用 search.policy 的运营建议时选对应的图。其他策略题可在回复 JSON 顶层提供 decisions，格式为'
                                  '[{"when":"当前看什么","choices":[["条件甲","执行动作甲"],["条件乙","执行动作乙"]],"after":"两边接下来怎么做"}]。'
                                  '1至4个节点，when 最多26字，条件14字，动作38字，after 可省略最多42字。只写普通中文，结论保留关键选择。')
-        if collecting:
+        if best_case_collection:
+            instructions += ("\n问最好来牌下最早集齐，先核实留池和策略触发条件，逐轮列出可行操作。"
+                             "每条路线分别标出启动轮和拿到最后一张目标的集齐轮。共用步骤也要接回每条路线，"
+                             "说明刷新、买卖、晋升和领奖在哪轮完成，重复几次，跨轮重算收支、冷却和次数限制。"
+                             "同轮做完要说明休整期时限和操作耗时假设。缺数据可按不限手速估算经济可行轮次，"
+                             "实战能否做完另说。未排除更早路线时只报可行方案。"
+                             "plan_collection 的 fastest 比较平均集齐轮次，earliest 是升本日程，均不能证明理论最早集齐。")
+        elif collecting:
             instructions += ("\n复奏策略的每一组 plan_collection 都填 strategy=复奏，已逐轮结算二重奏，勿二次加算。其他策略不能套用。从开局尽早拿齐干员，先核实全员留池。未给禁用可明确选代表局。用 plan_collection 首批传一个基准日程，开放问题默认 search=true，题设固定路线用 false。"
-                             "尽快用 fastest，限期概率用 by_deadline。搜索会动首个和后续升本点，比较低本手刷对子和看牌再升，勿逐条重复调用。另对照"
+                             "比较平均集齐轮次用 fastest，限期概率用 by_deadline。搜索会动首个和后续升本点，比较低本手刷对子和看牌再升，勿逐条重复调用。另对照"
                              "快升和留钱补战力再升，给可行的逐轮操作。比较第3、9、11轮补战力本人拿赏与未拿的净影响，"
                              "未知击倒率不平均，不保证第11轮有悬赏。按本数决定何时碰精，实付最后一张，免费三选一补缺后更新后续集齐率。"
                              "不能只在末尾附单次命中率。若自写程序也要把这些事件并入同一条路径。")
@@ -3714,7 +3723,7 @@ class Assistant:
                                               "动作表须含题中的目标轮支出、升本和必刷。缺条件的试算不插入正文。"
                                               "要付的钱用spend，未花且要留到轮末才用reserve。比较最晚升本时，先考虑保留全部免刷能否少付。"
                                               "本轮最大支出取spend_now，不是下轮付完以后的结余。按题意单选一张对应的主路线表。")
-                    if collection.NAME in completed:
+                    if collection.NAME in completed and not best_case_collection:
                         turn_instructions += ("\nplan_collection 每组 complete 从第1轮起累计。pursue 只控制是否顺路另买最后一张，"
                                               "search.groups 分赏金条件，verified 才是独立复验。给首个升本点的早晚对照，区分凑对、晋升和最终集齐。"
                                               "看牌建议要读对应日程的 on_offer 分组，不能用固定日程冒充。search.policy 是可执行分支，先讲当下看什么，明确停在目标本数继续刷。不同情景不可提前知道赏金。只在实测范围内推荐。"

@@ -104,6 +104,25 @@ class DecisionTests(TestCase):
             self.assertNotIn("至少10块", text_report(report, answer))
             self.assertNotIn("decision_tree", str(compose_report(report, "固定", answer, [])))
 
+    def test_auxiliary_collection_search_does_not_override_the_chosen_route(self):
+        from stronghold.level_route import plan_level_route
+        with capture_report(True) as report:
+            record_components("plan_collection", self.paid)
+            record_components("plan_level_route", plan_level_route(
+                round_no=2, level=2, budget=8, deadline=4, target=3))
+            level = next(k for k in report.components if k.startswith("level-"))
+            for block in ({"note": "合流后再买两张。"}, {"id": level}):
+                with self.subTest(block=block):
+                    answer = accept_report_answer(response(block), [])
+                    saved, charts = load_report(dump_report(report, []))
+                    sections = compose_report(saved, "路线", answer, charts)[2]
+                    self.assertNotIn("decision_tree", [s["kind"] for s in report_sections(sections, False)])
+                    self.assertNotIn("有同名牌", text_report(saved, answer))
+                    self.assertIn("累计集齐率", text_report(saved, answer, details=True))
+                    self.assertIn("累计集齐率", str(report_sections(sections, True)))
+                    if "id" in block:
+                        self.assertIn("当前升本价", text_report(saved, answer))
+
     def test_generic_tree_and_partial(self):
         with capture_report(True) as report:
             answer = accept_report_answer(response(decisions=[FORK]), [], partial=True)
