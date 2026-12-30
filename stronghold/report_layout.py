@@ -64,6 +64,15 @@ def _visible_components(report: Report) -> dict[str, dict]:
     visible = {key: value for key, value in report.components.items()
             if not value.get("covered_by_verified_tables")
             and (report.show_citations or value["kind"] not in _CITATION_KINDS)}
+    chosen = {key for key, _ in report.layout}
+    # Each projection restarts from a separate position. Showing all probes in
+    # order can make them look like the steps of the selected route.
+    probes = {key for key in visible if key.startswith("rust-shop-")}
+    mixed_shop = bool(report.conclusion and probes and (
+        len(probes) > 1 or any(value.get("plan_group") for value in visible.values())))
+    if mixed_shop:
+        for key in probes - chosen:
+            visible[key] = dict(visible[key], appendix=True)
     pool_key = "working-lookup_ban_pool"
     if pool_key in visible:
         prior = visible[pool_key]
@@ -73,9 +82,8 @@ def _visible_components(report: Report) -> dict[str, dict]:
         if prior.get("retention_target"):
             supplemental = prior["retention_target"] == target
         else:
-            chosen = {key for key, _ in report.layout}
             supplemental = pool_key not in chosen and (
-                _primary_tree(report) is not None or any(visible.get(key, {}).get("plan_group") for key in chosen))
+                mixed_shop or _primary_tree(report) is not None or any(visible.get(key, {}).get("plan_group") for key in chosen))
         if supplemental:
             visible[pool_key] = dict(prior, appendix=True)
     change = visible.get("finish-change",{})
@@ -719,7 +727,8 @@ def text_report(report: Report | None, answer: str, *, details=False) -> str:
         if tree_id and not details and component_id.startswith("collection-"):
             continue
         detail_only = (component_id in supplemental or component_id == CASE_TABLE_ID or component_id.startswith(("rates-", "battle-shares-"))
-                       or (component_id == "working-lookup_ban_pool" and component.get("appendix"))
+                       or ((component_id == "working-lookup_ban_pool" or component_id.startswith("rust-shop-"))
+                           and component.get("appendix"))
                        or (component.get("trial_id") == component_id and component_id not in selected)
                        or ((component_id.startswith("shop-wait-") or component_id == "measured-shop-window")
                            and component.get("appendix")

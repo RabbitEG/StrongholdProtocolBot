@@ -53,6 +53,18 @@ class DuetTests(TestCase):
 
 
 class ToolTests(TestCase):
+    def test_shop_quote_is_explicit_even_for_an_empty_row(self):
+        schema = peer_tools.SHOP_TOOL["parameters"]
+        self.assertIn("upgrade_price", schema["required"])
+        for level, cap in enumerate((5, 8, 11, 12, 13), 1):
+            with self.subTest(level=level):
+                with self.assertRaisesRegex(ValueError, "缺.*upgrade_price"):
+                    peer_tools.project(4, level, 2, [], [])
+                with self.assertRaisesRegex(ValueError, f"0至{cap}"):
+                    peer_tools.project(4, level, 2, [], [], cap + 1)
+        with self.assertRaisesRegex(ValueError, "六本"):
+            peer_tools.project(4, 6, 2, [], [], 1)
+
     def test_bounds(self):
         one = dict(operator="斥罪", skill=1, boss="管", seconds=180)
         for x in (

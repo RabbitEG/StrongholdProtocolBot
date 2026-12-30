@@ -19,9 +19,18 @@ def route(**kw):
 
 
 class CollectionTest(TestCase):
+    def test_strategy_comparison_preserves_each_call(self):
+        for phrase in ("坎诺特、复奏这两个策略", "玩复奏、坎诺特", "二重奏和普通两种策略",
+                       "策略·复奏与策略·小贾斯汀"):
+            for strategy, economy in (("普通", "利滚利"), ("普通", "普通"), ("二重奏", "普通")):
+                with self.subTest(phrase=phrase, strategy=strategy, economy=economy):
+                    args = dict(upgrades=[2], strategy=strategy, economy=economy)
+                    question = phrase + "，天胡分别最快几轮拿齐甲乙？"
+                    self.assertEqual(json.loads(search_arguments(json.dumps(args), question, [])), args)
+
     def test_named_strategy_applies_to_open_and_fixed_routes(self):
         raw = json.dumps(dict(upgrades=[2, 4, 6, 8], strategy="普通"))
-        for phrase in ("玩复奏策略", "玩策略·复奏", "选策略 复奏", "复奏（策略）"):
+        for phrase in ("玩复奏策略", "玩策略·复奏", "选策略 复奏", "复奏（策略）", "策略·二重奏"):
             with self.subTest(phrase=phrase):
                 first = json.loads(search_arguments(raw, phrase + "，逐轮怎么拿齐？", []))
                 self.assertTrue(first["search"])
@@ -158,10 +167,13 @@ class ShopStartingPointTest(IsolatedAsyncioTestCase):
             self.assertIn(NAME, names)
             for term in ("启动轮", "最后一张", "共用步骤", "休整期", "平均集齐轮次"):
                 self.assertIn(term, prompt)
+            for term in ("逐笔", "回池", "stock_left", "独立首步"):
+                self.assertIn(term, prompt)
             self.assertNotIn("开放问题默认 search=true", prompt)
             normal, _ = await self.prepared("卫戍协议，从开局怎么逐轮买齐甲乙？")
             self.assertIn("开放问题默认 search=true", normal)
             self.assertNotIn("共用步骤", normal)
+            self.assertNotIn("stock_left", normal)
 
     async def test_estimate_after_actual_shop_tool_ends_the_turn(self):
         from stronghold.answer_receipt import capture_answer_receipt

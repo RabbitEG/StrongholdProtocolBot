@@ -15,6 +15,40 @@ from stronghold.report_layout import (
 
 
 class ReportLayoutTest(unittest.TestCase):
+    def test_independent_shop_probes_do_not_become_route_steps(self):
+        from stronghold.report_data import record_calculation
+
+        def probe(cash):
+            record_components("project_shop_actions", dict(
+                round_no=3, funds=cash, source="样例", scope="独立首步",
+                rows=[dict(action="买甲", funds=cash-2, level=1, reward=None, hand=["甲"])]))
+
+        with capture_report(True) as report:
+            probe(6)
+            first, = report.components
+            answer = accept_report_answer(json.dumps(dict(
+                title="方案", conclusion="按给定来牌估算。", blocks=[dict(note="先留钱。")])), ())
+            self.assertIn("买甲", text_report(report, answer))
+            probe(9)
+            second = next(key for key in report.components if key != first)
+            record_calculation("lookup_ban_pool", dict(equipment_shop=dict(
+                level=2, target="道具乙", copies=1, distribution="几何分布",
+                per_refresh=.25, expected_refreshes=4)))
+            saved, charts = load_report(dump_report(report, []))
+
+        for choice in ([], [second], [first, second, "working-lookup_ban_pool"]):
+            with self.subTest(choice=choice):
+                saved.layout = [("", "先留钱。")] + [(key, "") for key in choice]
+                sections = compose_report(saved, "怎样拿齐", answer, charts)[2]
+                for details in (False, True):
+                    expected = set(saved.components) if details else set(choice)
+                    visible = report_sections(sections, details)
+                    self.assertEqual({s["id"] for s in visible if "id" in s}, expected)
+                    body = text_report(saved, answer, details=details)
+                    self.assertIn("先留钱", body)
+                    for key in saved.components:
+                        self.assertEqual(body.count(saved.components[key]["title"]), int(key in expected))
+
     def test_split_condition_lists_preserve_text_and_visible_components(self):
         from stronghold.report_layout import parse_report_fields
         raw = ('{"title":"逐轮核对","conditions":["原文 ],[ 不改"], ["第二个条件"],'

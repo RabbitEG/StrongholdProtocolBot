@@ -62,9 +62,11 @@ def search_arguments(raw, question, previous):
         return raw
     if not isinstance(args, dict) or not isinstance(args.get("upgrades"), list):
         return raw
-    # A named strategy applies to every batch, including fixed-route checks.
+    # Only a single requested strategy applies to every batch. In a comparison
+    # each call may represent a different strategy, including the ordinary control.
     if (re.search(r"二重奏|策略(?:\s*·)?\s*复奏|复奏\s*(?:策略|[（(]策略[）)]|开局|局)|(?:用|玩|选|带)复奏", question)
-            and not re.search(r"不(?:使用|采用|用|玩|带|选|考虑)|排除|对比|比较|利滚利|换成", question)):
+            and not re.search(r"不(?:使用|采用|用|玩|带|选|考虑)|排除|对比|比较|换成|利滚利|坎诺特|"
+                              r"策略\s*·(?!\s*(?:复奏|二重奏))|[两二三四五六七八九十多2-9]\s*[个种套]?策略", question)):
         args["strategy"] = "复奏"
     if args["upgrades"] and not fixed and not searched and not best_case(question):
         args.setdefault("search", True)

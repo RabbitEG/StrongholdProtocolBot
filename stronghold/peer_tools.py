@@ -36,19 +36,20 @@ def _tool(name, description, params):
 SHOP_TOOL = _tool(
     SHOP,
     "Rust 同局操作推演。给当前轮次、本数、实际余额、当前升本价、普通手牌和眼前干员，有免费刷填剩余次数 free_refreshes。"
-    "返回买每张、升级、锁店、刷新和卖牌各自的合法性与操作后状态。仅普通经济空场，不预知新牌，不算终局概率。",
+    "每行是同一起点的独立首步。仅普通经济空场，不预知新牌，不验证连续操作或特殊策略收益。",
     _object(
         dict(
             round_no=_NUM,
-            level=_NUM,
+            level=dict(_NUM, minimum=1, maximum=6),
             funds=_NUM,
-            upgrade_price=_NUM,
-            hand=_NAMES,
-            shop=_NAMES,
+            upgrade_price=dict(_NUM, minimum=0, maximum=13,
+                               description="一至五本填实际面板价，未知时不要猜。六本填0。"),
+            hand=dict(_NAMES, description="手里的初始干员正式名，重复逐张列，不含精锐、装备或召唤物。"),
+            shop=dict(_NAMES, description="只列眼前普通商店的干员正式名，不含装备和晋升候选。"),
             frozen={"type": "boolean"},
             free_refreshes=_NUM,
         ),
-        ["round_no", "level", "funds", "hand", "shop"],
+        ["round_no", "level", "funds", "upgrade_price", "hand", "shop"],
     ),
 )
 
@@ -151,6 +152,8 @@ def project(round_no, level, funds, hand, shop, upgrade_price=None, frozen=False
     _integer(free_refreshes, 0, 99, "免费次数")
     cfg = snapshot()["ultimate_shop"]
     if level < 6:
+        if upgrade_price is None:
+            raise ValueError("缺少当前升本价 upgrade_price。请填实际面板价，价格未知可用 plan_level_route 分档计算。")
         _integer(upgrade_price, 0, cfg["upgrade_prices"][level - 1], "当前升本价")
     elif upgrade_price not in (None, 0):
         raise ValueError("六本不能再升级。")
